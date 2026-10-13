@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    @keyframes pulseGlow {
+      0%, 100% { opacity: 0.6; filter: drop-shadow(0 0 8px rgba(59, 130, 246, 0.5)); }
+      50% { opacity: 1; filter: drop-shadow(0 0 16px rgba(59, 130, 246, 0.9)); }
+    }
+    @keyframes linkFlow {
+      to { stroke-dashoffset: -20; }
+    }
+    .flow-line {
+      stroke-dasharray: 6, 4;
+      animation: linkFlow 1.2s linear infinite;
+    }
+    .badge {
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: 9999px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-3 font-sans selection:bg-blue-500 selection:text-white">
+  
+  <!-- 主卡片容器 -->
+  <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 shadow-xl max-w-5xl mx-auto backdrop-blur-md">
+    
+    <!-- 头部：标题与状态 -->
+    <div class="flex items-center justify-between pb-5 border-b border-[var(--border)] mb-6">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <div class="w-3 h-3 rounded-full bg-blue-500 animate-ping"></div>
+          <h1 class="text-xl font-bold tracking-tight text-[var(--foreground)] flex items-center gap-2">
+            pianola <span class="text-xs font-mono font-normal text-blue-500 bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20">DBT Architecture</span>
+          </h1>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)] mt-1">x86-64 同架构用户态动态二进制翻译与执行引擎全景图</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span class="flex items-center gap-1.5 text-xs text-[var(--muted-foreground)] font-mono">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span> Cold/Hot 双入口
+        </span>
+        <span class="flex items-center gap-1.5 text-xs text-[var(--muted-foreground)] font-mono">
+          <span class="w-2 h-2 rounded-full bg-amber-500"></span> ≤2× 原生性能
+        </span>
+      </div>
+    </div>
+
+    <!-- 架构核心网络布局 -->
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch">
+      
+      <!-- 1. 左侧：输入与外界驱动 (2 Cols) -->
+      <div class="md:col-span-3 flex flex-col gap-4 justify-between">
+        <div class="bg-[var(--background)]/60 border border-[var(--border)] rounded-xl p-4 flex-1 flex flex-col justify-center relative group hover:border-blue-500/40 transition-all">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold text-blue-500 uppercase tracking-wider">Input</span>
+            <span class="badge bg-blue-500/10 text-blue-600 dark:text-blue-400">Guest ELF</span>
+          </div>
+          <div class="p-3 bg-[var(--card)] rounded-lg border border-[var(--border)] shadow-sm">
+            <div class="font-mono text-xs text-[var(--foreground)] font-semibold flex items-center gap-2">
+              <svg class="w-4 h-4 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+              指令字节流
+            </div>
+            <div class="text-[11px] font-mono text-[var(--muted-foreground)] mt-1">
+              48 89 e5 48 83 ec 10...
+            </div>
+          </div>
+          <p class="text-[11px] text-[var(--muted-foreground)] mt-2 leading-relaxed">
+            用户态 ELF 应用程序指令流，由 <code class="text-xs font-mono text-blue-500">pno_run(pc)</code> 触发调度。
+          </p>
+        </div>
+
+        <!-- 引擎调度环 -->
+        <div class="bg-amber-500/5 border border-amber-500/20 rounded-xl p-4 relative">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold text-amber-500 uppercase tracking-wider">Dispatcher</span>
+            <span class="badge bg-amber-500/10 text-amber-600 dark:text-amber-400">调度主环</span>
+          </div>
+          <div class="text-xs text-[var(--foreground)] font-medium">主控调度环 <code class="text-xs font-mono text-amber-600">pno_run</code></div>
+          <div class="text-[11px] text-[var(--muted-foreground)] mt-1">
+            Lookup (PC) ➔ 命中调 Cold ➔ 未命中触发编译 ➔ 慢出口捕获。
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. 中间：翻译流水线 (冷路径 5 Cols) -->
+      <div class="md:col-span-5 bg-gradient-to-b from-blue-500/[0.04] to-indigo-500/[0.02] border border-blue-500/20 rounded-xl p-4 flex flex-col justify-between relative shadow-inner">
+        <div class="flex items-center justify-between mb-3 pb-2 border-b border-blue-500/10">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-blue-500"></span>
+            <span class="text-xs font-bold text-[var(--foreground)] tracking-wide">翻译流水线 (Translator)</span>
+          </div>
+          <span class="badge bg-blue-500/10 text-blue-600 dark:text-blue-400">冷路径 / Zero-malloc</span>
+        </div>
+
+        <div class="space-y-3 my-auto">
+          <!-- Step 1: Decode -->
+          <div class="bg-[var(--card)] border border-[var(--border)] hover:border-blue-500/50 p-3 rounded-lg shadow-sm transition-all">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-[var(--foreground)] flex items-center gap-1.5">
+                <span class="w-4 h-4 rounded bg-blue-500/10 text-blue-600 flex items-center justify-center text-[10px] font-mono">1</span>
+                变长解码 (Decoder)
+              </span>
+              <span class="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded">11.4 ns/insn</span>
+            </div>
+            <div class="text-[11px] text-[var(--muted-foreground)] mt-1">
+              流式游标 <code class="font-mono text-blue-500">pno_dec_t</code> ➔ <strong>40B 极薄实例</strong>，厚只读表按需查，彻底击溃 L1 D-Cache 污染。
+            </div>
+          </div>
+
+          <!-- Step 2: Lift -->
+          <div class="bg-[var(--card)] border border-[var(--border)] hover:border-blue-500/50 p-3 rounded-lg shadow-sm transition-all">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-[var(--foreground)] flex items-center gap-1.5">
+                <span class="w-4 h-4 rounded bg-blue-500/10 text-blue-600 flex items-center justify-center text-[10px] font-mono">2</span>
+                语义提升 (Lifter)
+              </span>
+              <span class="text-[10px] font-mono text-blue-600 dark:text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded">Lazy Flags</span>
+            </div>
+            <div class="text-[11px] text-[var(--muted-foreground)] mt-1">
+              平铺 POD 数组瘦 IR；算术指令推迟 eflags 计算，延后至 <code class="font-mono text-blue-500">jcc</code> 定向物化。
+            </div>
+          </div>
+
+          <!-- Step 3: Emit -->
+          <div class="bg-[var(--card)] border border-[var(--border)] hover:border-blue-500/50 p-3 rounded-lg shadow-sm transition-all">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-[var(--foreground)] flex items-center gap-1.5">
+                <span class="w-4 h-4 rounded bg-blue-500/10 text-blue-600 flex items-center justify-center text-[10px] font-mono">3</span>
+                JIT 发射器 (Backend)
+              </span>
+              <span class="text-[10px] font-mono text-purple-600 dark:text-purple-400 bg-purple-500/10 px-1.5 py-0.5 rounded">宏指令融合</span>
+            </div>
+            <div class="text-[11px] text-[var(--muted-foreground)] mt-1">
+              窥孔融合（<code class="font-mono text-purple-500">cmp+jne</code> 宏融合）；单漏斗嵌入 SFI 掩码；发射 <code class="font-mono text-purple-500">jmp rel32 +0</code> 补丁槽。
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-3 pt-2 border-t border-blue-500/10 text-[10px] text-[var(--muted-foreground)] flex items-center justify-between">
+          <span>全链路无 malloc 堆分配</span>
+          <span class="font-mono text-blue-500 font-semibold">生成 120B 元数据 TB</span>
+        </div>
+      </div>
+
+      <!-- 3. 右侧：执行与代码缓存 (热路径 4 Cols) -->
+      <div class="md:col-span-4 bg-gradient-to-b from-amber-500/[0.04] to-orange-500/[0.02] border border-amber-500/20 rounded-xl p-4 flex flex-col justify-between shadow-inner">
+        <div class="flex items-center justify-between mb-3 pb-2 border-b border-amber-500/10">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+            <span class="text-xs font-bold text-[var(--foreground)] tracking-wide">执行与缓存 (Code Cache)</span>
+          </div>
+          <span class="badge bg-amber-500/10 text-amber-600 dark:text-amber-400">热路径 / 硬件裸奔</span>
+        </div>
+
+        <!-- Translation Block 结构卡片 -->
+        <div class="bg-[var(--card)] border border-amber-500/30 rounded-xl p-3 shadow-md relative overflow-hidden">
+          <div class="text-xs font-bold text-[var(--foreground)] mb-2 flex items-center justify-between">
+            <span>TB 结构体 (≤128B)</span>
+            <span class="text-[10px] font-mono text-amber-600 bg-amber-500/10 px-1.5 py-0.5 rounded">Bump Arena</span>
+          </div>
+
+          <!-- 双入口对比 -->
+          <div class="grid grid-cols-2 gap-2 mb-2.5">
+            <div class="bg-[var(--background)] p-2 rounded border border-[var(--border)]">
+              <div class="text-[10px] font-bold text-blue-600 flex items-center gap-1">
+                <span class="w-1.5 h-1.5 rounded-full bg-blue-500"></span> Cold 入口
+              </div>
+              <div class="text-[10px] text-[var(--muted-foreground)] mt-0.5">从 pno_cpu 恢复寄存器</div>
+            </div>
+            <div class="bg-[var(--background)] p-2 rounded border border-[var(--border)]">
+              <div class="text-[10px] font-bold text-amber-600 flex items-center gap-1">
+                <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Hot 入口
+              </div>
+              <div class="text-[10px] text-[var(--muted-foreground)] mt-0.5">寄存器直连无缝进入</div>
+            </div>
+          </div>
+
+          <!-- 块直连机制展示 -->
+          <div class="p-2.5 bg-gradient-to-r from-red-500/10 via-amber-500/10 to-transparent rounded border border-red-500/20">
+            <div class="flex items-center justify-between text-[11px] font-semibold text-[var(--foreground)]">
+              <span>块直连 (Block Linking)</span>
+              <span class="font-mono text-red-500 text-[10px]">≤ 4 TSC</span>
+            </div>
+            <p class="text-[10px] text-[var(--muted-foreground)] mt-1">
+              原地 Patch <code class="font-mono text-red-500">jmp rel32</code> 直跳目标 Hot 入口，彻底绕过 Dispatcher 抹平 6.8 TSC 调度税！
+            </p>
+          </div>
+        </div>
+
+        <!-- 退出桩 -->
+        <div class="mt-3 p-2 bg-[var(--background)]/80 rounded border border-[var(--border)] text-[10px] text-[var(--muted-foreground)] flex items-center justify-between">
+          <span>未直连时：写回状态 ➔ Stub 出口</span>
+          <span class="font-mono text-amber-600">PredRef 反向边管理</span>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- 底部：状态与内存底座 -->
+    <div class="mt-5 pt-4 border-t border-[var(--border)] grid grid-cols-1 md:grid-cols-2 gap-4">
+      
+      <!-- CPU 架构态 -->
+      <div class="flex items-center gap-3 bg-[var(--background)]/40 p-3 rounded-xl border border-[var(--border)]">
+        <div class="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-500 flex items-center justify-center shrink-0 font-bold text-xs">
+          CPU
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="text-xs font-bold text-[var(--foreground)] flex items-center justify-between">
+            <span>架构态模型 (pno_cpu)</span>
+            <span class="text-[10px] font-mono text-blue-500">r15 = &p->cpu 专用锚点</span>
+          </div>
+          <p class="text-[11px] text-[var(--muted-foreground)] truncate mt-0.5">
+            GPR[16]、rip、eflags。遵循严格裸机 ABI，规避 -O2 下 rbx/r12 踩踏崩溃。
+          </p>
+        </div>
+      </div>
+
+      <!-- SFI 内存沙箱 -->
+      <div class="flex items-center gap-3 bg-[var(--background)]/40 p-3 rounded-xl border border-[var(--border)]">
+        <div class="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-500 flex items-center justify-center shrink-0 font-bold text-xs">
+          SFI
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="text-xs font-bold text-[var(--foreground)] flex items-center justify-between">
+            <span>软件定义内存与 SFI 沙箱 (pno_mem)</span>
+            <span class="text-[10px] font-mono text-emerald-500">64MB 对齐沙箱 / 零开销</span>
+          </div>
+          <p class="text-[11px] text-[var(--muted-foreground)] truncate mt-0.5">
+            单漏斗掩码钳制访存，长流水线访存延迟完美吸收算术指令，实现真“零额外开销”。
+          </p>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+
+</body>
+</html>
