@@ -1,0 +1,34 @@
+# CMake build tree
+/build/
+/cmake-build-*/
+
+# CMake generated files
+CMakeCache.txt
+CMakeFiles/
+CTestTestfile.cmake
+cmake_install.cmake
+install_manifest.txt
+compile_commands.json
+Testing/
+
+# C/C++ build artifacts
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+
+# Local tooling and IDE state
+.vscode/
+.idea/
+CMakeUserPresets.json
+*.swp
+*.swo
+
+# OS metadata
+.DS_Store
+Thumbs.db

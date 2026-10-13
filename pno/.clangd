@@ -1,0 +1,14 @@
+# clangd project configuration.
+#
+# compile_commands.json is generated into build/ by CMake
+# (CMAKE_EXPORT_COMPILE_COMMANDS is ON); clangd discovers it automatically
+# in the build/ subdirectory.
+#
+# X-macro table specifications are data rows, not C statements - keep the
+# formatter away from them.
+---
+If:
+    PathMatch: '.*\.def$'
+Format:
+    Style:
+        DisableFormat: true

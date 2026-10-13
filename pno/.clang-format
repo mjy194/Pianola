@@ -1,0 +1,50 @@
+# clangd / clang-format configuration for pianola (C).
+#
+# Base is LLVM; only deviations are listed. Project rules:
+#   - function signature stays on one line
+#   - opening brace at end of line
+#   - everything else matches the existing sources (4-space indent,
+#     right-bound pointers, operators leading continuation lines)
+---
+Language: Cpp
+BasedOnStyle: LLVM
+
+# 4-space indentation, no tabs.
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+
+# Wide enough to keep function signatures on a single line.
+ColumnLimit: 100
+
+# Signature on one line, '{' attached at end of line.
+BreakBeforeBraces: Attach
+AllowShortFunctionsOnASingleLine: None
+
+PointerAlignment: Right
+DerivePointerAlignment: false
+
+# Operators lead continuation lines, '?' / ':' break before use.
+BreakBeforeBinaryOperators: All
+BreakBeforeTernaryOperators: true
+
+# case labels share the 'switch' indentation level.
+IndentCaseLabels: false
+
+# Preprocessor continuation backslashes stay next to the text.
+AlignEscapedNewlines: Left
+
+# Continuation lines use the 4-space continuation indent, not
+# alignment-to-open-paren / alignment-to-first-operand.
+AlignAfterOpenBracket: DontAlign
+AlignOperands: DontAlign
+
+# Never break right after '='.
+PenaltyBreakAssignment: 1000000
+
+# Do not reorder or regroup #include lines.
+SortIncludes: false
+IncludeBlocks: Preserve
+
+# C designated initializers keep '{ ... }' spacing.
+Cpp11BracedListStyle: false
