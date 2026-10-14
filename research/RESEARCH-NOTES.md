@@ -162,7 +162,8 @@ jne:                      SETNE0 t1=(rcx!=0) + BRC
 ```
 decoder/         §1–§5 相关
 ├── iced/        参考源码 @8cfc5f57（bench 锁定版），含黄金测试向量 DecoderTest64.txt
-├── iced-check/  iced decode_out 操作数实证 + 指令计数器（cargo）
+├── iced-check/  iced decode_out 操作数实证 + 指令计数器 + probe/dump（cargo）
+├── pno_cover.c  差分覆盖率探针：以 iced 指令边界为基准测 pianola 覆盖率
 ├── zybench.c    Zydis 解码吞吐（full/MINIMAL/合成流）
 ├── zysize.c     Zydis v3.1 结构体 sizeof（1504B 实证）
 └── zysize4.c    Zydis v4 结构体 sizeof（328+80×N）
@@ -185,6 +186,29 @@ workloads/       t.S（TCG dump）/ spin.S（热）/ straight.S（冷）/ bigcod
 - **开销实测**：访存循环 1 亿迭代 21.1ms(无) vs 20.6ms(有)——掩码被访存延迟完全吸收，≈0
 - 已知免费项：RIP 相对/绝对地址翻译期静态钳制；4GB 沙箱可用 32 位零扩展妙招（`mov %edi,%edi`）
 - **调试教训**：SIB 字节 index 字段在 bits 5:3，左移错成 2 位→索引进了 rcx→循环计数 100M 越沙箱 guard 段错误。症状链：si_addr = sandbox+100,000,000 精确指向常量——**故障地址里出现"眼熟的常量"= 索引寄存器错了**，两小时黑盒排查最终一行 sed 修复
+
+## 9.5 Decoder 覆盖率基线（2026-10-14 实测）
+
+工具：`iced_check dump`（权威指令边界）+ `pno_cover`（pianola 差分）。
+样本：`/usr/lib/libc.so.6` `.text`（0x243c0, 0x179cf9），363,434 条指令。
+
+| 指标 | 数值 |
+|---|---|
+| 解码成功且长度一致 | 276,031（75.95%） |
+| 未支持（`PNO_DEC_UNSUPPORTED`） | 87,403（24.05%） |
+| 判为非法（`PNO_DEC_INVALID`） | 0 |
+| **长度不一致（串位）** | **0** |
+| 字节覆盖率 | 74.77% |
+
+未支持指令按类别：标量整数/系统 36,583（42%）、NOP/ENDBR/UD 类 19,108（22%）、
+SSE/AVX 数据传送与运算 9,670（11%）、VEX/EVEX 9,353（11%）、MMX/SSE 整数 6,458（7%）、
+AVX-512 掩码 780（1%）。
+
+最集中的单条缺口：`Test` 16,845、`Nop`（多字节形式）15,515、`Movzx` 4,453、
+`Endbr64` 3,577、`Call`（间接）2,912、`Leave` 1,789、`Shr/Shl` 3,148、`Movsxd` 1,348。
+
+**关键结论**：长度不一致为 0，说明已支持子集在真实代码上不会串位；缺口全部是
+"明确拒绝"，符合"宁可拒绝，绝不猜错"策略。
 
 ## 10. 待办（L2 及之后）
 
