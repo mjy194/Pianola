@@ -123,6 +123,13 @@ int main(void) {
         sizeof(SUITE_STACK) / sizeof(SUITE_STACK[0]));
     failures += pno_test_run_suite("negative", SUITE_NEGATIVE,
         sizeof(SUITE_NEGATIVE) / sizeof(SUITE_NEGATIVE[0]));
+    failures += pno_test_run_suite("alu_all_forms", SUITE_ALU_ALL_FORMS,
+        sizeof(SUITE_ALU_ALL_FORMS) / sizeof(SUITE_ALU_ALL_FORMS[0]));
+    failures += pno_test_run_suite("group1_all_forms", SUITE_GRP1_ALL_FORMS,
+        sizeof(SUITE_GRP1_ALL_FORMS) / sizeof(SUITE_GRP1_ALL_FORMS[0]));
+    failures += pno_test_run_suite("misc_forms", SUITE_MISC_FORMS,
+        sizeof(SUITE_MISC_FORMS) / sizeof(SUITE_MISC_FORMS[0]));
+    failures += pno_test_verify_all_forms();
     failures += test_truncation_rollback();
     failures += test_sequential_cursor();
     failures += test_invalid_mode();

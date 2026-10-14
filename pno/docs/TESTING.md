@@ -39,9 +39,11 @@ form / 条件码 / lock，以及要校验的操作数（寄存器、内存、立
 | `relative` | rel8/rel16/rel32、`66` 覆盖、16/32 位 IP 回绕 |
 | `stack_width` | PUSH/POP 在三种模式及 `66` 覆盖下的宽度 |
 | `negative` | 未支持 opcode、非法编码、截断 |
+| `alu_all_forms` | ADD/OR/ADC/SBB/AND/SUB/XOR/CMP：rm,r 与 r,rm，各覆盖 16/32/64 位 |
+| `group1_all_forms` | 80/81/83：8 种 /digit 操作，各覆盖 rm8/16/32/64 与 immediate 变体 |
+| `misc_forms` | 累加器立即数、MOV/LEA 宽度变体、CALL rel16、POP r16 等独立 form |
 
-驱动另外包含三项非表驱动检查：逐字节截断回滚、连续解码 cursor 推进、非法
-代码模式拒绝。
+`form_coverage` 运行时追踪成功解码的 form，并断言 149 个已定义的非 INVALID form 全部至少命中一次；新增 form 会自动扩大门禁要求。当前共有 213 条表驱动正例/负例用例，外加逐字节截断、顺序 cursor 与非法 mode 检查。
 
 ## 权威来源
 
@@ -66,7 +68,6 @@ ctest --test-dir proj/pno/build -R pianola.dec --output-on-failure
 
 ## 后续
 
-- 从 `research/decoder/iced/src/UnitTests/Intel/Decoder/DecoderTest{16,32,64}.txt`
-  抽取已支持指令族的黄金向量，自动生成 `dec_test_cases.h` 的补充表；
+- 继续扩展未覆盖的编码边界（例如段覆盖组合、REX/legacy prefix 顺序、各位移截断点），每条用例先用 `iced_check probe` 确认期望；
 - 增加真实二进制差分门禁：用 `pnocheck` 与 `iced_check dump` 对同一份 `.text`
   逐条比对解码长度，防止串位。

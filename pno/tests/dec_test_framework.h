@@ -47,6 +47,8 @@ typedef struct pno_test_case {
     .mem = { .base = (b), .index = (i), .scale = (s), .disp = (int64_t)(d), .addr_width = (w), .segment = (seg) } \
 }
 
+static unsigned char pno_test_form_seen[PNO_FORM_COUNT];
+
 static inline int pno_test_run_suite(const char *suite_name, const pno_test_case_t *cases, size_t count) {
     pno_dec_t dec;
     pno_ins_t ins;
@@ -96,6 +98,12 @@ static inline int pno_test_run_suite(const char *suite_name, const pno_test_case
                     suite_name, tc->name, (unsigned)ins.form, (unsigned)tc->expected_form);
             return 1;
         }
+        if (ins.form >= PNO_FORM_COUNT) {
+            fprintf(stderr, "[%s] FAIL [%s]: form out of range: %u\n",
+                    suite_name, tc->name, (unsigned)ins.form);
+            return 1;
+        }
+        pno_test_form_seen[ins.form] = 1;
 
         if (ins.code_size != tc->mode) {
             fprintf(stderr, "[%s] FAIL [%s]: code_size mismatch: got %u, expected %u\n",
@@ -172,6 +180,31 @@ static inline int pno_test_run_suite(const char *suite_name, const pno_test_case
     }
 
     printf("  [PASS] %-28s (%zu cases)\n", suite_name, count);
+    return 0;
+}
+
+static inline int pno_test_verify_all_forms(void) {
+    unsigned tested = 0;
+    unsigned missing = 0;
+
+    for (pno_form_t form = 1; form < PNO_FORM_COUNT; form++) {
+        const pno_form_desc_t *info = pno_form_info(form);
+
+        if (!info || info->op == PNO_OP_INVALID)
+            continue;
+        if (pno_test_form_seen[form]) {
+            tested++;
+        } else {
+            fprintf(stderr, "[form coverage] missing form %u\n", (unsigned)form);
+            missing++;
+        }
+    }
+
+    if (missing != 0) {
+        fprintf(stderr, "[form coverage] tested %u, missing %u\n", tested, missing);
+        return 1;
+    }
+    printf("  [PASS] %-28s (%u forms)\n", "form_coverage", tested);
     return 0;
 }
 
