@@ -15,19 +15,19 @@ typedef struct pno_dec {
 
     uint64_t ip;
 
-    uint32_t mode;
+    pno_dec_mode_t mode;
     uint32_t flg;
 } pno_dec_t;
 ```
 
-实际字段可随 Decoder 实现调整。至少要能表达输入范围、当前位置、当前 guest IP 和解码模式。
+实际字段可随 Decoder 实现调整。`mode` 使用 `pno_dec_mode_t`，可取 `PNO_DEC_MODE_16`、`PNO_DEC_MODE_32` 或 `PNO_DEC_MODE_64`。至少要能表达输入范围、当前位置、当前 guest IP 和解码模式。
 
 ## 初始化
 
 初始化只建立 Decoder 状态，不解码指令，并校验输入：
 
 ```c
-bool pno_dec_init(pno_dec_t *d, const void *buf, size_t sz, uint64_t ip, uint32_t mode);
+bool pno_dec_init(pno_dec_t *d, const void *buf, size_t sz, uint64_t ip, pno_dec_mode_t mode);
 ```
 
 - 返回 `true`：成功，`d` 进入可解码状态；
@@ -70,32 +70,37 @@ while ((len = pno_dec_decode(&dec, &ins)) > 0) {
 M2 落地解码机制，指令数量服从机制需要：
 
 ```text
-前缀收集      F0/F2/F3、段覆盖(26/2E/36/3E/64/65)、66/67、REX(40-4F)
-宽度选择      REX.W 在 form 与 form_w 之间切换（表项双 form）
-ModRM/SIB     mod=00/01/10/11、SIB scale/index/base、disp8/disp32
-RIP 相对      mod=00 rm=101；解码后 disp 修正为绝对目标（下条起点 + disp32）
+代码模式      PNO_DEC_MODE_16 / 32 / 64；REX 仅在 64 位模式识别
+操作数宽度    16: 默认16、66=>32；32: 默认32、66=>16；64: 默认32、66=>16、REX.W=>64
+地址宽度      16: 默认16、67=>32；32: 默认32、67=>16；64: 默认64、67=>32
+ModRM 地址    16 位 BX/BP/SI/DI 组合与 disp16；32/64 位 ModRM/SIB 与 disp32
+RIP 相对      仅地址宽度64的 mod=00 rm=101；地址宽度32时按绝对 disp32 处理
 group /digit  80/81/83 的 ModRM.reg 字段查 grp 表选操作
-立即数规则    83 组 imm8 符号扩展、81/C7 + REX.W imm32 符号扩展、B8+r + REX.W 读 imm64
+立即数规则    16 位立即数；83 imm8 符号扩展；64 位 rm 目的操作数的 imm32 符号扩展；B8+r + REX.W 读 imm64
 字节寄存器    无 REX 时 rm/reg 4-7 映射 AH-CH-DH-BH；有 REX 映射 SPL-R15B
 ```
 
 策略边界（宁可拒绝，绝不猜错）：
 
-- `66` / `67` / `F2` / `F3` 一律返回 `PNO_DEC_UNSUPPORTED`，等实现 16 位宽度与 32 位寻址后再放开；
+- 对当前支持的编码族，`66` / `67` 按代码模式切换操作数宽度 / 地址宽度；`F2` / `F3` 仍返回 `PNO_DEC_UNSUPPORTED`；
+- 16 位和 32 位代码模式中的 `40-4F` 当前视为未支持 opcode；REX 前缀仅在 64 位代码模式识别；
 - 未收录的 opcode 返回 `PNO_DEC_UNSUPPORTED`；已实现编码族中违反结构约束的编码（如 LEA `mod=11`、C6/C7 非 `/0`）返回 `PNO_DEC_INVALID`；
 - `LOCK` 记录进 `pno_ins_t.lock`，不在 decode 层校验合法性；
-- 段覆盖记录进 `pno_mem_t.segment`（64 位下 CS/DS/ES/SS 作为提示保留原值）；
+- 段覆盖记录进 `pno_mem_t.segment`；内存实例通过 `pno_mem_t.addr_width` 保留有效地址宽度；
+- 64 位模式下 `mod=00, rm=101` 始终按 IP 相对处理：默认地址宽度为 RIP 相对，`67` 前缀则为 EIP 相对，且有效地址截断到 32 位；32 位模式下同一编码是绝对 disp32；
+- 立即数按操作数宽度归一化后存入 `pno_opd_t.value.imm`：16/32 位操作数零扩展为对应宽度，64 位操作数保持 64 位。`83` 组 imm8 先符号扩展再按该宽度归一化；
 - REX 只在紧邻 opcode 时生效，其后出现的 legacy 前缀将其清零（SDM 规则）；
+- 近分支的 rel16/rel32 按有效操作数宽度选择，rel8 不受 `66` 影响；在 64 位模式下 `66` 不影响近分支，仍为 rel32；相对目标及 decoder IP 在 16/32 位模式按代码位宽回绕；
 - `REX.W` 对 Jcc rel32 当前被忽略而非报错——已知简化，后续加校验。
 
 M2 覆盖的编码族：
 
 ```text
-ALU rm,r / r,rm（01/03 行 × ADD OR ADC SBB AND SUB XOR CMP，32/64 位）
-group1 80/81/83（rm8,imm8 / rm,imm32 / rm,imm8 符号扩展）
-MOV 88/8A/89/8B/C6/C7 与 B8+r 的 imm64 形式
-LEA 8D（mod=11 非法）
-累加器立即数 05/2D/3D 的 REX.W simm32 形式
+ALU rm,r / r,rm（01/03 行 × ADD OR ADC SBB AND SUB XOR CMP，16/32/64 位）
+group1 80/81/83（rm8,imm8；rm{16,32},imm{16,32}；rm{16,32,64},imm8 符号扩展）
+MOV 88/8A/89/8B/C6/C7 与 B8+r：r/m forms 支持 16/32/64 位；C7 64 位 sign-extend imm32，B8+r 按宽度读 imm16/imm32，REX.W 时读 imm64
+LEA 8D（16/32/64 位目的宽度；mod=11 非法）
+累加器立即数 05/2D/3D（16/32 位直接立即数，64 位 sign-extended imm32）
 ```
 
 ## M1 当前实现
@@ -282,11 +287,14 @@ typedef struct pno_ins {
     uint8_t len;
     pno_cc_t cc;
     uint8_t lock;
-    uint8_t reserved;
+    pno_dec_mode_t code_size;  /* PNO_DEC_MODE_16/32/64 */
 
     pno_form_t form;
     pno_opd_t opd[4];
 } pno_ins_t;
 ```
+
+- `code_size`：解码时的代码模式（`PNO_DEC_MODE_16/32/64`）。Lift 需要该信息推导隐式操作数宽度，如 RET/CALL 的栈宽度、PUSH/POP 在 64 位模式下的默认宽度等。
+- `pno_dec_mode_t` 是 `uint8_t` typedef，保留紧凑字段布局；`PNO_DEC_MODE_16/32/64` 是支持的命名值。C 不会把该 typedef 限制为这三个值，decoder 对其他值返回 `PNO_DEC_UNSUPPORTED`。
 
 这里的布局仍是阶段性接口，不是最终 ABI。首先验证语义和调用边界，再根据实际指令集合与基准压缩。

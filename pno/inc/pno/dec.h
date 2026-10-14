@@ -42,16 +42,71 @@ enum {
     PNO_FORM_RET,
     PNO_FORM_RET_IMM16,
     PNO_FORM_JMP_REL8,
+    PNO_FORM_JMP_REL16,
     PNO_FORM_JMP_REL32,
     PNO_FORM_JCC_REL8,
+    PNO_FORM_JCC_REL16,
     PNO_FORM_JCC_REL32,
+    PNO_FORM_CALL_REL16,
     PNO_FORM_CALL_REL32,
+    PNO_FORM_PUSH_R16,
+    PNO_FORM_PUSH_R32,
     PNO_FORM_PUSH_R64,
+    PNO_FORM_POP_R16,
+    PNO_FORM_POP_R32,
     PNO_FORM_POP_R64,
+    PNO_FORM_MOV_R16_IMM16,
     PNO_FORM_MOV_R32_IMM32,
+    PNO_FORM_ADD_AX_IMM16,
     PNO_FORM_ADD_EAX_IMM32,
+    PNO_FORM_SUB_AX_IMM16,
     PNO_FORM_SUB_EAX_IMM32,
+    PNO_FORM_CMP_AX_IMM16,
     PNO_FORM_CMP_EAX_IMM32,
+
+    /* 16-bit variants for existing ALU forms. */
+    PNO_FORM_ADD_RM16_R16,
+    PNO_FORM_ADD_R16_RM16,
+    PNO_FORM_OR_RM16_R16,
+    PNO_FORM_OR_R16_RM16,
+    PNO_FORM_ADC_RM16_R16,
+    PNO_FORM_ADC_R16_RM16,
+    PNO_FORM_SBB_RM16_R16,
+    PNO_FORM_SBB_R16_RM16,
+    PNO_FORM_AND_RM16_R16,
+    PNO_FORM_AND_R16_RM16,
+    PNO_FORM_SUB_RM16_R16,
+    PNO_FORM_SUB_R16_RM16,
+    PNO_FORM_XOR_RM16_R16,
+    PNO_FORM_XOR_R16_RM16,
+    PNO_FORM_CMP_RM16_R16,
+    PNO_FORM_CMP_R16_RM16,
+
+    /* Group 81 / 83 / 80: rm,imm16/32 / rm,imm8 (sign-extended). */
+    PNO_FORM_ADD_RM16_IMM16,
+    PNO_FORM_ADD_RM16_IMM8,
+    PNO_FORM_OR_RM16_IMM16,
+    PNO_FORM_OR_RM16_IMM8,
+    PNO_FORM_ADC_RM16_IMM16,
+    PNO_FORM_ADC_RM16_IMM8,
+    PNO_FORM_SBB_RM16_IMM16,
+    PNO_FORM_SBB_RM16_IMM8,
+    PNO_FORM_AND_RM16_IMM16,
+    PNO_FORM_AND_RM16_IMM8,
+    PNO_FORM_SUB_RM16_IMM16,
+    PNO_FORM_SUB_RM16_IMM8,
+    PNO_FORM_XOR_RM16_IMM16,
+    PNO_FORM_XOR_RM16_IMM8,
+    PNO_FORM_CMP_RM16_IMM16,
+    PNO_FORM_CMP_RM16_IMM8,
+
+    /* MOV r/m forms. */
+    PNO_FORM_MOV_RM16_R16,
+    PNO_FORM_MOV_R16_RM16,
+    PNO_FORM_MOV_RM16_IMM16,
+
+    /* LEA r, m. */
+    PNO_FORM_LEA_R16_M,
 
     /* ALU rm,r / r,rm rows; 32-bit default, REX.W promotes to 64-bit. */
     PNO_FORM_ADD_RM32_R32,
@@ -164,8 +219,12 @@ typedef enum pno_dec_error {
     PNO_DEC_UNSUPPORTED = -5,
 } pno_dec_error_t;
 
-/* M1 currently decodes 64-bit guest code. */
+/* Compact mode value; the named enumerators are its supported values. */
+typedef uint8_t pno_dec_mode_t;
+
 enum {
+    PNO_DEC_MODE_16 = 16,
+    PNO_DEC_MODE_32 = 32,
     PNO_DEC_MODE_64 = 64,
 };
 
@@ -195,6 +254,12 @@ enum {
      * (instruction end + disp32).
      */
     PNO_REG_RIP,
+
+    /*
+     * EIP as the base of IP-relative memory operands in 64-bit mode with a
+     * 67 (address-size) prefix: (EIP + disp32) truncated to 32 bits.
+     */
+    PNO_REG_EIP,
 
     /* 8-bit low registers: regs 0-3, or any of 0-15 with a REX prefix. */
     PNO_REG_AL,
@@ -289,6 +354,7 @@ typedef struct pno_mem {
     pno_reg_t base;
     pno_reg_t index;
     pno_reg_t segment;
+    uint8_t addr_width; /* Effective address size: 16, 32, or 64 bits. */
     uint8_t scale;
     int64_t disp;
 } pno_mem_t;
@@ -311,7 +377,7 @@ typedef struct pno_dec {
 
     uint64_t ip;
 
-    uint32_t mode;
+    pno_dec_mode_t mode;
     uint32_t flg;
 } pno_dec_t;
 
@@ -320,8 +386,8 @@ typedef struct pno_ins {
     uint64_t ip;
     uint8_t len;
     pno_cc_t cc;
-    uint8_t lock; /* F0 seen */
-    uint8_t reserved;
+    uint8_t lock;        /* F0 seen */
+    pno_dec_mode_t code_size; /* Code bitness when decoded: 16/32/64. */
 
     pno_form_t form;
     pno_opd_t opd[4];
@@ -333,7 +399,7 @@ typedef struct pno_ins {
  * *d is left unmodified. sz == 0 is valid: the next pno_dec_decode()
  * then returns PNO_DEC_END.
  */
-bool pno_dec_init(pno_dec_t *d, const void *buf, size_t sz, uint64_t ip, uint32_t mode);
+bool pno_dec_init(pno_dec_t *d, const void *buf, size_t sz, uint64_t ip, pno_dec_mode_t mode);
 
 /* Decode one instruction; returns 1..15 on success, non-positive on failure. */
 int pno_dec_decode(pno_dec_t *d, pno_ins_t *out);

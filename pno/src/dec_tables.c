@@ -24,6 +24,9 @@ const pno_form_desc_t *pno_form_info(pno_form_t form) {
     return &pno_forms[form];
 }
 
+#define PNO_MAP_ONEBYTE_FORM16(opcode, form)
+#define PNO_GRP1_IMM16_ROW(digit, form)
+#define PNO_GRP1_IMM8S16_ROW(digit, form)
 #define PNO_MAP_ONEBYTE_ROW(opcode, form, form_w, kind) [opcode] = { (form), (form_w), (kind) },
 #define PNO_MAP_TWOBYTE_JCC32_ROW(cc)
 #define PNO_GRP1_IMM8_ROW(digit, form)
@@ -95,3 +98,61 @@ const pno_opcode_entry_t pno_grp1_imm8s[PNO_GRP_SIZE] = {
 #undef PNO_GRP1_IMM8_ROW
 #undef PNO_GRP1_IMM32_ROW
 #undef PNO_GRP1_IMM8S_ROW
+
+#undef PNO_MAP_ONEBYTE_FORM16
+#define PNO_MAP_ONEBYTE_FORM16(opcode, form) [opcode] = (form),
+#undef PNO_GRP1_IMM16_ROW
+#define PNO_GRP1_IMM16_ROW(digit, form)
+#define PNO_MAP_ONEBYTE_ROW(opcode, form, form_w, kind)
+#define PNO_MAP_TWOBYTE_JCC32_ROW(cc)
+#define PNO_GRP1_IMM8_ROW(digit, form)
+#define PNO_GRP1_IMM32_ROW(digit, form, form_w)
+#define PNO_GRP1_IMM8S_ROW(digit, form, form_w)
+const pno_form_t pno_map_onebyte_16[PNO_MAP_SIZE] = {
+#include "dec_opcodes.def"
+};
+#undef PNO_MAP_ONEBYTE_ROW
+#undef PNO_MAP_TWOBYTE_JCC32_ROW
+#undef PNO_GRP1_IMM8_ROW
+#undef PNO_GRP1_IMM32_ROW
+#undef PNO_GRP1_IMM8S_ROW
+
+#undef PNO_MAP_ONEBYTE_FORM16
+#define PNO_MAP_ONEBYTE_FORM16(opcode, form)
+#undef PNO_GRP1_IMM16_ROW
+#define PNO_GRP1_IMM16_ROW(digit, form) [digit] = (form),
+#define PNO_MAP_ONEBYTE_ROW(opcode, form, form_w, kind)
+#define PNO_MAP_TWOBYTE_JCC32_ROW(cc)
+#define PNO_GRP1_IMM8_ROW(digit, form)
+#define PNO_GRP1_IMM32_ROW(digit, form, form_w)
+#define PNO_GRP1_IMM8S_ROW(digit, form, form_w)
+const pno_form_t pno_grp1_imm16[PNO_GRP_SIZE] = {
+#include "dec_opcodes.def"
+};
+#undef PNO_MAP_ONEBYTE_ROW
+#undef PNO_MAP_TWOBYTE_JCC32_ROW
+#undef PNO_GRP1_IMM8_ROW
+#undef PNO_GRP1_IMM32_ROW
+#undef PNO_GRP1_IMM8S_ROW
+#undef PNO_MAP_ONEBYTE_FORM16
+#undef PNO_GRP1_IMM16_ROW
+#undef PNO_GRP1_IMM8S16_ROW
+#define PNO_GRP1_IMM8S16_ROW(digit, form) [digit] = (form),
+#define PNO_MAP_ONEBYTE_FORM16(opcode, form)
+#define PNO_GRP1_IMM16_ROW(digit, form)
+#define PNO_MAP_ONEBYTE_ROW(opcode, form, form_w, kind)
+#define PNO_MAP_TWOBYTE_JCC32_ROW(cc)
+#define PNO_GRP1_IMM8_ROW(digit, form)
+#define PNO_GRP1_IMM32_ROW(digit, form, form_w)
+#define PNO_GRP1_IMM8S_ROW(digit, form, form_w)
+const pno_form_t pno_grp1_imm8s16[PNO_GRP_SIZE] = {
+#include "dec_opcodes.def"
+};
+#undef PNO_MAP_ONEBYTE_ROW
+#undef PNO_MAP_TWOBYTE_JCC32_ROW
+#undef PNO_GRP1_IMM8_ROW
+#undef PNO_GRP1_IMM32_ROW
+#undef PNO_GRP1_IMM8S_ROW
+#undef PNO_MAP_ONEBYTE_FORM16
+#undef PNO_GRP1_IMM16_ROW
+#undef PNO_GRP1_IMM8S16_ROW

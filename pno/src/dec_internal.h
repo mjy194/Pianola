@@ -138,6 +138,9 @@ extern const pno_opcode_entry_t pno_map_onebyte[PNO_MAP_SIZE];
 extern const pno_opcode_entry_t pno_map_twobyte[PNO_MAP_SIZE];
 extern const pno_opcode_entry_t pno_grp1_imm8[PNO_GRP_SIZE];
 extern const pno_opcode_entry_t pno_grp1_imm32[PNO_GRP_SIZE];
+extern const pno_form_t pno_map_onebyte_16[PNO_MAP_SIZE];
+extern const pno_form_t pno_grp1_imm16[PNO_GRP_SIZE];
+extern const pno_form_t pno_grp1_imm8s16[PNO_GRP_SIZE];
 extern const pno_opcode_entry_t pno_grp1_imm8s[PNO_GRP_SIZE];
 
 #endif /* PNO_DEC_INTERNAL_H */

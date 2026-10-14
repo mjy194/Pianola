@@ -1,6 +1,6 @@
 #include "dec_internal.h"
 
-bool pno_dec_init(pno_dec_t *d, const void *buf, size_t sz, uint64_t ip, uint32_t mode) {
+bool pno_dec_init(pno_dec_t *d, const void *buf, size_t sz, uint64_t ip, pno_dec_mode_t mode) {
     const uint8_t *bytes;
 
     if (!d || !buf)
@@ -92,6 +92,17 @@ static int pno_tx_read_i8(pno_dec_tx_t *tx, int8_t *out) {
     return 0;
 }
 
+static int pno_tx_read_i16(pno_dec_tx_t *tx, int16_t *out) {
+    uint16_t value;
+    int rc = pno_tx_read_u16(tx, &value);
+
+    if (rc)
+        return rc;
+
+    *out = (int16_t)value;
+    return 0;
+}
+
 static int pno_tx_read_i32(pno_dec_tx_t *tx, int32_t *out) {
     uint32_t value;
     int rc = pno_tx_read_u32(tx, &value);
@@ -104,7 +115,8 @@ static int pno_tx_read_i32(pno_dec_tx_t *tx, int32_t *out) {
 }
 
 /* Collect legacy prefixes and the final REX; return the opcode byte. */
-static int pno_collect_pfx(pno_dec_tx_t *tx, pno_pfx_t *pfx, uint8_t *opcode) {
+static int pno_collect_pfx(
+    pno_dec_tx_t *tx, pno_pfx_t *pfx, uint8_t *opcode, pno_dec_mode_t mode) {
     for (;;) {
         uint8_t b;
         int rc = pno_tx_read_u8(tx, &b);
@@ -159,7 +171,7 @@ static int pno_collect_pfx(pno_dec_tx_t *tx, pno_pfx_t *pfx, uint8_t *opcode) {
             pfx->rex = 0;
             continue;
         default:
-            if (b >= PNO_PFX_REX_FIRST && b <= PNO_PFX_REX_LAST) {
+            if (mode == PNO_DEC_MODE_64 && b >= PNO_PFX_REX_FIRST && b <= PNO_PFX_REX_LAST) {
                 pfx->rex = b;
                 continue;
             }
@@ -182,31 +194,115 @@ static pno_reg_t pno_reg8(const pno_pfx_t *pfx, uint8_t n, uint8_t rex_bit) {
     return (pno_reg_t)(PNO_REG_AH + (n - 4));
 }
 
+static uint8_t pno_operand_width(pno_dec_mode_t mode, const pno_pfx_t *pfx) {
+    if (mode == PNO_DEC_MODE_64) {
+        if (pfx->rex & PNO_REX_W)
+            return 64;
+        return pfx->opsz ? 16 : 32;
+    }
+    if (mode == PNO_DEC_MODE_32)
+        return pfx->opsz ? 16 : 32;
+    return pfx->opsz ? 32 : 16;
+}
+
+static uint8_t pno_address_width(pno_dec_mode_t mode, const pno_pfx_t *pfx) {
+    if (mode == PNO_DEC_MODE_64)
+        return pfx->adrsz ? 32 : 64;
+    if (mode == PNO_DEC_MODE_32)
+        return pfx->adrsz ? 16 : 32;
+    return pfx->adrsz ? 32 : 16;
+}
+
 /*
- * Build the RM operand of a ModRM byte (consumes SIB and displacement).
- * mod=11 -> register; mod=00 rm=101 -> RIP-relative (disp fixed up later);
- * rm=100 -> SIB with the no-index / no-base special cases.
+ * Normalize an immediate value to its operand width. The dynamic value is
+ * always stored zero-extended within that width, so consumers can treat it
+ * as an unsigned value of `width` bits.
  */
-static int pno_modrm_rm(
-    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t mod, uint8_t rm, int wide, pno_opd_t *opd) {
-    pno_mem_t *mem;
-    int disp32 = 0;
+static uint64_t pno_imm_normalize(uint64_t value, uint8_t width) {
+    if (width == 8)
+        return (uint8_t)value;
+    if (width == 16)
+        return (uint16_t)value;
+    if (width == 32)
+        return (uint32_t)value;
+    return value;
+}
+
+static uint64_t pno_wrap_ip(uint64_t ip, pno_dec_mode_t mode) {
+    if (mode == PNO_DEC_MODE_16)
+        return (uint16_t)ip;
+    if (mode == PNO_DEC_MODE_32)
+        return (uint32_t)ip;
+    return ip;
+}
+
+static int pno_modrm_addr16(
+    pno_dec_tx_t *tx, uint8_t mod, uint8_t rm, pno_mem_t *mem) {
     int rc;
 
-    if (mod == 3) {
-        opd->kind = PNO_OPD_REG;
-        opd->value.reg = wide ? pno_gpr(pfx->rex & PNO_REX_B, rm)
-                              : pno_reg8(pfx, rm, pfx->rex & PNO_REX_B);
-        return 0;
+    switch (rm) {
+    case 0:
+        mem->base = PNO_REG_RBX;
+        mem->index = PNO_REG_RSI;
+        break;
+    case 1:
+        mem->base = PNO_REG_RBX;
+        mem->index = PNO_REG_RDI;
+        break;
+    case 2:
+        mem->base = PNO_REG_RBP;
+        mem->index = PNO_REG_RSI;
+        break;
+    case 3:
+        mem->base = PNO_REG_RBP;
+        mem->index = PNO_REG_RDI;
+        break;
+    case 4:
+        mem->base = PNO_REG_RSI;
+        break;
+    case 5:
+        mem->base = PNO_REG_RDI;
+        break;
+    case 6:
+        if (mod == 0) {
+            uint16_t disp;
+
+            rc = pno_tx_read_u16(tx, &disp);
+            if (rc)
+                return rc;
+            mem->disp = disp;
+            return 0;
+        }
+        mem->base = PNO_REG_RBP;
+        break;
+    case 7:
+        mem->base = PNO_REG_RBX;
+        break;
     }
 
-    opd->kind = PNO_OPD_MEM;
-    mem = &opd->value.mem;
-    mem->base = PNO_REG_NONE;
-    mem->index = PNO_REG_NONE;
-    mem->segment = pfx->seg;
-    mem->scale = 1;
-    mem->disp = 0;
+    if (mod == 1) {
+        int8_t disp;
+
+        rc = pno_tx_read_i8(tx, &disp);
+        if (rc)
+            return rc;
+        mem->disp = disp;
+    } else if (mod == 2) {
+        int16_t disp;
+
+        rc = pno_tx_read_i16(tx, &disp);
+        if (rc)
+            return rc;
+        mem->disp = disp;
+    }
+    return 0;
+}
+
+static int pno_modrm_addr32_64(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode, uint8_t mod, uint8_t rm,
+    uint8_t addr_width, pno_mem_t *mem) {
+    int disp32 = 0;
+    int rc;
 
     if (rm == 4) {
         uint8_t sib, idx, base;
@@ -218,44 +314,76 @@ static int pno_modrm_rm(
         mem->scale = (uint8_t)(1u << (sib >> 6));
         idx = (uint8_t)((sib >> 3) & 7);
         base = (uint8_t)(sib & 7);
-
-        /* index=100 means "no index" unless REX.X promotes it to R12. */
         if (idx != 4 || (pfx->rex & PNO_REX_X))
             mem->index = pno_gpr(pfx->rex & PNO_REX_X, idx);
-        /* base=101 with mod=00 is no-base regardless of REX.B. */
         if (base == 5 && mod == 0)
             disp32 = 1;
         else
             mem->base = pno_gpr(pfx->rex & PNO_REX_B, base);
     } else if (rm == 5 && mod == 0) {
-        /* rm=101 with mod=00 is RIP-relative regardless of REX.B. */
-        mem->base = PNO_REG_RIP;
+        /*
+         * In 64-bit mode, mod=00 rm=101 is always IP-relative: RIP with the
+         * default 64-bit address size, EIP when the 67 prefix selects 32-bit
+         * addressing. In 32-bit mode it is an absolute disp32.
+         */
+        if (mode == PNO_DEC_MODE_64)
+            mem->base = addr_width == 64 ? PNO_REG_RIP : PNO_REG_EIP;
         disp32 = 1;
     } else {
         mem->base = pno_gpr(pfx->rex & PNO_REX_B, rm);
     }
 
     if (mod == 1) {
-        int8_t d;
+        int8_t disp;
 
-        rc = pno_tx_read_i8(tx, &d);
+        rc = pno_tx_read_i8(tx, &disp);
         if (rc)
             return rc;
-        mem->disp = d;
+        mem->disp = disp;
     } else if (mod == 2 || disp32) {
-        int32_t d;
+        int32_t disp;
 
-        rc = pno_tx_read_i32(tx, &d);
+        rc = pno_tx_read_i32(tx, &disp);
         if (rc)
             return rc;
-        mem->disp = d;
+        mem->disp = disp;
     }
-
     return 0;
 }
 
+/* Resolve the r/m operand separately from the opcode's data width. */
+static int pno_modrm_rm(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode, uint8_t mod, uint8_t rm,
+    uint8_t reg_width, uint8_t addr_width, pno_opd_t *opd) {
+    pno_mem_t *mem;
+    int rc;
+
+    if (mod == 3) {
+        opd->kind = PNO_OPD_REG;
+        opd->value.reg = reg_width == 8 ? pno_reg8(pfx, rm, pfx->rex & PNO_REX_B)
+                                        : pno_gpr(pfx->rex & PNO_REX_B, rm);
+        return 0;
+    }
+
+    opd->kind = PNO_OPD_MEM;
+    mem = &opd->value.mem;
+    mem->base = PNO_REG_NONE;
+    mem->index = PNO_REG_NONE;
+    mem->segment = pfx->seg;
+    mem->addr_width = addr_width;
+    mem->scale = 1;
+    mem->disp = 0;
+
+    if (addr_width == 16)
+        rc = pno_modrm_addr16(tx, mod, rm, mem);
+    else
+        rc = pno_modrm_addr32_64(tx, pfx, mode, mod, rm, addr_width, mem);
+    return rc;
+}
+
 static int pno_decode_rel(
-    pno_dec_tx_t *tx, uint64_t start_ip, pno_form_t form, pno_enc_kind_t kind, pno_ins_t *out) {
+    pno_dec_tx_t *tx, uint64_t start_ip, pno_form_t form, pno_enc_kind_t kind,
+    uint8_t rel_width, pno_dec_mode_t mode, pno_ins_t *out) {
     int64_t disp;
     int rc;
 
@@ -263,6 +391,13 @@ static int pno_decode_rel(
         int8_t value;
 
         rc = pno_tx_read_i8(tx, &value);
+        if (rc)
+            return rc;
+        disp = value;
+    } else if (rel_width == 16) {
+        int16_t value;
+
+        rc = pno_tx_read_i16(tx, &value);
         if (rc)
             return rc;
         disp = value;
@@ -278,31 +413,42 @@ static int pno_decode_rel(
     out->form = form;
     out->len = (uint8_t)(tx->cur - tx->start);
     out->opd[0].kind = PNO_OPD_REL;
-    out->opd[0].value.rel = start_ip + (uint64_t)out->len + (uint64_t)disp;
+    out->opd[0].value.rel = pno_wrap_ip(start_ip + out->len + (uint64_t)disp, mode);
     return (int)out->len;
 }
 
-static int pno_decode_internal(pno_dec_tx_t *tx, uint64_t start_ip, pno_ins_t *out) {
+static pno_form_t pno_select_width_form(
+    const pno_opcode_entry_t *entry, pno_form_t form16, uint8_t width) {
+    if (width == 16)
+        return form16;
+    return width == 64 ? entry->form_w : entry->form;
+}
+
+static int pno_decode_internal(
+    pno_dec_tx_t *tx, uint64_t start_ip, pno_dec_mode_t mode, pno_ins_t *out) {
     const pno_opcode_entry_t *entry;
     pno_pfx_t pfx = { 0 };
+    pno_form_t form16;
     uint8_t opcode;
+    uint8_t op_width;
+    uint8_t addr_width;
     unsigned i;
     int rc;
 
     pfx.seg = PNO_REG_NONE;
-
-    rc = pno_collect_pfx(tx, &pfx, &opcode);
+    rc = pno_collect_pfx(tx, &pfx, &opcode, mode);
     if (rc)
         return rc;
 
     entry = &pno_map_onebyte[opcode];
     if (entry->kind == PNO_ENC_NONE)
         return PNO_DEC_UNSUPPORTED;
-
-    /* Width- or semantics-changing prefixes are rejected, never guessed. */
-    if (pfx.opsz || pfx.adrsz || pfx.rep)
+    if (pfx.rep)
         return PNO_DEC_UNSUPPORTED;
 
+    op_width = pno_operand_width(mode, &pfx);
+    addr_width = pno_address_width(mode, &pfx);
+    form16 = op_width == 16 ? pno_map_onebyte_16[opcode] : PNO_FORM_INVALID;
     out->lock = pfx.lock;
 
     switch (entry->kind) {
@@ -311,11 +457,18 @@ static int pno_decode_internal(pno_dec_tx_t *tx, uint64_t start_ip, pno_ins_t *o
         break;
 
     case PNO_ENC_REL8:
-    case PNO_ENC_REL32:
-        rc = pno_decode_rel(tx, start_ip, entry->form, entry->kind, out);
+    case PNO_ENC_REL32: {
+        uint8_t rel_width = entry->kind == PNO_ENC_REL8 ? 8 : (mode == PNO_DEC_MODE_64 ? 32 : op_width);
+        pno_form_t form = entry->kind == PNO_ENC_REL8 ? entry->form
+                                                      : pno_select_width_form(entry, form16, rel_width);
+
+        if (form == PNO_FORM_INVALID)
+            return PNO_DEC_UNSUPPORTED;
+        rc = pno_decode_rel(tx, start_ip, form, entry->kind, rel_width, mode, out);
         if (rc <= 0)
             return rc;
         break;
+    }
 
     case PNO_ENC_IMM16: {
         uint16_t value;
@@ -330,25 +483,51 @@ static int pno_decode_internal(pno_dec_tx_t *tx, uint64_t start_ip, pno_ins_t *o
     }
 
     case PNO_ENC_IMM32_ACC: {
-        uint32_t value;
+        uint64_t value;
+        pno_form_t form = pno_select_width_form(entry, form16, op_width);
 
-        rc = pno_tx_read_u32(tx, &value);
-        if (rc)
-            return rc;
-        out->form = (pfx.rex & PNO_REX_W) ? entry->form_w : entry->form;
+        if (form == PNO_FORM_INVALID)
+            return PNO_DEC_UNSUPPORTED;
+        if (op_width == 16) {
+            uint16_t value16;
+
+            rc = pno_tx_read_u16(tx, &value16);
+            if (rc)
+                return rc;
+            value = value16;
+        } else {
+            uint32_t value32;
+
+            rc = pno_tx_read_u32(tx, &value32);
+            if (rc)
+                return rc;
+            value = op_width == 64 ? (uint64_t)(int64_t)(int32_t)value32 : value32;
+        }
+        out->form = form;
         out->opd[0].kind = PNO_OPD_REG;
         out->opd[0].value.reg = PNO_REG_RAX;
         out->opd[1].kind = PNO_OPD_IMM;
-        out->opd[1].value.imm = (pfx.rex & PNO_REX_W) ? (uint64_t)(int64_t)(int32_t)value : value;
+        out->opd[1].value.imm = value;
         break;
     }
 
     case PNO_ENC_REG_IMM32: {
         uint64_t imm;
+        pno_form_t form = pno_select_width_form(entry, form16, op_width);
 
-        /* REX.W B8+r reads a full imm64 (10-byte instruction). */
-        if (pfx.rex & PNO_REX_W) {
+        if (form == PNO_FORM_INVALID)
+            return PNO_DEC_UNSUPPORTED;
+        if (op_width == 16) {
+            uint16_t value;
+
+            rc = pno_tx_read_u16(tx, &value);
+            if (rc)
+                return rc;
+            imm = value;
+        } else if (op_width == 64) {
             rc = pno_tx_read_u64(tx, &imm);
+            if (rc)
+                return rc;
         } else {
             uint32_t value;
 
@@ -357,9 +536,7 @@ static int pno_decode_internal(pno_dec_tx_t *tx, uint64_t start_ip, pno_ins_t *o
                 return rc;
             imm = value;
         }
-        if (rc)
-            return rc;
-        out->form = (pfx.rex & PNO_REX_W) ? entry->form_w : entry->form;
+        out->form = form;
         out->opd[0].kind = PNO_OPD_REG;
         out->opd[0].value.reg = pno_gpr(
             pfx.rex & PNO_REX_B, (uint8_t)(opcode - PNO_OPCODE_MOV_R32_IMM32_BASE));
@@ -368,25 +545,35 @@ static int pno_decode_internal(pno_dec_tx_t *tx, uint64_t start_ip, pno_ins_t *o
         break;
     }
 
-    case PNO_ENC_REG_ONLY:
-        out->form = entry->form;
+    case PNO_ENC_REG_ONLY: {
+        uint8_t stack_width = mode == PNO_DEC_MODE_64 ? (pfx.opsz ? 16 : 64) : op_width;
+        uint8_t base = entry->form == PNO_FORM_PUSH_R64 ? PNO_OPCODE_PUSH_R64_BASE
+                                                        : PNO_OPCODE_POP_R64_BASE;
+
+        if (stack_width == 16)
+            out->form = entry->form == PNO_FORM_PUSH_R64 ? PNO_FORM_PUSH_R16 : PNO_FORM_POP_R16;
+        else if (stack_width == 32)
+            out->form = entry->form == PNO_FORM_PUSH_R64 ? PNO_FORM_PUSH_R32 : PNO_FORM_POP_R32;
+        else
+            out->form = entry->form;
         out->opd[0].kind = PNO_OPD_REG;
-        out->opd[0].value.reg = pno_gpr(pfx.rex & PNO_REX_B,
-            (uint8_t)(opcode
-                - (entry->form == PNO_FORM_PUSH_R64 ? PNO_OPCODE_PUSH_R64_BASE
-                                                    : PNO_OPCODE_POP_R64_BASE)));
+        out->opd[0].value.reg = pno_gpr(
+            pfx.rex & PNO_REX_B, (uint8_t)(opcode - base));
         break;
+    }
 
     case PNO_ENC_JCC_REL8:
         out->cc = (pno_cc_t)(opcode - PNO_OPCODE_JCC_REL8_BASE);
-        rc = pno_decode_rel(tx, start_ip, entry->form, entry->kind, out);
+        rc = pno_decode_rel(tx, start_ip, entry->form, entry->kind, 8, mode, out);
         if (rc <= 0)
             return rc;
         break;
 
     case PNO_ENC_MAP_TWOBYTE: {
         uint8_t opcode2;
+        uint8_t rel_width = mode == PNO_DEC_MODE_64 ? 32 : op_width;
         const pno_opcode_entry_t *entry2;
+        pno_form_t form;
 
         rc = pno_tx_read_u8(tx, &opcode2);
         if (rc)
@@ -396,8 +583,9 @@ static int pno_decode_internal(pno_dec_tx_t *tx, uint64_t start_ip, pno_ins_t *o
             return PNO_DEC_UNSUPPORTED;
         if (entry2->kind != PNO_ENC_JCC_REL32)
             return PNO_DEC_INVALID;
+        form = rel_width == 16 ? PNO_FORM_JCC_REL16 : entry2->form;
         out->cc = (pno_cc_t)(opcode2 - PNO_OPCODE_JCC_REL32_BASE);
-        rc = pno_decode_rel(tx, start_ip, entry2->form, entry2->kind, out);
+        rc = pno_decode_rel(tx, start_ip, form, entry2->kind, rel_width, mode, out);
         if (rc <= 0)
             return rc;
         break;
@@ -409,7 +597,9 @@ static int pno_decode_internal(pno_dec_tx_t *tx, uint64_t start_ip, pno_ins_t *o
     case PNO_ENC_RM8_R8:
     case PNO_ENC_R8_RM8: {
         uint8_t modrm, mod, reg, rm;
-        pno_opd_t rmopd;
+        uint8_t reg_width = entry->kind == PNO_ENC_RM8_R8 || entry->kind == PNO_ENC_R8_RM8
+            ? 8 : op_width;
+        pno_opd_t rmopd = { 0 };
 
         rc = pno_tx_read_u8(tx, &modrm);
         if (rc)
@@ -417,41 +607,40 @@ static int pno_decode_internal(pno_dec_tx_t *tx, uint64_t start_ip, pno_ins_t *o
         mod = (uint8_t)(modrm >> 6);
         reg = (uint8_t)((modrm >> 3) & 7);
         rm = (uint8_t)(modrm & 7);
-
         if (entry->kind == PNO_ENC_LEA && mod == 3)
             return PNO_DEC_INVALID;
 
-        rc = pno_modrm_rm(tx, &pfx, mod, rm,
-            entry->kind == PNO_ENC_RM8_R8 || entry->kind == PNO_ENC_R8_RM8 ? 0 : 1, &rmopd);
+        rc = pno_modrm_rm(tx, &pfx, mode, mod, rm, reg_width, addr_width, &rmopd);
         if (rc)
             return rc;
 
         switch (entry->kind) {
         case PNO_ENC_RM_R:
         case PNO_ENC_RM8_R8:
-            out->form = entry->kind == PNO_ENC_RM_R && (pfx.rex & PNO_REX_W) ? entry->form_w
-                                                                             : entry->form;
+            out->form = entry->kind == PNO_ENC_RM_R
+                ? pno_select_width_form(entry, form16, op_width) : entry->form;
             out->opd[0] = rmopd;
             out->opd[1].kind = PNO_OPD_REG;
-            if (entry->kind == PNO_ENC_RM_R) {
-                out->opd[1].value.reg = pno_gpr(pfx.rex & PNO_REX_R, reg);
-            } else {
-                out->opd[1].value.reg = pno_reg8(&pfx, reg, pfx.rex & PNO_REX_R);
-            }
+            out->opd[1].value.reg = entry->kind == PNO_ENC_RM_R
+                ? pno_gpr(pfx.rex & PNO_REX_R, reg)
+                : pno_reg8(&pfx, reg, pfx.rex & PNO_REX_R);
             break;
         case PNO_ENC_R_RM:
         case PNO_ENC_R8_RM8:
         case PNO_ENC_LEA:
-            out->form = (pfx.rex & PNO_REX_W) ? entry->form_w : entry->form;
+            out->form = entry->kind == PNO_ENC_R8_RM8 ? entry->form
+                : pno_select_width_form(entry, form16, op_width);
             out->opd[0].kind = PNO_OPD_REG;
-            out->opd[0].value.reg = entry->kind == PNO_ENC_LEA || entry->kind == PNO_ENC_R_RM
-                ? pno_gpr(pfx.rex & PNO_REX_R, reg)
-                : pno_reg8(&pfx, reg, pfx.rex & PNO_REX_R);
+            out->opd[0].value.reg = entry->kind == PNO_ENC_R8_RM8
+                ? pno_reg8(&pfx, reg, pfx.rex & PNO_REX_R)
+                : pno_gpr(pfx.rex & PNO_REX_R, reg);
             out->opd[1] = rmopd;
             break;
         default:
             return PNO_DEC_INVALID;
         }
+        if (out->form == PNO_FORM_INVALID)
+            return PNO_DEC_UNSUPPORTED;
         break;
     }
 
@@ -462,8 +651,10 @@ static int pno_decode_internal(pno_dec_tx_t *tx, uint64_t start_ip, pno_ins_t *o
     case PNO_ENC_MOV_RM_IMM32: {
         uint8_t modrm, mod, digit, rm;
         const pno_opcode_entry_t *g = NULL;
-        pno_opd_t rmopd;
-        int wide;
+        pno_form_t group_form16 = PNO_FORM_INVALID;
+        pno_form_t form;
+        pno_opd_t rmopd = { 0 };
+        uint8_t rm_width;
 
         rc = pno_tx_read_u8(tx, &modrm);
         if (rc)
@@ -478,34 +669,33 @@ static int pno_decode_internal(pno_dec_tx_t *tx, uint64_t start_ip, pno_ins_t *o
             break;
         case PNO_ENC_GRP1_IMM32:
             g = &pno_grp1_imm32[digit];
+            group_form16 = op_width == 16 ? pno_grp1_imm16[digit] : PNO_FORM_INVALID;
             break;
         case PNO_ENC_GRP1_IMM8S:
             g = &pno_grp1_imm8s[digit];
+            group_form16 = op_width == 16 ? pno_grp1_imm8s16[digit] : PNO_FORM_INVALID;
             break;
         default:
-            /* C6/C7 only define /0; anything else is invalid. */
             if (digit != 0)
                 return PNO_DEC_INVALID;
             break;
         }
 
-        wide = entry->kind == PNO_ENC_GRP1_IMM32 || entry->kind == PNO_ENC_GRP1_IMM8S
-            || entry->kind == PNO_ENC_MOV_RM_IMM32;
-
-        rc = pno_modrm_rm(tx, &pfx, mod, rm, wide, &rmopd);
+        rm_width = entry->kind == PNO_ENC_GRP1_IMM8 || entry->kind == PNO_ENC_MOV_RM_IMM8
+            ? 8 : op_width;
+        rc = pno_modrm_rm(tx, &pfx, mode, mod, rm, rm_width, addr_width, &rmopd);
         if (rc)
             return rc;
 
         out->opd[0] = rmopd;
         out->opd[1].kind = PNO_OPD_IMM;
-
         if (entry->kind == PNO_ENC_GRP1_IMM8 || entry->kind == PNO_ENC_MOV_RM_IMM8) {
             uint8_t value;
 
             rc = pno_tx_read_u8(tx, &value);
             if (rc)
                 return rc;
-            out->form = g ? g->form : entry->form;
+            form = g ? g->form : entry->form;
             out->opd[1].value.imm = value;
         } else if (entry->kind == PNO_ENC_GRP1_IMM8S) {
             int8_t value;
@@ -513,19 +703,31 @@ static int pno_decode_internal(pno_dec_tx_t *tx, uint64_t start_ip, pno_ins_t *o
             rc = pno_tx_read_i8(tx, &value);
             if (rc)
                 return rc;
-            out->form = (pfx.rex & PNO_REX_W) ? g->form_w : g->form;
-            out->opd[1].value.imm = (uint64_t)(int64_t)value;
+            form = pno_select_width_form(g, group_form16, op_width);
+            out->opd[1].value.imm = pno_imm_normalize((uint64_t)(int64_t)value, op_width);
+        } else if (op_width == 16) {
+            uint16_t value;
+
+            rc = pno_tx_read_u16(tx, &value);
+            if (rc)
+                return rc;
+            form = entry->kind == PNO_ENC_GRP1_IMM32
+                ? pno_select_width_form(g, group_form16, op_width) : form16;
+            out->opd[1].value.imm = value;
         } else {
             uint32_t value;
 
             rc = pno_tx_read_u32(tx, &value);
             if (rc)
                 return rc;
-            out->form = (pfx.rex & PNO_REX_W) ? (g ? g->form_w : entry->form_w)
-                                              : (g ? g->form : entry->form);
-            out->opd[1].value.imm = (pfx.rex & PNO_REX_W) ? (uint64_t)(int64_t)(int32_t)value
-                                                          : value;
+            form = entry->kind == PNO_ENC_GRP1_IMM32 || entry->kind == PNO_ENC_MOV_RM_IMM32
+                ? pno_select_width_form(g ? g : entry, PNO_FORM_INVALID, op_width)
+                : pno_select_width_form(g, group_form16, op_width);
+            out->opd[1].value.imm = op_width == 64 ? (uint64_t)(int64_t)(int32_t)value : value;
         }
+        if (form == PNO_FORM_INVALID)
+            return PNO_DEC_UNSUPPORTED;
+        out->form = form;
         break;
     }
 
@@ -535,19 +737,21 @@ static int pno_decode_internal(pno_dec_tx_t *tx, uint64_t start_ip, pno_ins_t *o
     }
 
     out->ip = start_ip;
+    out->code_size = mode;
     out->len = (uint8_t)(tx->cur - tx->start);
-
-    /* RIP-relative fixup: disp becomes the absolute target. */
     for (i = 0; i < 4; i++) {
-        pno_mem_t *m;
+        pno_mem_t *mem;
 
         if (out->opd[i].kind != PNO_OPD_MEM)
             continue;
-        m = &out->opd[i].value.mem;
-        if (m->base == PNO_REG_RIP)
-            m->disp = (int64_t)(start_ip + (uint64_t)out->len + (uint64_t)m->disp);
+        mem = &out->opd[i].value.mem;
+        if (mem->base == PNO_REG_RIP) {
+            mem->disp = (int64_t)(start_ip + out->len + (uint64_t)mem->disp);
+        } else if (mem->base == PNO_REG_EIP) {
+            /* 32-bit effective address: EIP + disp32, truncated to 32 bits. */
+            mem->disp = (int64_t)(uint32_t)(start_ip + out->len + (uint64_t)mem->disp);
+        }
     }
-
     return (int)out->len;
 }
 
@@ -555,25 +759,28 @@ int pno_dec_decode(pno_dec_t *d, pno_ins_t *out) {
     pno_dec_tx_t tx;
     pno_ins_t tmp;
     int rc;
+    uint64_t start_ip;
 
     if (!d || !out)
         return PNO_DEC_ERROR;
     if (!d->p || !d->end || d->p == d->end)
         return PNO_DEC_END;
-    if (d->mode != PNO_DEC_MODE_64)
+    if (d->mode != PNO_DEC_MODE_16 && d->mode != PNO_DEC_MODE_32
+        && d->mode != PNO_DEC_MODE_64)
         return PNO_DEC_UNSUPPORTED;
+    start_ip = pno_wrap_ip(d->ip, d->mode);
 
     tx.cur = d->p;
     tx.start = d->p;
     tx.end = d->end;
-    tmp = (pno_ins_t){ .cc = PNO_CC_NONE };
+    tmp = (pno_ins_t){ .cc = PNO_CC_NONE, .code_size = PNO_DEC_MODE_64 };
 
-    rc = pno_decode_internal(&tx, d->ip, &tmp);
+    rc = pno_decode_internal(&tx, start_ip, d->mode, &tmp);
     if (rc <= 0)
         return rc;
 
     *out = tmp;
     d->p = tx.cur;
-    d->ip += (uint64_t)rc;
+    d->ip = pno_wrap_ip(start_ip + (uint64_t)rc, d->mode);
     return rc;
 }

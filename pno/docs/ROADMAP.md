@@ -15,12 +15,14 @@ typedef struct pno_ins pno_ins_t;
 ```c
 const pno_form_desc_t *pno_form_info(pno_form_t form);
 
-bool pno_dec_init(pno_dec_t *d, const void *buf, size_t sz, uint64_t ip, uint32_t mode);
+bool pno_dec_init(pno_dec_t *d, const void *buf, size_t sz, uint64_t ip, pno_dec_mode_t mode);
 
 int pno_dec_decode(pno_dec_t *d, pno_ins_t *out);
 ```
 
-`pno_dec_decode()` 返回有符号整数：`1..15` 是成功解码的指令长度，`0` 是一般失败，负数是分类解码错误；当前错误码定义在 `inc/pno/dec.h`。M2 已落地机制层：前缀收集（含 REX，紧邻 opcode 才生效）、REX.W 宽度选择、ModRM/SIB/disp8/disp32、RIP 相对（disp 修正为绝对目标）、group `/digit` 分派、imm8 符号扩展与 imm64 读取、字节寄存器 AH/SPL 映射；`66/67/F2/F3` 一律 `PNO_DEC_UNSUPPORTED`。指令覆盖：M1 全集 + ALU rm,r/r,rm（8 op × 32/64 位）+ group1 80/81/83 + MOV 88/8A/89/8B/C6/C7/B8（含 imm64）+ LEA + 累加器 REX.W simm32。仍未实现：16/32 位操作数宽度、32 位寻址、0F38/0F3A、VEX/EVEX、FPU/SIMD。
+Decoder 支持 `PNO_DEC_MODE_16`、`PNO_DEC_MODE_32` 与 `PNO_DEC_MODE_64`。`66/67` 按代码模式切换操作数 / 地址宽度；16 位地址使用 BX/BP/SI/DI 组合，32/64 位地址使用 ModRM/SIB；只有有效地址宽度为 64 时 `mod=00, r/m=101` 才是 RIP-relative。内存结果保留 `addr_width`；16/32 位代码 IP 与相对目标按 bitness 回绕。REX 仅在 64 位模式识别。
+
+现有整数指令族现支持对应的 16/32/64 位形式：ALU rm,r / r,rm、group1 80/81/83、MOV、LEA、累加器立即数、寄存器立即数，以及模式相关的 PUSH/POP、近分支。未实现的仍包括其他大量 x86 opcode、F2/F3 重复语义、16/32 位模式下的 INC/DEC (40-4F)、0F38/0F3A、VEX/EVEX 与 FPU/SIMD。
 ```c
 /* inc/pno/ir.h */
 
