@@ -42,8 +42,9 @@ form / 条件码 / lock，以及要校验的操作数（寄存器、内存、立
 | `alu_all_forms` | ADD/OR/ADC/SBB/AND/SUB/XOR/CMP：rm,r 与 r,rm，各覆盖 16/32/64 位 |
 | `group1_all_forms` | 80/81/83：8 种 /digit 操作，各覆盖 rm8/16/32/64 与 immediate 变体 |
 | `misc_forms` | 累加器立即数、MOV/LEA 宽度变体、CALL rel16、POP r16 等独立 form |
+| `test_nop_endbr_forms` | TEST 各宽度与寻址变体、多字节 NOP 0F 1F、CET ENDBR64/32 |
 
-`form_coverage` 运行时追踪成功解码的 form，并断言 149 个已定义的非 INVALID form 全部至少命中一次；新增 form 会自动扩大门禁要求。当前共有 213 条表驱动正例/负例用例，外加逐字节截断、顺序 cursor 与非法 mode 检查。
+`form_coverage` 运行时追踪成功解码的 form，并断言 166 个已定义的非 INVALID form 全部至少命中一次；新增 form 会自动扩大门禁要求。当前共有 230 条表驱动正例/负例用例，外加逐字节截断、顺序 cursor 与非法 mode 检查。
 
 ## 权威来源
 

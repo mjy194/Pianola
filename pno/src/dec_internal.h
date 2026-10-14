@@ -74,7 +74,12 @@ typedef enum pno_enc_kind {
     PNO_ENC_GRP1_IMM32,  /* 81: /digit rm{32,64}, imm32 */
     PNO_ENC_GRP1_IMM8S,  /* 83: /digit rm{32,64}, imm8 sign-extended */
     PNO_ENC_MOV_RM_IMM8, /* C6 /0 rm8, imm8 */
-    PNO_ENC_MOV_RM_IMM32 /* C7 /0 rm{32,64}, imm32 */
+    PNO_ENC_MOV_RM_IMM32, /* C7 /0 rm{32,64}, imm32 */
+    PNO_ENC_IMM8_ACC,    /* A8: TEST AL, imm8 */
+    PNO_ENC_TEST_RM_IMM8, /* F6 /0, /1: TEST rm8, imm8 */
+    PNO_ENC_TEST_RM_IMM,  /* F7 /0, /1: TEST rm, imm */
+    PNO_ENC_NOP_RM,      /* 0F 1F /0: NOP rm */
+    PNO_ENC_ENDBR        /* 0F 1E: ENDBR64/32 */
 } pno_enc_kind_t;
 
 /*
@@ -131,6 +136,14 @@ typedef enum pno_opcode {
     PNO_OPCODE_CMP_EAX_IMM32 = 0x3D,
     PNO_OPCODE_JCC_REL32_BASE = 0x80,
     PNO_OPCODE_ESCAPE_0F = 0x0F,
+    PNO_OPCODE_TEST_RM8_R8 = 0x84,
+    PNO_OPCODE_TEST_RM_R = 0x85,
+    PNO_OPCODE_TEST_AL_IMM8 = 0xA8,
+    PNO_OPCODE_TEST_EAX_IMM32 = 0xA9,
+    PNO_OPCODE_TEST_RM8_IMM8 = 0xF6,
+    PNO_OPCODE_TEST_RM_IMM = 0xF7,
+    PNO_OPCODE_ENDBR = 0x1E,
+    PNO_OPCODE_NOP_RM = 0x1F,
 } pno_opcode_t;
 
 /* Opcode maps and group tables are private implementation data. */

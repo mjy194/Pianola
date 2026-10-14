@@ -129,6 +129,8 @@ int main(void) {
         sizeof(SUITE_GRP1_ALL_FORMS) / sizeof(SUITE_GRP1_ALL_FORMS[0]));
     failures += pno_test_run_suite("misc_forms", SUITE_MISC_FORMS,
         sizeof(SUITE_MISC_FORMS) / sizeof(SUITE_MISC_FORMS[0]));
+    failures += pno_test_run_suite("test_nop_endbr_forms", SUITE_TEST_NOP_ENDBR_FORMS,
+        sizeof(SUITE_TEST_NOP_ENDBR_FORMS) / sizeof(SUITE_TEST_NOP_ENDBR_FORMS[0]));
     failures += pno_test_verify_all_forms();
     failures += test_truncation_rollback();
     failures += test_sequential_cursor();

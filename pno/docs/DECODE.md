@@ -82,7 +82,7 @@ group /digit  80/81/83 的 ModRM.reg 字段查 grp 表选操作
 
 策略边界（宁可拒绝，绝不猜错）：
 
-- 对当前支持的编码族，`66` / `67` 按代码模式切换操作数宽度 / 地址宽度；`F2` / `F3` 仍返回 `PNO_DEC_UNSUPPORTED`；
+- 对当前支持的编码族，`66` / `67` 按代码模式切换操作数宽度 / 地址宽度；`F2` / `F3` 前缀除 `F3 0F 1E`（CET ENDBR）外一律返回 `PNO_DEC_UNSUPPORTED`；
 - 16 位和 32 位代码模式中的 `40-4F` 当前视为未支持 opcode；REX 前缀仅在 64 位代码模式识别；
 - 未收录的 opcode 返回 `PNO_DEC_UNSUPPORTED`；已实现编码族中违反结构约束的编码（如 LEA `mod=11`、C6/C7 非 `/0`）返回 `PNO_DEC_INVALID`；
 - `LOCK` 记录进 `pno_ins_t.lock`，不在 decode 层校验合法性；
@@ -101,6 +101,9 @@ group1 80/81/83（rm8,imm8；rm{16,32},imm{16,32}；rm{16,32,64},imm8 符号扩�
 MOV 88/8A/89/8B/C6/C7 与 B8+r：r/m forms 支持 16/32/64 位；C7 64 位 sign-extend imm32，B8+r 按宽度读 imm16/imm32，REX.W 时读 imm64
 LEA 8D（16/32/64 位目的宽度；mod=11 非法）
 累加器立即数 05/2D/3D（16/32 位直接立即数，64 位 sign-extended imm32）
+TEST 84/85/A8/A9/F6/F7（rm8,r8；rm,r 各宽度；AL/AX/EAX/RAX 立即数；Group 3 /0 /1 rm,imm 各宽度）
+多字节 NOP 0F 1F /0（各宽度形式，正确消费 ModRM/SIB/disp 避免串位）
+CET ENDBR F3 0F 1E FA/FB（ENDBR64 / ENDBR32）
 ```
 
 ## M1 当前实现

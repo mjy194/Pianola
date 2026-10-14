@@ -30,6 +30,8 @@ typedef enum pno_op {
     PNO_OP_XOR,
     PNO_OP_CMP,
     PNO_OP_LEA,
+    PNO_OP_TEST,
+    PNO_OP_ENDBR,
 } pno_op_t;
 
 /* Static instruction form identifier. */
@@ -204,6 +206,29 @@ enum {
     PNO_FORM_ADD_RAX_IMM64,
     PNO_FORM_SUB_RAX_IMM64,
     PNO_FORM_CMP_RAX_IMM64,
+
+    /* TEST forms. */
+    PNO_FORM_TEST_RM8_R8,
+    PNO_FORM_TEST_RM16_R16,
+    PNO_FORM_TEST_RM32_R32,
+    PNO_FORM_TEST_RM64_R64,
+    PNO_FORM_TEST_AL_IMM8,
+    PNO_FORM_TEST_AX_IMM16,
+    PNO_FORM_TEST_EAX_IMM32,
+    PNO_FORM_TEST_RAX_IMM64,
+    PNO_FORM_TEST_RM8_IMM8,
+    PNO_FORM_TEST_RM16_IMM16,
+    PNO_FORM_TEST_RM32_IMM32,
+    PNO_FORM_TEST_RM64_IMM32,
+
+    /* Multi-byte NOP (0F 1F /0) forms. */
+    PNO_FORM_NOP_RM16,
+    PNO_FORM_NOP_RM32,
+    PNO_FORM_NOP_RM64,
+
+    /* CET ENDBR forms. */
+    PNO_FORM_ENDBR64,
+    PNO_FORM_ENDBR32,
     PNO_FORM_COUNT,
 };
 

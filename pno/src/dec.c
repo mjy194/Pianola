@@ -443,7 +443,7 @@ static int pno_decode_internal(
     entry = &pno_map_onebyte[opcode];
     if (entry->kind == PNO_ENC_NONE)
         return PNO_DEC_UNSUPPORTED;
-    if (pfx.rep)
+    if (pfx.rep && opcode != PNO_OPCODE_ESCAPE_0F)
         return PNO_DEC_UNSUPPORTED;
 
     op_width = pno_operand_width(mode, &pfx);
@@ -479,6 +479,20 @@ static int pno_decode_internal(
         out->form = entry->form;
         out->opd[0].kind = PNO_OPD_IMM;
         out->opd[0].value.imm = value;
+        break;
+    }
+
+    case PNO_ENC_IMM8_ACC: {
+        uint8_t value;
+
+        rc = pno_tx_read_u8(tx, &value);
+        if (rc)
+            return rc;
+        out->form = entry->form;
+        out->opd[0].kind = PNO_OPD_REG;
+        out->opd[0].value.reg = PNO_REG_AL;
+        out->opd[1].kind = PNO_OPD_IMM;
+        out->opd[1].value.imm = value;
         break;
     }
 
@@ -571,9 +585,7 @@ static int pno_decode_internal(
 
     case PNO_ENC_MAP_TWOBYTE: {
         uint8_t opcode2;
-        uint8_t rel_width = mode == PNO_DEC_MODE_64 ? 32 : op_width;
         const pno_opcode_entry_t *entry2;
-        pno_form_t form;
 
         rc = pno_tx_read_u8(tx, &opcode2);
         if (rc)
@@ -581,13 +593,59 @@ static int pno_decode_internal(
         entry2 = &pno_map_twobyte[opcode2];
         if (entry2->kind == PNO_ENC_NONE)
             return PNO_DEC_UNSUPPORTED;
-        if (entry2->kind != PNO_ENC_JCC_REL32)
+        if (pfx.rep && entry2->kind != PNO_ENC_ENDBR)
+            return PNO_DEC_UNSUPPORTED;
+
+        switch (entry2->kind) {
+        case PNO_ENC_JCC_REL32: {
+            uint8_t rel_width = mode == PNO_DEC_MODE_64 ? 32 : op_width;
+            pno_form_t form = rel_width == 16 ? PNO_FORM_JCC_REL16 : entry2->form;
+            out->cc = (pno_cc_t)(opcode2 - PNO_OPCODE_JCC_REL32_BASE);
+            rc = pno_decode_rel(tx, start_ip, form, entry2->kind, rel_width, mode, out);
+            if (rc <= 0)
+                return rc;
+            break;
+        }
+        case PNO_ENC_NOP_RM: {
+            uint8_t modrm, mod, digit, rm;
+            pno_opd_t rmopd = { 0 };
+
+            rc = pno_tx_read_u8(tx, &modrm);
+            if (rc)
+                return rc;
+            mod = (uint8_t)(modrm >> 6);
+            digit = (uint8_t)((modrm >> 3) & 7);
+            rm = (uint8_t)(modrm & 7);
+            if (digit != 0)
+                return PNO_DEC_UNSUPPORTED;
+            rc = pno_modrm_rm(tx, &pfx, mode, mod, rm, op_width, addr_width, &rmopd);
+            if (rc)
+                return rc;
+            out->form = op_width == 16 ? PNO_FORM_NOP_RM16
+                                        : (op_width == 64 ? entry2->form_w : entry2->form);
+            out->opd[0] = rmopd;
+            break;
+        }
+        case PNO_ENC_ENDBR: {
+            uint8_t modrm;
+
+            if (pfx.rep != 2)
+                return PNO_DEC_UNSUPPORTED;
+            rc = pno_tx_read_u8(tx, &modrm);
+            if (rc)
+                return rc;
+            if (mode == PNO_DEC_MODE_64 && modrm == 0xfa) {
+                out->form = PNO_FORM_ENDBR64;
+            } else if (modrm == 0xfb || (mode != PNO_DEC_MODE_64 && modrm == 0xfa)) {
+                out->form = PNO_FORM_ENDBR32;
+            } else {
+                return PNO_DEC_UNSUPPORTED;
+            }
+            break;
+        }
+        default:
             return PNO_DEC_INVALID;
-        form = rel_width == 16 ? PNO_FORM_JCC_REL16 : entry2->form;
-        out->cc = (pno_cc_t)(opcode2 - PNO_OPCODE_JCC_REL32_BASE);
-        rc = pno_decode_rel(tx, start_ip, form, entry2->kind, rel_width, mode, out);
-        if (rc <= 0)
-            return rc;
+        }
         break;
     }
 
@@ -728,6 +786,76 @@ static int pno_decode_internal(
         if (form == PNO_FORM_INVALID)
             return PNO_DEC_UNSUPPORTED;
         out->form = form;
+        break;
+    }
+
+    case PNO_ENC_TEST_RM_IMM8: {
+        uint8_t modrm, mod, digit, rm;
+        pno_opd_t rmopd = { 0 };
+        uint8_t value;
+
+        rc = pno_tx_read_u8(tx, &modrm);
+        if (rc)
+            return rc;
+        mod = (uint8_t)(modrm >> 6);
+        digit = (uint8_t)((modrm >> 3) & 7);
+        rm = (uint8_t)(modrm & 7);
+        if (digit > 1)
+            return PNO_DEC_UNSUPPORTED;
+        rc = pno_modrm_rm(tx, &pfx, mode, mod, rm, 8, addr_width, &rmopd);
+        if (rc)
+            return rc;
+        rc = pno_tx_read_u8(tx, &value);
+        if (rc)
+            return rc;
+        out->form = entry->form;
+        out->opd[0] = rmopd;
+        out->opd[1].kind = PNO_OPD_IMM;
+        out->opd[1].value.imm = value;
+        break;
+    }
+
+    case PNO_ENC_TEST_RM_IMM: {
+        uint8_t modrm, mod, digit, rm;
+        pno_opd_t rmopd = { 0 };
+        pno_form_t form;
+        uint64_t imm;
+
+        rc = pno_tx_read_u8(tx, &modrm);
+        if (rc)
+            return rc;
+        mod = (uint8_t)(modrm >> 6);
+        digit = (uint8_t)((modrm >> 3) & 7);
+        rm = (uint8_t)(modrm & 7);
+        if (digit > 1)
+            return PNO_DEC_UNSUPPORTED;
+        rc = pno_modrm_rm(tx, &pfx, mode, mod, rm, op_width, addr_width, &rmopd);
+        if (rc)
+            return rc;
+
+        if (op_width == 16) {
+            uint16_t value16;
+
+            rc = pno_tx_read_u16(tx, &value16);
+            if (rc)
+                return rc;
+            form = form16;
+            imm = value16;
+        } else {
+            uint32_t value32;
+
+            rc = pno_tx_read_u32(tx, &value32);
+            if (rc)
+                return rc;
+            form = (op_width == 64) ? entry->form_w : entry->form;
+            imm = (op_width == 64) ? (uint64_t)(int64_t)(int32_t)value32 : value32;
+        }
+        if (form == PNO_FORM_INVALID)
+            return PNO_DEC_UNSUPPORTED;
+        out->form = form;
+        out->opd[0] = rmopd;
+        out->opd[1].kind = PNO_OPD_IMM;
+        out->opd[1].value.imm = imm;
         break;
     }
 
