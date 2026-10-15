@@ -43,8 +43,11 @@ form / 条件码 / lock，以及要校验的操作数（寄存器、内存、立
 | `group1_all_forms` | 80/81/83：8 种 /digit 操作，各覆盖 rm8/16/32/64 与 immediate 变体 |
 | `misc_forms` | 累加器立即数、MOV/LEA 宽度变体、CALL rel16、POP r16 等独立 form |
 | `test_nop_endbr_forms` | TEST 各宽度与寻址变体、多字节 NOP 0F 1F、CET ENDBR64/32 |
+| `scalar_ext_forms` | LEAVE、MOVZX/MOVSX/MOVSXD、Group 4/5 的 INC/DEC/CALL/JMP/PUSH 形式与关键 66/REX.W 边界 |
+| `scalar_basic_forms` | byte ALU、XCHG（ModRM 与 accumulator-short）、IMUL、CMPXCHG、CMOVcc、SETcc、accumulator immediates、PUSH immediates、sign-extension、BSWAP |
+| `bit_atomic_system_forms` | BT/BTS/BTR/BTC、SHLD/SHRD、XADD、TZCNT/LZCNT 与 SYSCALL/SYSENTER/SYSEXIT/UD2 |
 
-`form_coverage` 运行时追踪成功解码的 form，并断言 166 个已定义的非 INVALID form 全部至少命中一次；新增 form 会自动扩大门禁要求。当前共有 230 条表驱动正例/负例用例，外加逐字节截断、顺序 cursor 与非法 mode 检查。
+`form_coverage` 运行时追踪成功解码的 form，并断言 443 个已定义的非 INVALID form 全部命中至少一次；新增 form 会自动扩大门禁要求。当前表驱动 suite 覆盖正例/负例，另有逐字节截断、顺序 cursor 与非法 mode 检查。
 
 ## 权威来源
 
@@ -67,8 +70,18 @@ cmake --build proj/pno/build --target pianola_dec_test
 ctest --test-dir proj/pno/build -R pianola.dec --output-on-failure
 ```
 
+## 真实二进制差分
+
+用 `iced_check dump` 提供真实 `.text` 的指令边界，再用 `pno_cover` 比较每条指令长度。当前 `/usr/lib/libc.so.6` `.text` 样本有 363,434 条指令；基础 scalar 第二批后为 336,842 条长度一致、26,592 条明确 `PNO_DEC_UNSUPPORTED`、0 条长度不一致，字节覆盖率 91.70%。计数随系统 libc 版本变化，不把绝对数量写死为单元测试断言。
+
+```sh
+cc -Iproj/pno/inc proj/research/pno_cover.c proj/pno/build/src/libpianola.a -o /tmp/pno_cover
+proj/research/decoder/iced-check/target/release/iced_check dump \
+    0x243c0 0x179cf9 /usr/lib/libc.so.6 > /tmp/libc.text.iced
+/tmp/pno_cover /usr/lib/libc.so.6 /tmp/libc.text.iced 0x243c0
+```
+
 ## 后续
 
 - 继续扩展未覆盖的编码边界（例如段覆盖组合、REX/legacy prefix 顺序、各位移截断点），每条用例先用 `iced_check probe` 确认期望；
-- 增加真实二进制差分门禁：用 `pnocheck` 与 `iced_check dump` 对同一份 `.text`
-  逐条比对解码长度，防止串位。
+- 将真实二进制差分接入自动化门禁：用 `pnocheck` 与 `iced_check dump` 对同一份 `.text` 逐条比对解码长度，持续防止串位。

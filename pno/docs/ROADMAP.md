@@ -21,8 +21,7 @@ int pno_dec_decode(pno_dec_t *d, pno_ins_t *out);
 ```
 
 Decoder 支持 `PNO_DEC_MODE_16`、`PNO_DEC_MODE_32` 与 `PNO_DEC_MODE_64`。`66/67` 按代码模式切换操作数 / 地址宽度；16 位地址使用 BX/BP/SI/DI 组合，32/64 位地址使用 ModRM/SIB；只有有效地址宽度为 64 时 `mod=00, r/m=101` 才是 RIP-relative。内存结果保留 `addr_width`；16/32 位代码 IP 与相对目标按 bitness 回绕。REX 仅在 64 位模式识别。
-
-现有整数指令族现支持对应的 16/32/64 位形式：ALU rm,r / r,rm、group1 80/81/83、TEST（84/85/A8/A9/F6/F7 各宽度）、MOV、LEA、多字节 NOP（0F 1F /0 各宽度形式）、CET ENDBR（F3 0F 1E FA/FB）、累加器立即数、寄存器立即数，以及模式相关的 PUSH/POP、近分支。未实现的仍包括其他大量 x86 opcode、普通 F2/F3 重复语义、16/32 位模式下的 INC/DEC (40-4F)、0F38/0F3A、VEX/EVEX 与 FPU/SIMD。
+现有整数指令族现支持对应的 16/32/64 位形式：ALU rm,r / r,rm、byte ALU、group1 80/81/83、Group 2 shifts/rotates、Group 3 NOT/NEG/MUL/IMUL/DIV/IDIV、TEST、MOV、LEA、XCHG（ModRM 与 accumulator-short）、CMPXCHG、IMUL 两/三操作数、CMOVcc、SETcc、BSF/BSR、BSWAP、PUSH immediate、accumulator immediate、CBW/CWDE/CDQE、CWD/CDQ/CQO、BT/BTS/BTR/BTC、SHLD/SHRD、XADD、TZCNT/LZCNT、SYSCALL/SYSENTER/SYSEXIT/UD2、多字节 NOP、CET ENDBR、LEAVE、MOVZX/MOVSX/MOVSXD，以及模式相关 PUSH/POP 和近分支。未实现的仍包括 SIMD/SSE/AVX、FPU、系统指令和其他大量 x86 opcode。
 ```c
 /* inc/pno/ir.h */
 

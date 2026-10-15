@@ -187,23 +187,22 @@ workloads/       t.S（TCG dump）/ spin.S（热）/ straight.S（冷）/ bigcod
 - 已知免费项：RIP 相对/绝对地址翻译期静态钳制；4GB 沙箱可用 32 位零扩展妙招（`mov %edi,%edi`）
 - **调试教训**：SIB 字节 index 字段在 bits 5:3，左移错成 2 位→索引进了 rcx→循环计数 100M 越沙箱 guard 段错误。症状链：si_addr = sandbox+100,000,000 精确指向常量——**故障地址里出现"眼熟的常量"= 索引寄存器错了**，两小时黑盒排查最终一行 sed 修复
 
-## 9.5 Decoder 覆盖率基线（2026-10-14 实测）
+## 9.5 Decoder 覆盖率基线（2026-10-15 实测）
 
 工具：`iced_check dump`（权威指令边界）+ `pno_cover`（pianola 差分）。
 样本：`/usr/lib/libc.so.6` `.text`（0x243c0, 0x179cf9），363,434 条指令。
 
-| 指标 | 数值（M2+TEST/NOP/ENDBR） | 前值（M2 初态） |
-|---|---|---|
-| 解码成功且长度一致 | **311,968（85.84%）** | 276,031（75.95%） |
-| 未支持（`PNO_DEC_UNSUPPORTED`） | **51,466（14.16%）** | 87,403（24.05%） |
+| 指标 | 数值（bit atomic/system 第3批） | 前值（基础 scalar 第2批） |
+|---|---:|---:|
+| 解码成功且长度一致 | **338,143（93.04%）** | 336,842（92.68%） |
+| 未支持（`PNO_DEC_UNSUPPORTED`） | **25,291（6.96%）** | 26,592（7.32%） |
 | 判为非法（`PNO_DEC_INVALID`） | **0** | 0 |
 | **长度不一致（串位）** | **0** | **0** |
-| 字节覆盖率 | **85.74%**（1.33 MB） | 74.77%（1.16 MB） |
+| 字节覆盖率 | **91.98%**（1,423,462 / 1,547,513 B） | 91.70% |
 
-扩充后成功多解码 35,937 条真实指令；串位依然严格为 0。
+本批新增 BT/BTS/BTR/BTC、SHLD/SHRD、XADD、TZCNT/LZCNT 与系统/trap 基础指令；成功多解码 **1,301** 条真实 libc 指令，长度不一致仍为 **0**。
 
-当前剩余未支持的 51,466 条缺口中：
-最集中的标量整数/系统指令：`Movzx` 4,453、间接 `Call` 2,912、`Leave` 1,789、`Shr/Shl` 3,148、`Movsxd` 1,348、`Neg` 827、`Movsx` 811、`Inc/Dec` 931、`Bsf/Bsr` 887、`Syscall` 483、`Cmpxchg` 449、`Xchg` 434。其余主要是 SSE/AVX 向量与数据搬运。
+剩余最高频主要是 SIMD/SSE/AVX：`Movdqa` 2,151、`Movaps` 1,693、`Movups` 1,413、`Movdqu` 1,372、`Vmovdqu` 1,302、`Vpcmpeqb` 1,094、`Vpmovmskb` 1,010、`Pcmpeqb` 952、`Pmovmskb` 878、`Vmovdqu64` 821、`Paddb` 804、`Pxor` 671、`Kmovd` 604。
 
 ## 10. 待办（L2 及之后）
 

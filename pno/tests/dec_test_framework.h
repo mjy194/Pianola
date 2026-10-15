@@ -31,7 +31,7 @@ typedef struct pno_test_case {
     uint8_t expected_lock;
 
     uint8_t opd_count;
-    pno_test_opd_t opd[2];
+    pno_test_opd_t opd[4];
 } pno_test_case_t;
 
 #define OPD_NONE { .kind = PNO_OPD_NONE }

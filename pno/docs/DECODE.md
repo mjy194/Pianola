@@ -71,11 +71,11 @@ M2 落地解码机制，指令数量服从机制需要：
 
 ```text
 代码模式      PNO_DEC_MODE_16 / 32 / 64；REX 仅在 64 位模式识别
-操作数宽度    16: 默认16、66=>32；32: 默认32、66=>16；64: 默认32、66=>16、REX.W=>64
+操作数宽度    一般指令：16 默认16、66=>32；32 默认32、66=>16；64 默认32、66=>16、REX.W=>64；LEAVE 在64位模式默认64、66=>16
 地址宽度      16: 默认16、67=>32；32: 默认32、67=>16；64: 默认64、67=>32
 ModRM 地址    16 位 BX/BP/SI/DI 组合与 disp16；32/64 位 ModRM/SIB 与 disp32
 RIP 相对      仅地址宽度64的 mod=00 rm=101；地址宽度32时按绝对 disp32 处理
-group /digit  80/81/83 的 ModRM.reg 字段查 grp 表选操作
+group /digit  80/81/83 的 ModRM.reg 字段查 grp 表选操作；FE/FF 的 Group 4/5 由 /digit 选择 INC/DEC/CALL/JMP/PUSH
 立即数规则    16 位立即数；83 imm8 符号扩展；64 位 rm 目的操作数的 imm32 符号扩展；B8+r + REX.W 读 imm64
 字节寄存器    无 REX 时 rm/reg 4-7 映射 AH-CH-DH-BH；有 REX 映射 SPL-R15B
 ```
@@ -104,6 +104,26 @@ LEA 8D（16/32/64 位目的宽度；mod=11 非法）
 TEST 84/85/A8/A9/F6/F7（rm8,r8；rm,r 各宽度；AL/AX/EAX/RAX 立即数；Group 3 /0 /1 rm,imm 各宽度）
 多字节 NOP 0F 1F /0（各宽度形式，正确消费 ModRM/SIB/disp 避免串位）
 CET ENDBR F3 0F 1E FA/FB（ENDBR64 / ENDBR32）
+LEAVE C9（16/32/64 位形式；64 位模式默认64，`66` 选择16）
+MOVZX/MOVSX 0F B6/B7/BE/BF（寄存器或内存源，目标16/32/64位按编码选择）
+MOVSXD 63 /r（64 位模式；默认32位源/目标，`66` 选择16位源/目标，REX.W 强制64位目标与32位源）
+Group 4 FE /0,/1（INC/DEC rm8）
+Group 5 FF /0,/1,/2,/4,/6（INC/DEC/CALL/JMP/PUSH 的 rm 形式，支持相应宽度）
+byte ALU 00/02、08/0A、10/12、18/1A、20/22、28/2A、30/32、38/3A（rm8/r8 与 r8/rm8）
+XCHG 86/87（8/16/32/64 位 ModRM 形式）
+Group 2 C0-C1/D0-D3（ROL/ROR/RCL/RCR/SHL/SHR/SAR，count=1/CL/imm8）
+Group 3 F6/F7（NOT/NEG/MUL/IMUL/DIV/IDIV 的 rm8/rm 形式；TEST 既有实现）
+IMUL 0F AF、69、6B（两操作数与三操作数形式）
+CMPXCHG 0F B0/B1、CMOVcc 0F 40-4F、SETcc 0F 90-9F
+BSF/BSR 0F BC/BD
+累加器立即数 04/0C/14/1C/24/2C/34/3C 与 0D/15/1D/25/35（AL imm8、16/32 位 imm{16,32}、64 位 sign-extended imm32）
+PUSH immediate 68/6A（imm8 sign-extension 与 16/32/64 位 stack operand size）
+短形式 XCHG 90+rd（含 REX.B；0x90 的 NOP 与 REX.B XCHG 区分）
+符号扩展 accumulator 98/99（CBW/CWDE/CDQE、CWD/CDQ/CQO）
+BSWAP 0F C8-CF（16/32/64 位 operand-size forms）
+BT/BTS/BTR/BTC 0F A3/AB/B3/BB 与 0F BA /4-/7（寄存器与 imm8 形式）
+SHLD/SHRD 0F A4/A5/AC/AD、XADD 0F C0/C1
+F3 0F BC/BD（TZCNT/LZCNT），系统/trap 基础指令 0F 05/34/35/0B（SYSCALL/SYSENTER/SYSEXIT/UD2）
 ```
 
 ## M1 当前实现
