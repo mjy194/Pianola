@@ -1,0 +1,14 @@
+# Intel ISA classification
+
+This file is the single source of truth for Intel extension classification in the decoder. The labels below are project metadata derived from the Intel SDM instruction-entry `CPUID Feature Flag` field; they are not substitute names for Intel's documented feature flags.
+
+- `PNO_ISA_BASE`: SDM CPUID Feature Flag is `None` (ordinary architectural instruction; execution mode/privilege constraints remain separate).
+- `PNO_ISA_CMOV`: CMOV feature.
+- `PNO_ISA_MOVBE`: MOVBE feature.
+- `PNO_ISA_BMI1`: BMI1 feature.
+- `PNO_ISA_BMI2`: BMI2 feature.
+- `PNO_ISA_LZCNT`: LZCNT feature.
+
+Encoding format (legacy opcode, 0F/0F38/0F3A, VEX, EVEX), operand domain (GPR, vector, system), and privilege/mode rules are independent dimensions. Do not infer ISA extension membership from opcode-map or prefix alone. When supporting a new instruction, verify its SDM entry and CPUID feature flag, then add the form to `dec_forms.def` with the correct class.
+
+Excluded from this initial metadata set until a dedicated SDM audit: SIMD/vector extensions, FPU, TSX, and system/privilege instructions. `SYSCALL`, `SYSENTER`, `SYSEXIT`, and `UD2` are system/trap category, not ordinary `PNO_ISA_BASE` scalar instructions.

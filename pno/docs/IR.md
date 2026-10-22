@@ -26,6 +26,26 @@ int pno_lft_one(
 
 选择以可维护性和实测性能为依据，不为理论上的抽象收益提前增加层次。
 
+## 首个落地切片：SSE
+
+`pno_ir_t` 布局已定稿为固定尺寸三地址结构（`op/sub/lanes/scale/r0/r2/a/b/d/imm`，
+`sub` 为 uint16 携带 guest `pno_op`——pno_op 值域超过 255，uint8 会截断），
+opcode 集（`pno_irop_t`）：`GPR_READ/GPR_WRITE/VEC_READ/VEC_WRITE/LEA/
+VLOAD/VSTORE/VBIN/VUN/FCMP`。`pno_irb_init` 绑定外部缓冲，逐指令零 heap。
+
+`pno_lft_one`（src/lft.c）按 guest `pno_op` dispatch。切片一（SSE 整数）：
+PADD/PSUB/PCMPEQ/PCMPGT/PMIN/PMAX/PAND/POR/PXOR/PANDN/PUNPCK 全族、
+MOVDQA/U、MOVAPS/UPS、MOVAPD、MOVD/MOVQ 的 xmm<->gpr 双向、PSHUFD/PSHUFLW、
+PMOVMSKB。切片二（SSE 浮点）：标量算术 ADDSS/SD、SUBSS/SD、MULSS/SD、
+DIVSS/SD（VBIN 低 lane）；位运算 XORPS/PD、ANDPS/PD、ORPS/PD（lanes=128）；
+比较 COMISS/SD、UCOMISS/SD 产 `FCMP`（flags 建模仍未冻结，语义挂 `sub`）；
+转换 CVTSI2SS/SD（dst 读改写 merge）、CVTTSS2SI、CVTSS2SD；标量移动
+MOVSS/SD（reg,reg 与 load 走 VBIN 低 lane merge 保高位，store 走 VUN
+extract + VSTORE）；ROUNDSS/SD（VBIN 携带 imm8）。向量二元语义以
+`VBIN.sub` 携带 guest op、`lanes` 携带元素宽度；内存操作数 lift 为
+`LEA + VLOAD/VSTORE`。未覆盖的 guest 返回 0，调用方停止 block。
+门禁：`pianola.lft` 测试断言每类形态的 IR 序列。
+
 ## IR domain
 
 IR 相关公共类型和 builder 接口放在：

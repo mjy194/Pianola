@@ -9,6 +9,7 @@
 
 #include "dec_test_framework.h"
 #include "dec_test_cases.h"
+#include "dec_test_cases_simd.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -51,6 +52,109 @@ static int test_truncation_rollback(void) {
     }
 
     printf("  [PASS] %-28s (%zu truncation lengths)\n", "truncation_rollback", sizeof(full) - 1);
+    return 0;
+}
+
+/*
+ * Every truncation of each selected decoder-path shape must roll back, and
+ * every buffer boundary must report an error rather than read past `end`.
+ * Scalar and SIMD forms exercise the transaction boundary; an out-of-bounds
+ * read is a decoder-crash bug, and a modified `out` violates the API contract.
+ */
+static int test_fused_truncation_rollback(void) {
+    static const uint8_t shapes[][15] = {
+        { 0x01, 0xc0 },                             /* add eax, ecx        */
+        { 0x48, 0x8b, 0x40, 0x08 },                 /* mov rax, [rax+8]    */
+        { 0x48, 0x8b, 0x05, 0x11, 0x22, 0x33, 0x44 }, /* mov rax, [rip+..] */
+        { 0x48, 0x01, 0x04, 0x25, 0x11, 0x22, 0x33, 0x44 }, /* SIB + disp32 */
+        { 0x88, 0xc1 },                             /* mov cl, al          */
+        { 0x90 },                                   /* nop                 */
+        { 0xcc },                                   /* int3                */
+        { 0xc3 },                                   /* ret                 */
+        { 0x4c, 0x89, 0x44, 0x24, 0x08 },           /* mov [rsp+8], r8     */
+        { 0x48, 0x01, 0x04 },                       /* SIB, disp missing   */
+        { 0x74, 0x05 },                             /* jz rel8             */
+        { 0xeb, 0x05 },                             /* jmp rel8            */
+        { 0xe8, 0x11, 0x22, 0x33, 0x44 },           /* call rel32          */
+        { 0x50 },                                   /* push rax            */
+        { 0x58 },                                   /* pop rax             */
+        { 0xb8, 0x11, 0x22, 0x33, 0x44 },           /* mov eax, imm32      */
+        { 0x83, 0xc0, 0x01 },                       /* add eax, 1          */
+        { 0x0f, 0x84, 0x11, 0x22, 0x33, 0x44 },     /* jz rel32            */
+        { 0x66, 0x0f, 0x73, 0xfa, 0x0f },           /* pslldq rm, imm8   */
+        { 0x66, 0x0f, 0x70, 0xd8, 0xe1 },           /* pshufd reg, rm, imm8 */
+        { 0x62, 0xf3, 0x65, 0x28, 0x25, 0xe2, 0xfe }, /* vpternlogd ... imm8 */
+        { 0x62, 0xf3, 0x6d, 0x22, 0x3f, 0x0f, 0x04 }, /* vpcmpb ... imm8 */
+        { 0x66, 0x0f, 0x6f, 0xc0 },                 /* movdqu xmm0, xmm0 */
+        { 0xc4, 0xe3, 0x79, 0x0a, 0x5c, 0x24, 0x08, 0x0b }, /* vex_mem */
+        { 0x62, 0xf3, 0x65, 0x28, 0x25, 0x54, 0x24, 0x01, 0xfe }, /* evex_mem */
+        { 0x62, 0xf3, 0x65, 0xaa, 0x25, 0xe2, 0xfe }, /* evex_mask */
+        { 0xc5, 0xfd, 0x6f, 0xc1 }, /* vex_noimm */
+        { 0x62, 0xf1, 0xfd, 0x28, 0x6f, 0xc1 }, /* evex_noimm */
+        { 0xc4, 0xe2, 0x70, 0xf2, 0xc2 }, /* bmi */
+    };
+    static const uint8_t lengths[] = {
+        2, 4, 7, 8, 2, 1, 1, 1, 5, 3, 2, 2, 5, 1, 1, 5, 3, 6,
+        5, 5, 7, 7, 4, 8, 9, 7, 4, 6, 5,
+    };
+    unsigned checks = 0;
+
+    for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
+        pno_dec_t dec;
+        pno_ins_t ins, before;
+        uint8_t full[15];
+        size_t len = lengths[i];
+        int decoded;
+
+        memcpy(full, shapes[i], sizeof(full));
+        for (size_t n = 0; n < len; n++) {
+            memset(&ins, 0xA5, sizeof(ins));
+            before = ins;
+            if (!pno_dec_init(&dec, full, n, 0x3000, PNO_DEC_MODE_64)) {
+                fprintf(stderr, "[fused_rollback] FAIL: init n=%zu shape=%zu\n", n, i);
+                return 1;
+            }
+            decoded = pno_dec_decode(&dec, &ins);
+            if (decoded > 0) {
+                fprintf(stderr, "[fused_rollback] FAIL: shape=%zu n=%zu decoded %d\n", i, n, decoded);
+                return 1;
+            }
+            if (dec.p != full || dec.ip != 0x3000) {
+                fprintf(stderr, "[fused_rollback] FAIL: shape=%zu n=%zu cursor/ip moved\n", i, n);
+                return 1;
+            }
+            if (memcmp(&ins, &before, sizeof(ins)) != 0) {
+                fprintf(stderr, "[fused_rollback] FAIL: shape=%zu n=%zu output modified\n", i, n);
+                return 1;
+            }
+            pno_view_t view, view_before;
+            memset(&view, 0xA5, sizeof(view));
+            view_before = view;
+            if (!pno_dec_init(&dec, full, n, 0x3000, PNO_DEC_MODE_64)
+                || pno_dec_probe(&dec, &view) != decoded
+                || dec.p != full || dec.ip != 0x3000
+                || memcmp(&view, &view_before, sizeof(view)) != 0) {
+                fprintf(stderr, "[fused_rollback] FAIL: probe shape=%zu n=%zu\n", i, n);
+                return 1;
+            }
+            checks++;
+        }
+        /* A REX byte with no opcode behind it is a boundary, not a decode. */
+        if (i < 2) {
+            static const uint8_t rex_only[] = { 0x48 };
+            memset(&ins, 0xA5, sizeof(ins));
+            before = ins;
+            if (!pno_dec_init(&dec, rex_only, 1, 0x3000, PNO_DEC_MODE_64)
+                || pno_dec_decode(&dec, &ins) > 0
+                || memcmp(&ins, &before, sizeof(ins)) != 0) {
+                fprintf(stderr, "[fused_rollback] FAIL: bare REX boundary\n");
+                return 1;
+            }
+            checks++;
+        }
+    }
+
+    printf("  [PASS] %-28s (%u truncations)\n", "fused_rollback", checks);
     return 0;
 }
 
@@ -102,6 +206,360 @@ static int test_invalid_mode(void) {
     }
     printf("  [PASS] %-28s (1 case)\n", "invalid_mode");
     return 0;
+}
+
+static int test_decoder_regressions(void) {
+    static const uint8_t fallback[] = { 0x81, 0x40, 0x00, 0x01, 0x02, 0x03 };
+    static const uint8_t shift_truncated[] = { 0xc1, 0xe0 };
+    static const uint8_t vex_roundss[] = {
+        0xc4, 0xe3, 0x79, 0x0a, 0xd8, 0x0b,
+    };
+    static const uint8_t evex_ternlogd[] = {
+        0x62, 0xf3, 0x65, 0x28, 0x25, 0xe2, 0xfe,
+    };
+    uint8_t overlong[16];
+    pno_dec_t dec;
+    pno_ins_t ins, before;
+    pno_view_t view, view_before;
+
+    memset(&ins, 0xA5, sizeof(ins));
+    before = ins;
+    if (!pno_dec_init(&dec, fallback, sizeof(fallback), 0x1000, PNO_DEC_MODE_64)
+        || pno_dec_decode(&dec, &ins) != PNO_DEC_TRUNCATED
+        || dec.p != fallback || dec.ip != 0x1000
+        || memcmp(&ins, &before, sizeof(ins)) != 0) {
+        fprintf(stderr, "[regressions] FAIL: fused fallback consumed truncated group1\n");
+        return 1;
+    }
+
+    memset(&view, 0xA5, sizeof(view));
+    view_before = view;
+    if (!pno_dec_init(&dec, fallback, sizeof(fallback), 0x1000, PNO_DEC_MODE_64)
+        || pno_dec_probe(&dec, &view) != PNO_DEC_TRUNCATED
+        || dec.p != fallback || dec.ip != 0x1000
+        || memcmp(&view, &view_before, sizeof(view)) != 0) {
+        fprintf(stderr, "[regressions] FAIL: probe fallback consumed truncated group1\n");
+        return 1;
+    }
+    if (!pno_dec_init(&dec, vex_roundss, sizeof(vex_roundss), 0x1000, PNO_DEC_MODE_64)
+        || pno_dec_decode(&dec, &ins) != (int)sizeof(vex_roundss)
+        || dec.p != vex_roundss + sizeof(vex_roundss)
+        || pno_dec_init(&dec, evex_ternlogd, sizeof(evex_ternlogd), 0x1000, PNO_DEC_MODE_64) == false
+        || pno_dec_probe(&dec, &view) != (int)sizeof(evex_ternlogd)
+        || dec.p != evex_ternlogd + sizeof(evex_ternlogd)) {
+        fprintf(stderr, "[regressions] FAIL: VEX/EVEX direct path\n");
+        return 1;
+    }
+
+
+    memset(&ins, 0xA5, sizeof(ins));
+    before = ins;
+    if (!pno_dec_init(&dec, shift_truncated, sizeof(shift_truncated), 0x1000,
+                      PNO_DEC_MODE_64)
+        || pno_dec_decode(&dec, &ins) != PNO_DEC_TRUNCATED
+        || dec.p != shift_truncated || dec.ip != 0x1000
+        || memcmp(&ins, &before, sizeof(ins)) != 0) {
+        fprintf(stderr, "[regressions] FAIL: truncated grouped shift modified output\n");
+        return 1;
+    }
+
+    memset(overlong, 0x66, sizeof(overlong));
+    overlong[sizeof(overlong) - 1] = 0x90;
+    memset(&ins, 0xA5, sizeof(ins));
+    before = ins;
+    if (!pno_dec_init(&dec, overlong, sizeof(overlong), 0x1000, PNO_DEC_MODE_64)
+        || pno_dec_decode(&dec, &ins) != PNO_DEC_TOO_LONG
+        || dec.p != overlong || dec.ip != 0x1000
+        || memcmp(&ins, &before, sizeof(ins)) != 0) {
+        fprintf(stderr, "[regressions] FAIL: overlong prefix sequence was accepted\n");
+        return 1;
+    }
+
+    memset(&view, 0xA5, sizeof(view));
+    view_before = view;
+    if (!pno_dec_init(&dec, overlong, sizeof(overlong), 0x1000, PNO_DEC_MODE_64)
+        || pno_dec_probe(&dec, &view) != PNO_DEC_TOO_LONG
+        || dec.p != overlong || dec.ip != 0x1000
+        || memcmp(&view, &view_before, sizeof(view)) != 0) {
+        fprintf(stderr, "[regressions] FAIL: probe accepted overlong prefix sequence\n");
+        return 1;
+    }
+
+    printf("  [PASS] %-28s (6 cases)\n", "decoder_regressions");
+    return 0;
+}
+
+
+static int test_random_boundary_fuzz(void) {
+    uint32_t state = UINT32_C(0x9e3779b9);
+    unsigned checks = 0;
+
+    static const pno_dec_mode_t modes[] = {
+        PNO_DEC_MODE_16, PNO_DEC_MODE_32, PNO_DEC_MODE_64,
+    };
+    for (unsigned round = 0; round < 300000; round++) {
+        uint8_t bytes[15];
+        pno_dec_t dec, probe;
+        pno_ins_t ins, before;
+        pno_view_t view, view_before;
+        pno_dec_mode_t mode = modes[round % 3];
+        size_t n;
+
+        for (size_t i = 0; i < sizeof(bytes); i++) {
+            state = state * UINT32_C(1664525) + UINT32_C(1013904223);
+            bytes[i] = (uint8_t)(state >> 24);
+        }
+        n = (state % sizeof(bytes)) + 1;
+        memset(&ins, 0xA5, sizeof(ins));
+        before = ins;
+        memset(&view, 0xA5, sizeof(view));
+        view_before = view;
+        if (!pno_dec_init(&dec, bytes, n, UINT64_C(0x100000000), mode)
+            || !pno_dec_init(&probe, bytes, n, UINT64_C(0x100000000), mode))
+            return 1;
+
+        int rc = pno_dec_decode(&dec, &ins);
+        int pr = pno_dec_probe(&probe, &view);
+        if (pr != rc || probe.p != dec.p || probe.ip != dec.ip
+            || (rc <= 0 && memcmp(&view, &view_before, sizeof(view)) != 0)
+            || (rc > 0 && (view.ip != ins.ip || view.len != ins.len
+                || view.form != ins.form || view.cc != ins.cc || view.lock != ins.lock
+                || view.code_size != ins.code_size || view.mask != ins.mask
+                || view.zero != ins.zero || view.vec_width != ins.vec_width
+                || view.evex_b != ins.evex_b))) {
+            fprintf(stderr, "[random_fuzz] FAIL: full/probe disagreement at round=%u mode=%u\n",
+                round, (unsigned)mode);
+            return 1;
+        }
+        if (rc > 0) {
+            uint64_t next_ip = UINT64_C(0x100000000) + (uint64_t)rc;
+            if (mode == PNO_DEC_MODE_16)
+                next_ip = (uint16_t)next_ip;
+            else if (mode == PNO_DEC_MODE_32)
+                next_ip = (uint32_t)next_ip;
+            if (rc > 15 || dec.p != bytes + rc || dec.ip != next_ip) {
+                fprintf(stderr, "[random_fuzz] FAIL: invalid successful state at round=%u\n", round);
+                return 1;
+            }
+        } else if (dec.p != bytes || dec.ip != UINT64_C(0x100000000)
+                   || memcmp(&ins, &before, sizeof(ins)) != 0) {
+            fprintf(stderr, "[random_fuzz] FAIL: failed decode escaped transaction at round=%u rc=%d n=%zu bytes=", round, rc, n);
+            for (size_t i = 0; i < n; i++)
+                fprintf(stderr, "%02x", bytes[i]);
+            fprintf(stderr, "\n");
+            return 1;
+        }
+        checks++;
+    }
+    printf("  [PASS] %-28s (%u random inputs)\n", "random_boundary_fuzz", checks);
+    return 0;
+}
+static int test_vector_metadata(void) {
+    static const pno_test_case_t cases[] = {
+        { .name = "movsw string width", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x66, 0xa5 }, .len = 2, .expected_rc = 2,
+          .expected_form = PNO_FORM_VEC_MOVSW_NONEE_NONEE, .expected_cc = PNO_CC_NONE },
+        { .name = "movsq string width", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x48, 0xa5 }, .len = 2, .expected_rc = 2,
+          .expected_form = PNO_FORM_VEC_MOVSQ_NONEE_NONEE, .expected_cc = PNO_CC_NONE },
+        { .name = "stosw string width", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x66, 0xab }, .len = 2, .expected_rc = 2,
+          .expected_form = PNO_FORM_VEC_STOSW_NONEE_NONEG, .expected_cc = PNO_CC_NONE },
+        { .name = "stosq string width", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x48, 0xab }, .len = 2, .expected_rc = 2,
+          .expected_form = PNO_FORM_VEC_STOSQ_NONEE_NONEG, .expected_cc = PNO_CC_NONE },
+        { .name = "vzeroupper", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xc5, 0xf8, 0x77 }, .len = 3, .expected_rc = 3,
+          .expected_form = PNO_FORM_VEC_VZEROUPPER, .expected_cc = PNO_CC_NONE },
+        { .name = "vzeroall", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xc5, 0xfc, 0x77 }, .len = 3, .expected_rc = 3,
+          .expected_form = PNO_FORM_VEC_VZEROALL, .expected_cc = PNO_CC_NONE },
+        { .name = "fnstsw ax", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xdf, 0xe0 }, .len = 2, .expected_rc = 2,
+          .expected_form = PNO_FORM_VEC_FNSTSW_MG, .expected_cc = PNO_CC_NONE },
+        { .name = "fnstsw wrong selector", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xdf, 0xe1 }, .len = 2, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "movntps register form", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x0f, 0x2b, 0xc0 }, .len = 3, .expected_rc = PNO_DEC_INVALID },
+        { .name = "evex reserved length", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x62, 0xb1, 0xfd, 0x68, 0x6f, 0xc0 }, .len = 6,
+          .expected_rc = PNO_DEC_INVALID },
+        { .name = "evex fixed p1 bit", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x62, 0xf1, 0x7a, 0x48, 0x6f, 0xc0 }, .len = 6,
+          .expected_rc = PNO_DEC_INVALID },
+        { .name = "evex zeroing k0", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x62, 0xf1, 0x7e, 0xc8, 0x6f, 0xc0 }, .len = 6,
+          .expected_rc = PNO_DEC_INVALID },
+        { .name = "vector group truncation", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x66, 0x0f, 0x71 }, .len = 3,
+          .expected_rc = PNO_DEC_TRUNCATED },
+        /* Full operands checked with iced_check probe before adding these rows. */
+        { .name = "slow vex_mem", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xc4, 0xe3, 0x79, 0x0a, 0x5c, 0x24, 0x08, 0x0b }, .len = 8,
+          .expected_rc = 8, .expected_form = PNO_FORM_VEC_VROUNDSS_RV_VV_MV_II,
+          .expected_cc = PNO_CC_NONE, .opd_count = 4,
+          .opd = { OPD_REG(PNO_REG_XMM3), OPD_REG(PNO_REG_XMM0), OPD_MEM(PNO_REG_RSP, PNO_REG_NONE, 1, 8, 64), OPD_IMM(0x0b) } },
+        { .name = "slow evex_mem", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x62, 0xf3, 0x65, 0x28, 0x25, 0x54, 0x24, 0x01, 0xfe }, .len = 9,
+          .expected_rc = 9, .expected_form = PNO_FORM_VEC_VPTERNLOGD_RV_VV_MV_II,
+          .expected_cc = PNO_CC_NONE, .opd_count = 4,
+          .opd = { OPD_REG(PNO_REG_XMM2), OPD_REG(PNO_REG_XMM3), OPD_MEM(PNO_REG_RSP, PNO_REG_NONE, 1, 32, 64), OPD_IMM(0xfe) } },
+        { .name = "slow evex_mask", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x62, 0xf3, 0x65, 0xaa, 0x25, 0xe2, 0xfe }, .len = 7,
+          .expected_rc = 7, .expected_form = PNO_FORM_VEC_VPTERNLOGD_RV_VV_MV_II,
+          .expected_cc = PNO_CC_NONE, .opd_count = 4,
+          .opd = { OPD_REG(PNO_REG_XMM4), OPD_REG(PNO_REG_XMM3), OPD_REG(PNO_REG_XMM2), OPD_IMM(0xfe) } },
+        { .name = "slow vex_noimm", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xc5, 0xfd, 0x6f, 0xc1 }, .len = 4,
+          .expected_rc = 4, .expected_form = PNO_FORM_VEC_VMOVDQA_RV_MV,
+          .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM1) } },
+        { .name = "slow evex_noimm", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x62, 0xf1, 0xfd, 0x28, 0x6f, 0xc1 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_VEC_VMOVDQA64_RV_MV,
+          .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM1) } },
+    };
+    pno_dec_t dec;
+    pno_ins_t ins;
+    int failures = pno_test_run_suite("vector_metadata", cases,
+        sizeof(cases) / sizeof(cases[0]));
+    if (failures)
+        return failures;
+
+    {
+        static const uint8_t evex_reg[] = { 0x62, 0xb1, 0xfd, 0x28, 0x6f, 0xc0 };
+        if (!pno_dec_init(&dec, evex_reg, sizeof(evex_reg), 0, PNO_DEC_MODE_64)
+            || pno_dec_decode(&dec, &ins) != 6
+            || !pno_form_info(ins.form) || pno_form_info(ins.form)->width != 0
+            || ins.vec_width != 256
+            || ins.opd[0].value.reg != PNO_REG_XMM0
+            || ins.opd[1].value.reg != PNO_REG_XMM16) {
+            fprintf(stderr, "[vector_metadata] FAIL: EVEX register extensions/width\n");
+            return 1;
+        }
+    }
+    {
+        static const uint8_t compressed[] = { 0x62, 0xf1, 0x7e, 0x48, 0x6f, 0x40, 0x01 };
+        if (!pno_dec_init(&dec, compressed, sizeof(compressed), 0, PNO_DEC_MODE_64)
+            || pno_dec_decode(&dec, &ins) != 7
+            || ins.vec_width != 512
+            || ins.opd[1].value.mem.disp != 0x40) {
+            fprintf(stderr, "[vector_metadata] FAIL: EVEX compressed displacement\n");
+            return 1;
+        }
+    }
+    {
+        static const uint8_t masked[] = { 0x62, 0xe1, 0x7f, 0xaa, 0x6f, 0x16 };
+        if (!pno_dec_init(&dec, masked, sizeof(masked), 0, PNO_DEC_MODE_64)
+            || pno_dec_decode(&dec, &ins) != 6
+            || ins.mask != 2 || ins.zero != 1
+            || ins.opd[0].value.reg != PNO_REG_XMM18) {
+            fprintf(stderr, "[vector_metadata] FAIL: EVEX mask metadata\n");
+            return 1;
+        }
+    }
+    {
+        static const uint8_t broadcast[] = {
+            0x62, 0xf3, 0x7d, 0x50, 0x1f, 0x40, 0x01, 0x01
+        };
+        if (!pno_dec_init(&dec, broadcast, sizeof(broadcast), 0, PNO_DEC_MODE_64)
+            || pno_dec_decode(&dec, &ins) != 8
+            || ins.evex_b != 1 || !ins.opd[2].value.mem.broadcast
+            || ins.opd[2].value.mem.element_width != 32) {
+            fprintf(stderr, "[vector_metadata] FAIL: EVEX.b metadata\n");
+            return 1;
+        }
+    }
+    {
+        static const uint8_t vex_32[] = { 0xc4, 0xe1, 0xb8, 0x54, 0xc0 };
+        if (!pno_dec_init(&dec, vex_32, sizeof(vex_32), 0, PNO_DEC_MODE_32)
+            || pno_dec_decode(&dec, &ins) != 5
+            || ins.opd[1].value.reg != PNO_REG_XMM0) {
+            fprintf(stderr, "[vector_metadata] FAIL: non-64-bit VEX.vvvv masking\n");
+            return 1;
+        }
+    }
+    printf("  [PASS] %-28s (5 metadata cases)\n", "vector_metadata_extra");
+    return 0;
+}
+
+/* Golden operand order was checked with iced_check probe for every row,
+ * ST(i), and bitness. D8 and DC share a form, but reverse the destination. */
+static int test_x87_operand_order(void) {
+    static const struct {
+        uint8_t opcode, selector;
+        pno_form_t form;
+        bool st0_first;
+    } rows[] = {
+        { 0xd8, 0xc0, PNO_FORM_VEC_FADD_MS_MS, true },
+        { 0xdc, 0xc0, PNO_FORM_VEC_FADD_MS_MS, false },
+        { 0xd8, 0xf0, PNO_FORM_VEC_FDIV_MS_MS, true },
+        { 0xdc, 0xf8, PNO_FORM_VEC_FDIV_MS_MS, false },
+        { 0xd8, 0xc8, PNO_FORM_VEC_FMUL_MS_MS, true },
+        { 0xdc, 0xc8, PNO_FORM_VEC_FMUL_MS_MS, false },
+        { 0xde, 0xc0, PNO_FORM_VEC_FADDP_MS_MS, false },
+        { 0xde, 0xf8, PNO_FORM_VEC_FDIVP_MS_MS, false },
+    };
+    static const pno_dec_mode_t modes[] = {
+        PNO_DEC_MODE_16, PNO_DEC_MODE_32, PNO_DEC_MODE_64,
+    };
+    pno_test_case_t cases[sizeof(rows) / sizeof(rows[0]) * 8 * 3];
+    size_t n = 0;
+
+    for (unsigned m = 0; m < 3; m++) {
+        for (unsigned r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+            for (unsigned i = 0; i < 8; i++) {
+                cases[n++] = (pno_test_case_t){
+                    .name = "x87 ST0/STi direction", .mode = modes[m],
+                    .bytes = { rows[r].opcode, (uint8_t)(rows[r].selector + i) },
+                    .len = 2, .expected_rc = 2, .expected_form = rows[r].form,
+                    .expected_cc = PNO_CC_NONE, .opd_count = 2,
+                    .opd = {
+                        OPD_REG(PNO_REG_ST0 + (rows[r].st0_first ? 0 : i)),
+                        OPD_REG(PNO_REG_ST0 + (rows[r].st0_first ? i : 0)),
+                    },
+                };
+            }
+        }
+    }
+    return pno_test_run_suite("x87_operand_order", cases, n);
+}
+
+static int test_movq_register_class(void) {
+    static const pno_test_case_t cases[] = {
+        { .name = "16 movq xmm1,xmm1", .mode = PNO_DEC_MODE_16,
+          .bytes = { 0xf3, 0x0f, 0x7e, 0xc9 }, .len = 4, .expected_rc = 4,
+          .expected_form = PNO_FORM_VEC_MOVQ_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM1), OPD_REG(PNO_REG_XMM1) } },
+        { .name = "32 movq xmm1,xmm1", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xf3, 0x0f, 0x7e, 0xc9 }, .len = 4, .expected_rc = 4,
+          .expected_form = PNO_FORM_VEC_MOVQ_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM1), OPD_REG(PNO_REG_XMM1) } },
+        { .name = "64 movq xmm1,xmm1", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xf3, 0x0f, 0x7e, 0xc9 }, .len = 4, .expected_rc = 4,
+          .expected_form = PNO_FORM_VEC_MOVQ_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM1), OPD_REG(PNO_REG_XMM1) } },
+        { .name = "64 movq xmm10,xmm9", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xf3, 0x45, 0x0f, 0x7e, 0xd1 }, .len = 5, .expected_rc = 5,
+          .expected_form = PNO_FORM_VEC_MOVQ_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM10), OPD_REG(PNO_REG_XMM9) } },
+        { .name = "64 movq xmm0,m64", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xf3, 0x0f, 0x7e, 0x44, 0x24, 0x08 }, .len = 6, .expected_rc = 6,
+          .expected_form = PNO_FORM_VEC_MOVQ_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM0),
+              OPD_MEM(PNO_REG_RSP, PNO_REG_NONE, 1, 8, 64) } },
+        { .name = "64 movq xmm0,rcx", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x66, 0x48, 0x0f, 0x6e, 0xc1 }, .len = 5, .expected_rc = 5,
+          .expected_form = PNO_FORM_VEC_MOVQ_RV_MG, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_RCX) } },
+        { .name = "64 movq rcx,xmm0", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x66, 0x48, 0x0f, 0x7e, 0xc1 }, .len = 5, .expected_rc = 5,
+          .expected_form = PNO_FORM_VEC_MOVQ_MG_RV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_XMM0) } },
+    };
+    return pno_test_run_suite("movq_register_class", cases,
+        sizeof(cases) / sizeof(cases[0]));
 }
 
 static int test_group2_shift_forms(void) {
@@ -419,8 +877,8 @@ static int test_bit_atomic_system_forms(void) {
     };
     static const uint8_t double_opcode[2][2] = { { 0xa5, 0xa4 }, { 0xad, 0xac } };
     static const uint8_t widths[3] = { 16, 32, 64 };
-    pno_test_case_t cases[50] = { 0 };
-    char names[50][64];
+    pno_test_case_t cases[56] = { 0 };
+    char names[56][64];
     size_t n = 0;
 
     for (size_t op = 0; op < 4; op++) {
@@ -538,14 +996,322 @@ static int test_bit_atomic_system_forms(void) {
         .expected_rc = 2, .expected_form = PNO_FORM_SYSENTER, .expected_cc = PNO_CC_NONE, .opd_count = 0 };
     cases[n++] = (pno_test_case_t){ .name = "sysexit", .mode = PNO_DEC_MODE_32, .bytes = { 0x0f, 0x35 }, .len = 2,
         .expected_rc = 2, .expected_form = PNO_FORM_SYSEXIT, .expected_cc = PNO_CC_NONE, .opd_count = 0 };
+    cases[n++] = (pno_test_case_t){ .name = "sysenter64", .mode = PNO_DEC_MODE_64, .bytes = { 0x0f, 0x34 }, .len = 2,
+        .expected_rc = 2, .expected_form = PNO_FORM_SYSENTER, .expected_cc = PNO_CC_NONE, .opd_count = 0 };
+    cases[n++] = (pno_test_case_t){ .name = "sysexit64", .mode = PNO_DEC_MODE_64, .bytes = { 0x0f, 0x35 }, .len = 2,
+        .expected_rc = 2, .expected_form = PNO_FORM_SYSEXIT, .expected_cc = PNO_CC_NONE, .opd_count = 0 };
+    cases[n++] = (pno_test_case_t){ .name = "sysexitq64", .mode = PNO_DEC_MODE_64, .bytes = { 0x48, 0x0f, 0x35 }, .len = 3,
+        .expected_rc = 3, .expected_form = PNO_FORM_SYSEXIT64, .expected_cc = PNO_CC_NONE, .opd_count = 0 };
     cases[n++] = (pno_test_case_t){ .name = "ud2", .mode = PNO_DEC_MODE_64, .bytes = { 0x0f, 0x0b }, .len = 2,
         .expected_rc = 2, .expected_form = PNO_FORM_UD2, .expected_cc = PNO_CC_NONE, .opd_count = 0 };
 
     return pno_test_run_suite("bit_atomic_system_forms", cases, n);
 }
 
+/*
+ * Intel-classification coverage for MOVBE, JCXZ/JECXZ/JRCXZ, PAUSE and the
+ * VEX-encoded BMI1/BMI2 scalar subset. Expected values come from iced-x86
+ * via research/decoder/iced-check `probe`.
+ */
+static int test_intel_extension_forms(void) {
+    static const pno_test_case_t cases[] = {
+        /* MOVBE: integer forms; mod=11 is invalid. */
+        { .name = "movbe ax,[rax]", .mode = PNO_DEC_MODE_64, .bytes = { 0x66, 0x0f, 0x38, 0xf0, 0x00 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_MOVBE_R16_M16, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_RAX), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 64) } },
+        { .name = "movbe eax,[rax]", .mode = PNO_DEC_MODE_64, .bytes = { 0x0f, 0x38, 0xf0, 0x00 }, .len = 4,
+          .expected_rc = 4, .expected_form = PNO_FORM_MOVBE_R32_M32, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_RAX), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 64) } },
+        { .name = "movbe rax,[rax]", .mode = PNO_DEC_MODE_64, .bytes = { 0x48, 0x0f, 0x38, 0xf0, 0x00 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_MOVBE_R64_M64, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_RAX), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 64) } },
+        { .name = "movbe [rax],ax", .mode = PNO_DEC_MODE_64, .bytes = { 0x66, 0x0f, 0x38, 0xf1, 0x00 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_MOVBE_M16_R16, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 64), OPD_REG(PNO_REG_RAX) } },
+        { .name = "movbe [rax],eax", .mode = PNO_DEC_MODE_64, .bytes = { 0x0f, 0x38, 0xf1, 0x00 }, .len = 4,
+          .expected_rc = 4, .expected_form = PNO_FORM_MOVBE_M32_R32, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 64), OPD_REG(PNO_REG_RAX) } },
+        { .name = "movbe [rax],rax", .mode = PNO_DEC_MODE_64, .bytes = { 0x48, 0x0f, 0x38, 0xf1, 0x00 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_MOVBE_M64_R64, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 64), OPD_REG(PNO_REG_RAX) } },
+        { .name = "movbe register form invalid", .mode = PNO_DEC_MODE_64, .bytes = { 0x0f, 0x38, 0xf0, 0xc0 }, .len = 4,
+          .expected_rc = PNO_DEC_INVALID },
+
+        /* JCXZ family: selected by effective address size. */
+        { .name = "16 jcxz", .mode = PNO_DEC_MODE_16, .ip = 0x100, .bytes = { 0xe3, 0x02 }, .len = 2,
+          .expected_rc = 2, .expected_form = PNO_FORM_JCXZ_REL8, .expected_cc = PNO_CC_NONE, .opd_count = 1,
+          .opd = { OPD_REL(0x104) } },
+        { .name = "32 jecxz", .mode = PNO_DEC_MODE_32, .ip = 0x100, .bytes = { 0xe3, 0x02 }, .len = 2,
+          .expected_rc = 2, .expected_form = PNO_FORM_JECXZ_REL8, .expected_cc = PNO_CC_NONE, .opd_count = 1,
+          .opd = { OPD_REL(0x104) } },
+        { .name = "64 jrcxz", .mode = PNO_DEC_MODE_64, .ip = 0x100, .bytes = { 0xe3, 0x02 }, .len = 2,
+          .expected_rc = 2, .expected_form = PNO_FORM_JRCXZ_REL8, .expected_cc = PNO_CC_NONE, .opd_count = 1,
+          .opd = { OPD_REL(0x104) } },
+        { .name = "64 67 jecxz", .mode = PNO_DEC_MODE_64, .ip = 0x100, .bytes = { 0x67, 0xe3, 0x02 }, .len = 3,
+          .expected_rc = 3, .expected_form = PNO_FORM_JECXZ_REL8, .expected_cc = PNO_CC_NONE, .opd_count = 1,
+          .opd = { OPD_REL(0x105) } },
+
+        /* PAUSE is F3 90; plain 90 stays NOP. */
+        { .name = "64 pause", .mode = PNO_DEC_MODE_64, .bytes = { 0xf3, 0x90 }, .len = 2,
+          .expected_rc = 2, .expected_form = PNO_FORM_PAUSE, .expected_cc = PNO_CC_NONE, .opd_count = 0 },
+
+        /* BMI1. */
+        { .name = "andn eax,ecx,edx", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0x70, 0xf2, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_ANDN_R32_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "andn rax,rcx,rbx", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0xf0, 0xf2, 0xc3 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_ANDN_R64_R64_RM64, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RAX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RBX) } },
+        { .name = "bextr edx,ecx,eax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0x78, 0xf7, 0xd1 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_BEXTR_R32_RM32_R32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "blsi ecx,eax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0x70, 0xf3, 0xd8 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_BLSI_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "blsmsk ecx,eax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0x70, 0xf3, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_BLSMSK_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "blsr ecx,eax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0x70, 0xf3, 0xc8 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_BLSR_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "blsi rcx,rax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0xf0, 0xf3, 0xd8 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_BLSI_R64_RM64, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+
+        /* BMI2. */
+        { .name = "bzhi edx,ecx,eax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0x78, 0xf5, 0xd1 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_BZHI_R32_RM32_R32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "mulx edx,ecx,eax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0x73, 0xf6, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_MULX_R32_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "pdep edx,ecx,eax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0x73, 0xf5, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_PDEP_R32_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "pext edx,ecx,eax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0x72, 0xf5, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_PEXT_R32_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "rorx ecx,eax,1", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe3, 0x7b, 0xf0, 0xc8, 0x01 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_RORX_R32_RM32_IMM8, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX), OPD_IMM(1) } },
+        { .name = "rorx ecx,eax,2", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe3, 0x7b, 0xf0, 0xc8, 0x02 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_RORX_R32_RM32_IMM8, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX), OPD_IMM(2) } },
+        { .name = "rorx rcx,rax,1", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe3, 0xfb, 0xf0, 0xc8, 0x01 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_RORX_R64_RM64_IMM8, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX), OPD_IMM(1) } },
+        { .name = "sarx edx,ecx,eax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0x7a, 0xf7, 0xd1 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_SARX_R32_RM32_R32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "shlx edx,ecx,eax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0x79, 0xf7, 0xd1 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_SHLX_R32_RM32_R32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "shrx edx,ecx,eax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0x7b, 0xf7, 0xd1 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_SHRX_R32_RM32_R32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "64 67 shlx edx,ecx,[eax]", .mode = PNO_DEC_MODE_64, .bytes = { 0x67, 0xc4, 0xe2, 0x79, 0xf7, 0x10 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_SHLX_R32_RM32_R32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 32), OPD_REG(PNO_REG_RAX) } },
+
+        /* 64-bit lane coverage for the same forms. */
+        { .name = "bextr rdx,rcx,rax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0xf8, 0xf7, 0xd1 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_BEXTR_R64_RM64_R64, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "blsmsk rcx,rax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0xf0, 0xf3, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_BLSMSK_R64_RM64, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "blsr rcx,rax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0xf0, 0xf3, 0xc8 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_BLSR_R64_RM64, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "bzhi rdx,rcx,rax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0xf8, 0xf5, 0xd1 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_BZHI_R64_RM64_R64, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "mulx rdx,rcx,rax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0xf3, 0xf6, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_MULX_R64_R64_RM64, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "pdep rdx,rcx,rax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0xf3, 0xf5, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_PDEP_R64_R64_RM64, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "pext rdx,rcx,rax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0xf2, 0xf5, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_PEXT_R64_R64_RM64, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "sarx rdx,rcx,rax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0xfa, 0xf7, 0xd1 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_SARX_R64_RM64_R64, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "shlx rdx,rcx,rax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0xf9, 0xf7, 0xd1 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_SHLX_R64_RM64_R64, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "shrx rdx,rcx,rax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0xfb, 0xf7, 0xd1 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_SHRX_R64_RM64_R64, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+
+        /* VEX extension bits (inverted) reach r8-r15 in 64-bit mode. */
+        { .name = "andn r10d,ecx,edx", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0x62, 0x70, 0xf2, 0xd2 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_ANDN_R32_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_R10), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RDX) } },
+        { .name = "andn r10,rcx,rdx", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0x62, 0xf0, 0xf2, 0xd2 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_ANDN_R64_R64_RM64, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_R10), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RDX) } },
+        { .name = "andn eax,ecx,r8d", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xc2, 0x70, 0xf2, 0xc0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_ANDN_R32_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RAX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_R8) } },
+        { .name = "blsi r9d,eax", .mode = PNO_DEC_MODE_64, .bytes = { 0xc4, 0xe2, 0x30, 0xf3, 0xd8 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_BLSI_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_R9), OPD_REG(PNO_REG_RAX) } },
+
+        /* VEX in 16/32-bit code: extension bits are ignored, W is ignored. */
+        { .name = "32 andn edx,ecx,eax", .mode = PNO_DEC_MODE_32, .bytes = { 0xc4, 0xe2, 0x70, 0xf2, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_ANDN_R32_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "32 andn edx,ecx,eax (W ignored)", .mode = PNO_DEC_MODE_32, .bytes = { 0xc4, 0xe2, 0xf0, 0xf2, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_ANDN_R32_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "32 andn edx,ecx,eax (vvvv high bit ignored)", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xc4, 0xe2, 0xb8, 0xf2, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_ANDN_R32_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RAX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "32 andn edx,ecx,eax (R/B ignored)", .mode = PNO_DEC_MODE_32, .bytes = { 0xc4, 0xc2, 0x70, 0xf2, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_ANDN_R32_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "16 andn edx,ecx,eax", .mode = PNO_DEC_MODE_16, .bytes = { 0xc4, 0xe2, 0x70, 0xf2, 0xd0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_ANDN_R32_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "16 shlx edx,[bx+si],eax", .mode = PNO_DEC_MODE_16, .bytes = { 0xc4, 0xe2, 0x79, 0xf7, 0x10 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_SHLX_R32_RM32_R32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_MEM(PNO_REG_RBX, PNO_REG_RSI, 1, 0, 16), OPD_REG(PNO_REG_RAX) } },
+        { .name = "32 shlx edx,[eax],eax", .mode = PNO_DEC_MODE_32, .bytes = { 0xc4, 0xe2, 0x79, 0xf7, 0x10 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_SHLX_R32_RM32_R32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 32), OPD_REG(PNO_REG_RAX) } },
+
+        /* 67 and segment overrides may precede VEX; 66/F2/F3/REX/LOCK may not. */
+        { .name = "64 67 shlx edx,[eax],eax", .mode = PNO_DEC_MODE_64, .bytes = { 0x67, 0xc4, 0xe2, 0x79, 0xf7, 0x10 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_SHLX_R32_RM32_R32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 32), OPD_REG(PNO_REG_RAX) } },
+        { .name = "64 64 andn edx,ecx,eax", .mode = PNO_DEC_MODE_64, .bytes = { 0x64, 0xc4, 0xe2, 0x70, 0xf2, 0xd0 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_ANDN_R32_R32_RM32, .expected_cc = PNO_CC_NONE, .opd_count = 3,
+          .opd = { OPD_REG(PNO_REG_RDX), OPD_REG(PNO_REG_RCX), OPD_REG(PNO_REG_RAX) } },
+        { .name = "64 66 before vex invalid", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x66, 0xc4, 0xe2, 0x70, 0xf2, 0xd0 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "64 f2 before vex invalid", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xf2, 0xc4, 0xe2, 0x70, 0xf2, 0xd0 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "64 f3 before vex invalid", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xf3, 0xc4, 0xe2, 0x70, 0xf2, 0xd0 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "64 rex before vex invalid", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x48, 0xc4, 0xe2, 0x70, 0xf2, 0xd0 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "64 lock before vex invalid", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xf0, 0xc4, 0xe2, 0x70, 0xf2, 0xd0 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "64 66 67 before vex invalid", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x66, 0x67, 0xc4, 0xe2, 0x79, 0xf7, 0x10 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "64 c4 e2 74 (L=1) unsupported", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xc4, 0xe2, 0x74, 0xf2, 0xd0 }, .len = 5, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "32 les is not vex", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xc4, 0x62, 0x70, 0xf2, 0xd0 }, .len = 5, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "16 les is not vex", .mode = PNO_DEC_MODE_16,
+          .bytes = { 0xc4, 0x62, 0x70, 0xf2, 0xd0 }, .len = 5, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "64 c5 map0f unsupported", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xc5, 0xf1, 0xf7, 0xd1 }, .len = 4, .expected_rc = PNO_DEC_UNSUPPORTED },
+
+        /* RORX reserves VEX.vvvv = 1111b (decoded form must be 0). */
+        { .name = "64 c4 e3 73 rorx invalid vvvv", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xc4, 0xe3, 0x73, 0xf0, 0xc8, 0x01 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "32 c4 e3 3b rorx invalid vvvv", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xc4, 0xe3, 0x3b, 0xf0, 0xc8, 0x01 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+    };
+
+    return pno_test_run_suite("intel_extension_forms", cases, sizeof(cases) / sizeof(cases[0]));
+}
+
+/*
+ * Intel CPUID feature metadata is a first-class form property. Pin the
+ * classes for the families whose SDM CPUID Feature Flag is known, so a
+ * mislabelled row fails the build gate.
+ */
+static int test_isa_metadata(void) {
+    static const struct {
+        pno_form_t form;
+        pno_isa_ext_t isa;
+    } rows[] = {
+        /* CPUID Feature Flag: CMOV */
+        { PNO_FORM_CMOV_R16_RM16, PNO_ISA_CMOV },
+        { PNO_FORM_CMOV_R32_RM32, PNO_ISA_CMOV },
+        { PNO_FORM_CMOV_R64_RM64, PNO_ISA_CMOV },
+        /* CPUID Feature Flag: MOVBE */
+        { PNO_FORM_MOVBE_R16_M16, PNO_ISA_MOVBE },
+        { PNO_FORM_MOVBE_R32_M32, PNO_ISA_MOVBE },
+        { PNO_FORM_MOVBE_R64_M64, PNO_ISA_MOVBE },
+        { PNO_FORM_MOVBE_M16_R16, PNO_ISA_MOVBE },
+        { PNO_FORM_MOVBE_M32_R32, PNO_ISA_MOVBE },
+        { PNO_FORM_MOVBE_M64_R64, PNO_ISA_MOVBE },
+        /* CPUID Feature Flag: BMI1 */
+        { PNO_FORM_ANDN_R32_R32_RM32, PNO_ISA_BMI1 },
+        { PNO_FORM_ANDN_R64_R64_RM64, PNO_ISA_BMI1 },
+        { PNO_FORM_BEXTR_R32_RM32_R32, PNO_ISA_BMI1 },
+        { PNO_FORM_BEXTR_R64_RM64_R64, PNO_ISA_BMI1 },
+        { PNO_FORM_BLSI_R32_RM32, PNO_ISA_BMI1 },
+        { PNO_FORM_BLSI_R64_RM64, PNO_ISA_BMI1 },
+        { PNO_FORM_BLSMSK_R32_RM32, PNO_ISA_BMI1 },
+        { PNO_FORM_BLSMSK_R64_RM64, PNO_ISA_BMI1 },
+        { PNO_FORM_BLSR_R32_RM32, PNO_ISA_BMI1 },
+        { PNO_FORM_BLSR_R64_RM64, PNO_ISA_BMI1 },
+        { PNO_FORM_TZCNT_R16_RM16, PNO_ISA_BMI1 },
+        { PNO_FORM_TZCNT_R32_RM32, PNO_ISA_BMI1 },
+        { PNO_FORM_TZCNT_R64_RM64, PNO_ISA_BMI1 },
+        /* CPUID Feature Flag: BMI2 */
+        { PNO_FORM_BZHI_R32_RM32_R32, PNO_ISA_BMI2 },
+        { PNO_FORM_BZHI_R64_RM64_R64, PNO_ISA_BMI2 },
+        { PNO_FORM_MULX_R32_R32_RM32, PNO_ISA_BMI2 },
+        { PNO_FORM_MULX_R64_R64_RM64, PNO_ISA_BMI2 },
+        { PNO_FORM_PDEP_R32_R32_RM32, PNO_ISA_BMI2 },
+        { PNO_FORM_PDEP_R64_R64_RM64, PNO_ISA_BMI2 },
+        { PNO_FORM_PEXT_R32_R32_RM32, PNO_ISA_BMI2 },
+        { PNO_FORM_PEXT_R64_R64_RM64, PNO_ISA_BMI2 },
+        { PNO_FORM_RORX_R32_RM32_IMM8, PNO_ISA_BMI2 },
+        { PNO_FORM_RORX_R64_RM64_IMM8, PNO_ISA_BMI2 },
+        { PNO_FORM_SARX_R32_RM32_R32, PNO_ISA_BMI2 },
+        { PNO_FORM_SARX_R64_RM64_R64, PNO_ISA_BMI2 },
+        { PNO_FORM_SHLX_R32_RM32_R32, PNO_ISA_BMI2 },
+        { PNO_FORM_SHLX_R64_RM64_R64, PNO_ISA_BMI2 },
+        { PNO_FORM_SHRX_R32_RM32_R32, PNO_ISA_BMI2 },
+        { PNO_FORM_SHRX_R64_RM64_R64, PNO_ISA_BMI2 },
+        /* CPUID Feature Flag: LZCNT */
+        { PNO_FORM_LZCNT_R16_RM16, PNO_ISA_LZCNT },
+        { PNO_FORM_LZCNT_R32_RM32, PNO_ISA_LZCNT },
+        { PNO_FORM_LZCNT_R64_RM64, PNO_ISA_LZCNT },
+        /* CPUID Feature Flag: None (ordinary architectural instructions) */
+        { PNO_FORM_ADD_RM32_R32, PNO_ISA_BASE },
+        { PNO_FORM_JRCXZ_REL8, PNO_ISA_BASE },
+        { PNO_FORM_JCXZ_REL8, PNO_ISA_BASE },
+        { PNO_FORM_JECXZ_REL8, PNO_ISA_BASE },
+        { PNO_FORM_PAUSE, PNO_ISA_BASE },
+        { PNO_FORM_NOP, PNO_ISA_BASE },
+    };
+    int failures = 0;
+
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        const pno_form_desc_t *desc = pno_form_info(rows[i].form);
+
+        if (!desc) {
+            fprintf(stderr, "[isa_metadata] FAIL: form %u has no descriptor\n",
+                (unsigned)rows[i].form);
+            failures++;
+            continue;
+        }
+        if (desc->isa_ext != rows[i].isa) {
+            fprintf(stderr, "[isa_metadata] FAIL: form %u isa got %d, expected %d\n",
+                (unsigned)rows[i].form, (int)desc->isa_ext, (int)rows[i].isa);
+            failures++;
+        }
+    }
+    if (failures == 0)
+        printf("  [PASS] %-28s (%zu rows)\n", "isa_metadata",
+            sizeof(rows) / sizeof(rows[0]));
+    return failures;
+}
+
 int main(void) {
     int failures = 0;
+
+    failures += pno_test_run_suite("simd_forms", SUITE_SIMD, SUITE_SIMD_N);
 
     failures += pno_test_run_suite("reg_width_rex", SUITE_REG,
         sizeof(SUITE_REG) / sizeof(SUITE_REG[0]));
@@ -581,10 +1347,18 @@ int main(void) {
     failures += test_accumulator_immediate_forms();
     failures += test_stack_short_xchg_signext_bswap();
     failures += test_bit_atomic_system_forms();
+    failures += test_intel_extension_forms();
+    failures += test_isa_metadata();
+    failures += test_vector_metadata();
+    failures += test_x87_operand_order();
+    failures += test_movq_register_class();
     failures += pno_test_verify_all_forms();
     failures += test_truncation_rollback();
+    failures += test_fused_truncation_rollback();
     failures += test_sequential_cursor();
     failures += test_invalid_mode();
+    failures += test_decoder_regressions();
+    failures += test_random_boundary_fuzz();
 
     if (failures != 0) {
         fprintf(stderr, "\n%d suite(s) FAILED\n", failures);

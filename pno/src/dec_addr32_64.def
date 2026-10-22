@@ -1,0 +1,67 @@
+/* Shared checked address body; define PNO_ADDR32_FN and PNO_SIB_PAIR8/32. */
+static int PNO_ADDR32_FN(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode, uint8_t mod, uint8_t rm,
+    uint8_t addr_width, pno_mem_t *mem) {
+    int disp32 = 0;
+    int rc;
+
+    if (rm == 4) {
+        uint8_t sib, idx, base;
+
+#if PNO_SIB_PAIR8
+        if (mod == 1) {
+            uint16_t pair;
+            rc = pno_vec_read_sib_disp8(tx, &pair);
+            if (rc)
+                return rc;
+            sib = (uint8_t)pair;
+#include "dec_sib.def"
+            mem->disp = (int8_t)(pair >> 8);
+            return 0;
+        }
+#endif
+#if PNO_SIB_PAIR32
+        if (mod == 2) {
+            int32_t disp;
+            rc = pno_vec_read_sib_disp32(tx, &sib, &disp);
+            if (rc)
+                return rc;
+#include "dec_sib.def"
+            mem->disp = disp;
+            return 0;
+        }
+#endif
+        rc = pno_tx_read_u8(tx, &sib);
+        if (rc)
+            return rc;
+#include "dec_sib.def"
+    } else if (rm == 5 && mod == 0) {
+        /*
+         * In 64-bit mode, mod=00 rm=101 is always IP-relative: RIP with the
+         * default 64-bit address size, EIP when the 67 prefix selects 32-bit
+         * addressing. In 32-bit mode it is an absolute disp32.
+         */
+        if (mode == PNO_DEC_MODE_64)
+            mem->base = addr_width == 64 ? PNO_REG_RIP : PNO_REG_EIP;
+        disp32 = 1;
+    } else {
+        mem->base = pno_gpr(pfx->rex & PNO_REX_B, rm);
+    }
+
+    if (mod == 1) {
+        int8_t disp;
+
+        rc = pno_tx_read_i8(tx, &disp);
+        if (rc)
+            return rc;
+        mem->disp = disp;
+    } else if (mod == 2 || disp32) {
+        int32_t disp;
+
+        rc = pno_tx_read_i32(tx, &disp);
+        if (rc)
+            return rc;
+        mem->disp = disp;
+    }
+    return 0;
+}

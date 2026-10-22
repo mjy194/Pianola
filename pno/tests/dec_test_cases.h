@@ -86,6 +86,31 @@ static const pno_test_case_t SUITE_REG[] = {
     { .name = "64 int3",
       .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0xcc }, .len = 1,
       .expected_rc = 1, .expected_form = PNO_FORM_INT3, .expected_cc = PNO_CC_NONE },
+
+    /*
+     * A REX byte still counts toward the instruction length for the fixed
+     * single-byte forms; an earlier fused-path revision returned 1 here.
+     * iced-x86 reports 2 for all four.
+     */
+    { .name = "64 rex.b int3",
+      .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0x41, 0xcc }, .len = 2,
+      .expected_rc = 2, .expected_form = PNO_FORM_INT3, .expected_cc = PNO_CC_NONE },
+
+    { .name = "64 rex.b ret",
+      .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0x41, 0xc3 }, .len = 2,
+      .expected_rc = 2, .expected_form = PNO_FORM_RET, .expected_cc = PNO_CC_NONE },
+
+    { .name = "64 rex.w int3",
+      .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0x48, 0xcc }, .len = 2,
+      .expected_rc = 2, .expected_form = PNO_FORM_INT3, .expected_cc = PNO_CC_NONE },
+
+    { .name = "64 rex.w ret",
+      .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0x48, 0xc3 }, .len = 2,
+      .expected_rc = 2, .expected_form = PNO_FORM_RET, .expected_cc = PNO_CC_NONE },
+
+    { .name = "64 rex.w nop",
+      .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0x48, 0x90 }, .len = 2,
+      .expected_rc = 2, .expected_form = PNO_FORM_NOP, .expected_cc = PNO_CC_NONE },
 };
 
 /* ------------------------------------------------------------------ */
@@ -469,9 +494,15 @@ static const pno_test_case_t SUITE_NEGATIVE[] = {
       .mode = PNO_DEC_MODE_32, .ip = 0x2000, .bytes = { 0x40, 0x90 }, .len = 2,
       .expected_rc = PNO_DEC_UNSUPPORTED },
 
-    { .name = "64 f3 prefix unsupported",
+    { .name = "64 f3 90 pause hint",
       .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0xf3, 0x90 }, .len = 2,
-      .expected_rc = PNO_DEC_UNSUPPORTED },
+      .expected_rc = 2, .expected_form = PNO_FORM_PAUSE, .expected_cc = PNO_CC_NONE,
+      .opd_count = 0 },
+
+    { .name = "64 f3 0f 1e fa stays endbr64",
+      .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0xf3, 0x0f, 0x1e, 0xfa }, .len = 4,
+      .expected_rc = 4, .expected_form = PNO_FORM_ENDBR64, .expected_cc = PNO_CC_NONE,
+      .opd_count = 0 },
 
     { .name = "64 f2 prefix unsupported",
       .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0xf2, 0x90 }, .len = 2,

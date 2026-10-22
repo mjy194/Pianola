@@ -187,22 +187,65 @@ workloads/       t.S（TCG dump）/ spin.S（热）/ straight.S（冷）/ bigcod
 - 已知免费项：RIP 相对/绝对地址翻译期静态钳制；4GB 沙箱可用 32 位零扩展妙招（`mov %edi,%edi`）
 - **调试教训**：SIB 字节 index 字段在 bits 5:3，左移错成 2 位→索引进了 rcx→循环计数 100M 越沙箱 guard 段错误。症状链：si_addr = sandbox+100,000,000 精确指向常量——**故障地址里出现"眼熟的常量"= 索引寄存器错了**，两小时黑盒排查最终一行 sed 修复
 
-## 9.5 Decoder 覆盖率基线（2026-10-15 实测）
+## 9.5 Decoder 覆盖率基线（2026-10-16 实测）
 
 工具：`iced_check dump`（权威指令边界）+ `pno_cover`（pianola 差分）。
 样本：`/usr/lib/libc.so.6` `.text`（0x243c0, 0x179cf9），363,434 条指令。
 
-| 指标 | 数值（bit atomic/system 第3批） | 前值（基础 scalar 第2批） |
+| 指标 | 数值（Intel 分类批次） | 前值（bit atomic/system 第3批） |
 |---|---:|---:|
-| 解码成功且长度一致 | **338,143（93.04%）** | 336,842（92.68%） |
-| 未支持（`PNO_DEC_UNSUPPORTED`） | **25,291（6.96%）** | 26,592（7.32%） |
+| 解码成功且长度一致 | **338,375（93.10%）** | 338,143（93.04%） |
+| 未支持（`PNO_DEC_UNSUPPORTED`） | **25,059（6.90%）** | 25,291（6.96%） |
 | 判为非法（`PNO_DEC_INVALID`） | **0** | 0 |
 | **长度不一致（串位）** | **0** | **0** |
-| 字节覆盖率 | **91.98%**（1,423,462 / 1,547,513 B） | 91.70% |
+| 字节覆盖率 | **92.06%**（1,424,600 / 1,547,513 B） | 91.98% |
 
-本批新增 BT/BTS/BTR/BTC、SHLD/SHRD、XADD、TZCNT/LZCNT 与系统/trap 基础指令；成功多解码 **1,301** 条真实 libc 指令，长度不一致仍为 **0**。
+本批新增 MOVBE、JCXZ 族、PAUSE 与 VEX-BMI1/BMI2 标量形式；成功多解码 **232**
+条真实 libc 指令，长度不一致仍为 **0**。
 
-剩余最高频主要是 SIMD/SSE/AVX：`Movdqa` 2,151、`Movaps` 1,693、`Movups` 1,413、`Movdqu` 1,372、`Vmovdqu` 1,302、`Vpcmpeqb` 1,094、`Vpmovmskb` 1,010、`Pcmpeqb` 952、`Pmovmskb` 878、`Vmovdqu64` 821、`Paddb` 804、`Pxor` 671、`Kmovd` 604。
+剩余最高频仍是 SIMD/SSE/AVX（Movdqa 2,151、Movaps 1,693、Movups 1,413、Movdqu
+1,372、Vmovdqu 1,302、Vpcmpeqb 1,094、Vpmovmskb 1,010、Pcmpeqb 952），另有 x87
+418、串操作 28、以及 Pcmpistri/Xtest/Rdsspq 等少数杂项。
+
+## 9.6 Decoder 吞吐基线（2026-10-16 实测）
+
+工具：`research/decoder/pno_bench.c`（pianola）+ `zybench.c` 同形循环的 iced 对照。
+口径：单遍 full decode（含操作数），`taskset -c 2`，取 15 次最优，Release `-O3`。
+
+| 输入 | pno | iced 1.21 | 比值 |
+|---|---:|---:|---:|
+| libc `.text` 1.5 MB（混合，含 6.9% 未支持） | 20.2 ns/insn | 12.8 ns/insn | 1.6× |
+| 合成混合流 32 MB（ALU/MOV/LEA/shift/jcc/VEX-BMI） | 20.6 ns/insn | 13.5 ns/insn | 1.5× |
+| `01 c0` × 16M（短指令） | 15.4 ns/insn | 4.7 ns/insn | 3.3× |
+| `90` × 16M（NOP） | 9.7 ns/insn | 3.9 ns/insn | 2.5× |
+
+**结论**：落在 §5 定的验收线（full decode 15–30 ns/insn）内。
+
+host 指令数分解（perf stat，16M 条输入）：
+
+| 输入 | pno host-insn/guest-insn | iced |
+|---|---:|---:|
+| `01 c0`（2 字节 ModRM） | 268 | 104 |
+| `90`（1 字节无 ModRM） | 180 | 89 |
+
+差距在**指令数**（2.6×）而非 IPC。逐项实验（每项单独构建 + 计数）：
+
+| 实验 | short | nop |
+|---|---:|---:|
+| 基线 `-O3` | 268 | 179 |
+| + `always_inline` `pno_modrm_rm` | 257 | 182 |
+| + 内联全部 tx 读取/宽度助手 | 256 | 184 |
+| 直写 `out`（去 tmp 拷贝，违反回滚契约的上界） | 253 | 181 |
+| `-march=native` | 262 | 172 |
+
+单项收益都在 ±5% 以内且互有抵消，**没有单点瓶颈**：成本摊在「前缀收集 per-byte
+分支 + form 选择 + ModRM/SIB 解析 + 尾部 MEM 修补扫描 + 112 B 输出结构体构造」
+五处。要接近 iced 需要结构性改动（合并 form 选择与操作数填充、把前缀收集改为位
+掩码判定、按需构造操作数），属于独立工作项，不在本批范围。
+
+**构建标志是最大单项**：默认无 `-O` 时同一份代码 **59.2 ns/insn**，比 `-O3` 慢
+**2.9×**。已在 `CMakeLists.txt` 里把未指定时的 `CMAKE_BUILD_TYPE` 默认设为
+Release（显式 `-DCMAKE_BUILD_TYPE=Debug` 仍可覆盖）。
 
 ## 10. 待办（L2 及之后）
 
@@ -212,3 +255,19 @@ workloads/       t.S（TCG dump）/ spin.S（热）/ straight.S（冷）/ bigcod
 - [ ] IR 解释器跑通 ELF + 最小 syscall runtime
 - [ ] backend（x86-64 host 先行：I_ADD→add 等 1:1 发射）
 - [ ] L2 端到端：workloads/ 四件套 + 内存/分支密集型补测 vs qemu-x86_64
+
+### 9.6.1 未做的结构性优化（待独立工作项）
+
+按实验数据，要把短指令流从 15.4 ns/insn 拉向 iced 的 4.7，需要的是结构改动而非
+局部内联：
+
+1. **合并 form 选择与操作数填充**：当前是「查表选 form → switch(kind) → 再按 form
+   分派填操作数」两段式，同一条指令的 kind 与 form 各判一次。
+2. **前缀收集改位掩码判定**：`pno_collect_pfx` 对每个字节跑一次 `switch` + `continue`，
+   无前缀路径也要付一轮循环开销；可先做「首字节是否前缀」的快速判定。
+3. **操作数按需构造**：当前无条件构造 `pno_opd_t[4]`（112 B 输出），而绝大多数指令
+   只用 2 个槽。
+4. **尾部 MEM 修补扫描**：`finish:` 无条件扫 4 个操作数找 RIP/EIP 相对，可用
+   「本次是否产生 MEM」标志跳过。
+
+每项独立可测；建议在有端到端 workload 基线后按收益排序做，而不是现在凭直觉动手。

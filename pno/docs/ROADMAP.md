@@ -21,7 +21,11 @@ int pno_dec_decode(pno_dec_t *d, pno_ins_t *out);
 ```
 
 Decoder 支持 `PNO_DEC_MODE_16`、`PNO_DEC_MODE_32` 与 `PNO_DEC_MODE_64`。`66/67` 按代码模式切换操作数 / 地址宽度；16 位地址使用 BX/BP/SI/DI 组合，32/64 位地址使用 ModRM/SIB；只有有效地址宽度为 64 时 `mod=00, r/m=101` 才是 RIP-relative。内存结果保留 `addr_width`；16/32 位代码 IP 与相对目标按 bitness 回绕。REX 仅在 64 位模式识别。
-现有整数指令族现支持对应的 16/32/64 位形式：ALU rm,r / r,rm、byte ALU、group1 80/81/83、Group 2 shifts/rotates、Group 3 NOT/NEG/MUL/IMUL/DIV/IDIV、TEST、MOV、LEA、XCHG（ModRM 与 accumulator-short）、CMPXCHG、IMUL 两/三操作数、CMOVcc、SETcc、BSF/BSR、BSWAP、PUSH immediate、accumulator immediate、CBW/CWDE/CDQE、CWD/CDQ/CQO、BT/BTS/BTR/BTC、SHLD/SHRD、XADD、TZCNT/LZCNT、SYSCALL/SYSENTER/SYSEXIT/UD2、多字节 NOP、CET ENDBR、LEAVE、MOVZX/MOVSX/MOVSXD，以及模式相关 PUSH/POP 和近分支。未实现的仍包括 SIMD/SSE/AVX、FPU、系统指令和其他大量 x86 opcode。
+现有整数指令族现支持对应的 16/32/64 位形式：ALU rm,r / r,rm、byte ALU、group1 80/81/83、Group 2 shifts/rotates、Group 3 NOT/NEG/MUL/IMUL/DIV/IDIV、TEST、MOV、LEA、XCHG（ModRM 与 accumulator-short）、CMPXCHG、IMUL 两/三操作数、CMOVcc、SETcc、BSF/BSR、BSWAP、PUSH immediate、accumulator immediate、CBW/CWDE/CDQE、CWD/CDQ/CQO、BT/BTS/BTR/BTC、SHLD/SHRD、XADD、TZCNT/LZCNT、SYSCALL/SYSENTER/SYSEXIT/UD2、多字节 NOP、CET ENDBR、LEAVE、MOVZX/MOVSX/MOVSXD、MOVBE、JCXZ/JECXZ/JRCXZ、PAUSE、VEX 编码的 BMI1/BMI2 标量形式，以及模式相关 PUSH/POP 和近分支。
+
+向量/FPU 家族（`dec_vec.def` 驱动的表解码）：legacy `0F`/`0F 38`/`0F 3A` 的 SSE/SSE2/SSE3/SSSE3/SSE4/MMX 形式与 `66`/`F2`/`F3` 强制前缀，VEX 2/3 字节的 AVX/AVX2 形式，EVEX 的 AVX-512 形式（`k1-k7` 写掩码、`{z}`、`L'L` 128/256/512、`R'`/`V'` 扩展寄存器），x87（`D8`-`DF` 的 `/digit` 与 `ST(i)` 形式），字符串指令，以及 `0F 01`/`0F AE`/`F3 0F 1E` 的系统与 CET 形式。
+
+尚未实现：`/usr/lib/libc.so.6` `.text` 样本已 0 条 `PNO_DEC_UNSUPPORTED`；未覆盖的编码空间（其余 SSE/AVX/AVX-512 opcode、XOP、MVEX、其余系统指令）在表里没有行，因此仍然明确返回 `UNSUPPORTED`。
 ```c
 /* inc/pno/ir.h */
 

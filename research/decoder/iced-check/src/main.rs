@@ -38,8 +38,12 @@ fn describe(bitness: u32, bytes: &[u8], ip: u64) -> String {
             }
             OpKind::Immediate8
             | OpKind::Immediate8_2nd
+            | OpKind::Immediate8to16
+            | OpKind::Immediate8to32
+            | OpKind::Immediate8to64
             | OpKind::Immediate16
             | OpKind::Immediate32
+            | OpKind::Immediate32to64
             | OpKind::Immediate64 => {
                 out.push_str(&format!(";0x{:x}", ins.immediate(i)));
             }
@@ -58,8 +62,12 @@ fn op_kind_str(k: OpKind) -> &'static str {
         OpKind::Memory => "mem",
         OpKind::Immediate8 => "imm8",
         OpKind::Immediate8_2nd => "imm8_2nd",
+        OpKind::Immediate8to16 => "imm8to16",
+        OpKind::Immediate8to32 => "imm8to32",
+        OpKind::Immediate8to64 => "imm8to64",
         OpKind::Immediate16 => "imm16",
         OpKind::Immediate32 => "imm32",
+        OpKind::Immediate32to64 => "imm32to64",
         OpKind::Immediate64 => "imm64",
         OpKind::NearBranch16 => "rel16",
         OpKind::NearBranch32 => "rel32",
@@ -99,9 +107,10 @@ fn main() {
         return;
     }
 
-    if args.len() == 4 && args[0] == "dump" {
+    if args.len() == 4 && (args[0] == "dump" || args[0] == "dump_full") {
         use std::fs::File;
         use std::io::{Read, Seek, SeekFrom};
+        let full = args[0] == "dump_full";
         let offs: u64 = if args[1].starts_with("0x") { u64::from_str_radix(&args[1][2..], 16).unwrap() } else { args[1].parse().unwrap() };
         let len: usize = if args[2].starts_with("0x") { usize::from_str_radix(&args[2][2..], 16).unwrap() } else { args[2].parse().unwrap() };
         let mut f = File::open(&args[3]).unwrap();
@@ -113,7 +122,11 @@ fn main() {
         let mut off: usize = 0;
         while d.can_decode() {
             d.decode_out(&mut ins);
-            println!("{} {} {:?}", off, ins.len(), ins.mnemonic());
+            if full {
+                println!("{} {} {}", off, ins.len(), describe(64, &code[off..], offs + off as u64));
+            } else {
+                println!("{} {} {:?}", off, ins.len(), ins.mnemonic());
+            }
             off += ins.len() as usize;
         }
         return;

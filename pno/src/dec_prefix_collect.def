@@ -1,0 +1,192 @@
+/* Shared collector body; instantiated for general and bare-64 entries. */
+/* Collect legacy prefixes and the final REX; return the opcode byte. */
+static inline int PNO_COLLECT_NAME(
+    pno_dec_tx_t *tx, pno_pfx_t *pfx, uint8_t *opcode, pno_dec_mode_t mode) {
+    const uint8_t *cur = tx->cur;
+    const uint8_t *end = tx->end;
+#if PNO_COLLECT_BARE64
+    /* The public bare entry has no preceding prefixes and starts at C4/C5/62. */
+    const uint8_t *start = cur;
+    mode = PNO_DEC_MODE_64;
+#else
+    const uint8_t *start = tx->start;
+#endif
+
+    for (;;) {
+        if (cur >= end)
+            return PNO_DEC_TRUNCATED;
+
+        uint8_t b = *cur++;
+
+        switch (b) {
+#if !PNO_COLLECT_BARE64
+        case PNO_PFX_LOCK:
+            pfx->lock = 1;
+            goto prefix_next;
+        case PNO_PFX_REPNE:
+            pfx->rep = 1;
+            goto prefix_next;
+        case PNO_PFX_REP:
+            pfx->rep = 2;
+            goto prefix_next;
+        case PNO_PFX_ES:
+            pfx->seg = PNO_REG_ES;
+            goto prefix_next;
+        case PNO_PFX_CS:
+            pfx->seg = PNO_REG_CS;
+            goto prefix_next;
+        case PNO_PFX_SS:
+            pfx->seg = PNO_REG_SS;
+            goto prefix_next;
+        case PNO_PFX_DS:
+            pfx->seg = PNO_REG_DS;
+            goto prefix_next;
+        case PNO_PFX_FS:
+            pfx->seg = PNO_REG_FS;
+            goto prefix_next;
+        case PNO_PFX_GS:
+            pfx->seg = PNO_REG_GS;
+            goto prefix_next;
+        case PNO_PFX_OPSZ:
+            pfx->opsz = 1;
+            goto prefix_next;
+        case PNO_PFX_ADRSZ:
+            pfx->adrsz = 1;
+            goto prefix_next;
+
+#endif
+        case 0xC4:
+        case 0xC5: {
+            uint8_t b1, b2;
+            uint8_t vr, vx, vb, vw;
+
+            if ((size_t)(cur - start) >= PNO_MAX_INSN_LEN)
+                return PNO_DEC_TOO_LONG;
+            if (cur >= end)
+                return PNO_DEC_TRUNCATED;
+            b1 = *cur++;
+
+            if (mode != PNO_DEC_MODE_64 && (b1 & 0xC0) != 0xC0)
+                return PNO_DEC_UNSUPPORTED;
+            if (b == 0xC5) {
+                vr = (uint8_t)((b1 >> 7) & 1);
+                vx = 1;
+                vb = 1;
+                vw = 0;
+                pfx->vex_l = (uint8_t)((b1 >> 2) & 1);
+                pfx->vex_map = 1;
+                pfx->vex_pp = (uint8_t)(b1 & 3);
+                pfx->vex_vvvv = (uint8_t)((~b1 >> 3) & 0x0F);
+            } else {
+                if ((size_t)(cur - start) >= PNO_MAX_INSN_LEN)
+                    return PNO_DEC_TOO_LONG;
+                if (cur >= end)
+                    return PNO_DEC_TRUNCATED;
+                b2 = *cur++;
+                vr = (uint8_t)((b1 >> 7) & 1);
+                vx = (uint8_t)((b1 >> 6) & 1);
+                vb = (uint8_t)((b1 >> 5) & 1);
+                vw = (uint8_t)((b2 >> 7) & 1);
+                pfx->vex_l = (uint8_t)((b2 >> 2) & 1);
+                pfx->vex_map = (uint8_t)(b1 & 0x1F);
+                pfx->vex_pp = (uint8_t)(b2 & 3);
+                pfx->vex_vvvv = (uint8_t)((~b2 >> 3) & 0x0F);
+                if (pfx->vex_map < 1 || pfx->vex_map > 3)
+                    return PNO_DEC_UNSUPPORTED;
+            }
+#if !PNO_COLLECT_BARE64
+            if (pfx->lock || pfx->rep || pfx->opsz || pfx->rex)
+                return PNO_DEC_INVALID;
+#endif
+            pfx->vex = 1;
+            pfx->vex_w = vw;
+            if (mode == PNO_DEC_MODE_64) {
+                if (PNO_COLLECT_BARE64 && b == 0xC4)
+                    pfx->rex = pno_vector_rex((uint8_t)~b1, vw);
+                else
+                    pfx->rex = (uint8_t)((vr ? 0 : PNO_REX_R) | (vx ? 0 : PNO_REX_X)
+                                     | (vb ? 0 : PNO_REX_B) | (vw ? PNO_REX_W : 0));
+            }
+            if ((size_t)(cur - start) >= PNO_MAX_INSN_LEN)
+                return PNO_DEC_TOO_LONG;
+            if (cur >= end)
+                return PNO_DEC_TRUNCATED;
+            *opcode = *cur++;
+            tx->cur = cur;
+            return 0;
+        }
+        case 0x62: {
+            uint8_t p0, p1, p2;
+            unsigned vvvv;
+
+            if (mode != PNO_DEC_MODE_64)
+                return PNO_DEC_UNSUPPORTED;
+            if ((size_t)(cur - start) + 4 > PNO_MAX_INSN_LEN)
+                return PNO_DEC_TOO_LONG;
+            if ((size_t)(end - cur) < 4)
+                return PNO_DEC_TRUNCATED;
+            p0 = *cur++;
+            p1 = *cur++;
+            p2 = *cur++;
+            if ((p0 & 0x0C) != 0 || (p1 & 0x04) == 0)
+                return PNO_DEC_INVALID;
+#if !PNO_COLLECT_BARE64
+            if (pfx->lock || pfx->rep || pfx->opsz || pfx->rex)
+                return PNO_DEC_INVALID;
+#endif
+            pfx->evex = 1;
+            pfx->vex_map = (uint8_t)(p0 & 3);
+            if (pfx->vex_map < 1)
+                return PNO_DEC_UNSUPPORTED;
+            pfx->vex_pp = (uint8_t)(p1 & 3);
+            pfx->vex_w = (uint8_t)((p1 >> 7) & 1);
+            pfx->vex_l = (uint8_t)((p2 >> 5) & 3);
+            if (pfx->vex_l == 3)
+                return PNO_DEC_INVALID;
+            pfx->evex_aaa = (uint8_t)(p2 & 7);
+            pfx->evex_z = (uint8_t)((p2 >> 7) & 1);
+            pfx->evex_b = (uint8_t)((p2 >> 4) & 1);
+            if (pfx->evex_z && pfx->evex_aaa == 0)
+                return PNO_DEC_INVALID;
+            pfx->evex_hi = (uint8_t)((((~p0) >> 4) & 1u)
+                | ((((~p0) >> 6) & 1u) << 1));
+            vvvv = (unsigned)((~p1 >> 3) & 0x0F);
+            if (!((p2 >> 3) & 1))
+                vvvv |= 0x10;
+            pfx->vex_vvvv = (uint8_t)vvvv;
+            {
+                uint8_t r = (uint8_t)~p0;
+                if (PNO_COLLECT_BARE64)
+                    pfx->rex = pno_vector_rex(r, pfx->vex_w);
+                else
+                    pfx->rex = (uint8_t)(((r >> 7) & 1 ? PNO_REX_R : 0)
+                                     | ((r >> 6) & 1 ? PNO_REX_X : 0)
+                                     | ((r >> 5) & 1 ? PNO_REX_B : 0)
+                                     | (pfx->vex_w ? PNO_REX_W : 0));
+            }
+            *opcode = *cur++;
+            tx->cur = cur;
+            return 0;
+        }
+        default:
+#if PNO_COLLECT_BARE64
+            __builtin_unreachable();
+#else
+            if (mode == PNO_DEC_MODE_64 && b >= PNO_PFX_REX_FIRST && b <= PNO_PFX_REX_LAST) {
+                pfx->rex = b;
+                continue;
+            }
+            *opcode = b;
+            tx->cur = cur;
+            return 0;
+#endif
+        }
+#if !PNO_COLLECT_BARE64
+prefix_next:
+        pfx->rex = 0;
+        if ((size_t)(cur - start) >= PNO_MAX_INSN_LEN)
+            return PNO_DEC_TOO_LONG;
+        continue;
+#endif
+    }
+}

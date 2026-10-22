@@ -1,0 +1,10 @@
+/* Shared SIB fields: pfx, mod, sib, mem, idx, base, disp32 in scope. */
+        mem->scale = (uint8_t)(1u << (sib >> 6));
+        idx = (uint8_t)((sib >> 3) & 7);
+        base = (uint8_t)(sib & 7);
+        if (idx != 4 || (pfx->rex & PNO_REX_X))
+            mem->index = pno_gpr(pfx->rex & PNO_REX_X, idx);
+        if (base == 5 && mod == 0)
+            disp32 = 1;
+        else
+            mem->base = pno_gpr(pfx->rex & PNO_REX_B, base);

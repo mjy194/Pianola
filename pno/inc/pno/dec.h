@@ -72,6 +72,31 @@ typedef enum pno_op {
     PNO_OP_SYSENTER,
     PNO_OP_SYSEXIT,
     PNO_OP_UD2,
+    PNO_OP_MOVBE,
+    PNO_OP_JCXZ,
+    PNO_OP_ANDN,
+    PNO_OP_BEXTR,
+    PNO_OP_BLSI,
+    PNO_OP_BLSMSK,
+    PNO_OP_BLSR,
+    PNO_OP_BZHI,
+    PNO_OP_MULX,
+    PNO_OP_PDEP,
+    PNO_OP_PEXT,
+    PNO_OP_RORX,
+    PNO_OP_SARX,
+    PNO_OP_SHLX,
+    PNO_OP_SHRX,
+    PNO_OP_PAUSE,
+
+    /*
+     * Vector/SIMD semantic families, one per instruction mnemonic. The names
+     * live in vec_ops.def, generated from the Intel SDM instruction list;
+     * vec_tab.def maps the opcodes that reach them.
+     */
+#define PNO_OP(name) PNO_OP_##name,
+#include "pno/vec_ops.def"
+#undef PNO_OP
 } pno_op_t;
 
 /* Static instruction form identifier. */
@@ -478,6 +503,50 @@ enum {
     PNO_FORM_SYSENTER,
     PNO_FORM_SYSEXIT,
     PNO_FORM_UD2,
+    PNO_FORM_MOVBE_R16_M16,
+    PNO_FORM_MOVBE_R32_M32,
+    PNO_FORM_MOVBE_R64_M64,
+    PNO_FORM_MOVBE_M16_R16,
+    PNO_FORM_MOVBE_M32_R32,
+    PNO_FORM_MOVBE_M64_R64,
+    PNO_FORM_JCXZ_REL8,
+    PNO_FORM_JECXZ_REL8,
+    PNO_FORM_JRCXZ_REL8,
+    PNO_FORM_ANDN_R32_R32_RM32,
+    PNO_FORM_ANDN_R64_R64_RM64,
+    PNO_FORM_BEXTR_R32_RM32_R32,
+    PNO_FORM_BEXTR_R64_RM64_R64,
+    PNO_FORM_BLSI_R32_RM32,
+    PNO_FORM_BLSI_R64_RM64,
+    PNO_FORM_BLSMSK_R32_RM32,
+    PNO_FORM_BLSMSK_R64_RM64,
+    PNO_FORM_BLSR_R32_RM32,
+    PNO_FORM_BLSR_R64_RM64,
+    PNO_FORM_BZHI_R32_RM32_R32,
+    PNO_FORM_BZHI_R64_RM64_R64,
+    PNO_FORM_MULX_R32_R32_RM32,
+    PNO_FORM_MULX_R64_R64_RM64,
+    PNO_FORM_PDEP_R32_R32_RM32,
+    PNO_FORM_PDEP_R64_R64_RM64,
+    PNO_FORM_PEXT_R32_R32_RM32,
+    PNO_FORM_PEXT_R64_R64_RM64,
+    PNO_FORM_RORX_R32_RM32_IMM8,
+    PNO_FORM_RORX_R64_RM64_IMM8,
+    PNO_FORM_SARX_R32_RM32_R32,
+    PNO_FORM_SARX_R64_RM64_R64,
+    PNO_FORM_SHLX_R32_RM32_R32,
+    PNO_FORM_SHLX_R64_RM64_R64,
+    PNO_FORM_SHRX_R32_RM32_R32,
+    PNO_FORM_SHRX_R64_RM64_R64,
+    PNO_FORM_PAUSE,
+
+    /* Vector/SIMD static forms; names in vec_forms.def. */
+#define PNO_VFORM(name) PNO_FORM_VEC_##name,
+#include "pno/vec_forms.def"
+#undef PNO_VFORM
+
+    /* REX.W form of SYSEXIT in 64-bit code. */
+    PNO_FORM_SYSEXIT64,
     PNO_FORM_COUNT,
 };
 
@@ -570,6 +639,21 @@ enum {
     PNO_REG_FS,
     PNO_REG_GS,
 
+    /*
+     * Vector, mask, MMX and x87 registers. A vector register is named for its
+     * architectural slot; the operand width (128/256/512) is the form's width.
+     * Names live in vec_regs.def.
+     */
+#define PNO_VREG(i, name) PNO_REG_##name,
+#define PNO_KREG(i, name) PNO_REG_##name,
+#define PNO_MMREG(i, name) PNO_REG_##name,
+#define PNO_STREG(i, name) PNO_REG_##name,
+#include "pno/vec_regs.def"
+#undef PNO_VREG
+#undef PNO_KREG
+#undef PNO_MMREG
+#undef PNO_STREG
+
     /* Absent base / index / segment in a memory operand. */
     PNO_REG_NONE = 0xff,
 };
@@ -607,15 +691,82 @@ typedef enum pno_op_role {
     PNO_ROLE_REL,
 } pno_op_role_t;
 
+/* Intel CPUID feature class of one static form (dec_isa.def). */
+typedef enum pno_isa_ext {
+    PNO_ISA_BASE = 0,
+    PNO_ISA_CMOV,
+    PNO_ISA_MOVBE,
+    PNO_ISA_BMI1,
+    PNO_ISA_BMI2,
+    PNO_ISA_LZCNT,
+    /* Vector/FP extension classes, per the SDM CPUID feature flag. */
+    PNO_ISA_MMX,
+    PNO_ISA_SSE,
+    PNO_ISA_SSE2,
+    PNO_ISA_SSE3,
+    PNO_ISA_SSSE3,
+    PNO_ISA_SSE4_1,
+    PNO_ISA_SSE4_2,
+    PNO_ISA_AVX,
+    PNO_ISA_AVX2,
+    PNO_ISA_AVX512F,
+    PNO_ISA_AVX512VL,
+    PNO_ISA_AVX512BW,
+    PNO_ISA_AVX512DQ,
+    PNO_ISA_FPU,
+    PNO_ISA_PKU,
+    PNO_ISA_CET,
+} pno_isa_ext_t;
+
+/*
+ * Where a vector form's operand comes from in the encoding. Scalar forms
+ * leave vec_src[]/vec_cls[] zero and use role[] instead.
+ */
+typedef enum pno_op_src {
+    PNO_SRC_NONE = 0,
+    PNO_SRC_REG,  /* ModRM.reg */
+    PNO_SRC_RM,   /* ModRM.rm: a register or a memory operand */
+    PNO_SRC_VVVV, /* VEX/EVEX.vvvv, the non-destructive source */
+    PNO_SRC_IMM,  /* immediate */
+    PNO_SRC_REL,  /* branch displacement */
+    PNO_SRC_OPC,  /* register encoded in the opcode byte (x87 ST(i)) */
+    PNO_SRC_DISCARD, /* ModRM addressing is consumed but yields no operand */
+} pno_op_src_t;
+
+/* Register file an operand belongs to. */
+typedef enum pno_op_cls {
+    PNO_RC_NONE = 0,
+    PNO_RC_VEC,  /* xmm/ymm/zmm; width from the form */
+    PNO_RC_GPR,
+    PNO_RC_MASK, /* k0-k7 */
+    PNO_RC_MMX,  /* mm0-mm7 */
+    PNO_RC_X87,  /* st0-st7 */
+    PNO_RC_MEM,  /* memory only */
+    PNO_RC_IMPL, /* implicit operand (string ops) */
+    PNO_RC_IMM,  /* immediate */
+} pno_op_cls_t;
+
 /* Static meaning shared by all instances of one form. */
 typedef struct pno_form_desc {
     pno_op_t op;
     uint8_t width;
     uint8_t op_count;
     pno_op_role_t role[4];
+    pno_isa_ext_t isa_ext;
+
+    /* Vector operand description; zero for scalar forms. */
+    uint8_t vec_src[4];
+    uint8_t vec_cls[4];
+    uint8_t vec_flags;     /* ModRM, vector operand, and vector width flags. */
+    uint8_t vec_mem_width; /* Fixed memory element width in bytes, else 0. */
+    uint8_t vec_broadcast_width; /* Fixed EVEX broadcast element width in bits. */
+
 } pno_form_desc_t;
 
 const pno_form_desc_t *pno_form_info(pno_form_t form);
+
+/* pno_ins_t.mask value when the instruction carries no EVEX write-mask. */
+#define PNO_MASK_NONE 0xffu
 
 /* Dynamic operand kind resolved from the current instruction encoding. */
 typedef enum pno_opd_kind {
@@ -633,6 +784,8 @@ typedef struct pno_mem {
     pno_reg_t segment;
     uint8_t addr_width; /* Effective address size: 16, 32, or 64 bits. */
     uint8_t scale;
+    uint16_t element_width; /* Broadcast element width in bits, else 0. */
+    uint8_t broadcast;      /* EVEX.b selects a memory broadcast. */
     int64_t disp;
 } pno_mem_t;
 
@@ -667,6 +820,15 @@ typedef struct pno_ins {
     pno_dec_mode_t code_size; /* Code bitness when decoded: 16/32/64. */
 
     pno_form_t form;
+
+    /* EVEX write-mask. PNO_MASK_NONE without one, else k0-k7 index. */
+    uint8_t mask;
+    uint8_t zero;        /* EVEX {z}: merge (0) or zero (1) the masked lanes */
+
+    /* Dynamic vector width: 0 for non-vector, otherwise 128/256/512 bits. */
+    uint16_t vec_width;
+    uint8_t evex_b;      /* EVEX.b: broadcast or rounding/SAE encoding bit */
+
     pno_opd_t opd[4];
 } pno_ins_t;
 
@@ -678,8 +840,33 @@ typedef struct pno_ins {
  */
 bool pno_dec_init(pno_dec_t *d, const void *buf, size_t sz, uint64_t ip, pno_dec_mode_t mode);
 
+#if defined(__cplusplus)
+#define PNO_RESTRICT __restrict__
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
+#define PNO_RESTRICT restrict
+#else
+#define PNO_RESTRICT __restrict__
+#endif
+
+/* Lightweight instruction view for fast CFG probe, boundary sweep, and scanner. */
+typedef struct pno_view {
+    uint64_t ip;
+    uint8_t len;
+    pno_cc_t cc;
+    uint8_t lock;
+    pno_dec_mode_t code_size;
+    pno_form_t form;
+    uint8_t mask;
+    uint8_t zero;
+    uint16_t vec_width;
+    uint8_t evex_b;
+} pno_view_t;
+
 /* Decode one instruction; returns 1..15 on success, non-positive on failure. */
-int pno_dec_decode(pno_dec_t *d, pno_ins_t *out);
+int pno_dec_decode(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out);
+
+/* Lightweight probe; returns 1..15 on success, non-positive on failure. */
+int pno_dec_probe(pno_dec_t *PNO_RESTRICT d, pno_view_t *PNO_RESTRICT out);
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -37,7 +37,17 @@ typedef struct pno_dec_tx {
     const uint8_t *cur;
     const uint8_t *start;
     const uint8_t *end;
+    uint8_t has_mem;
 } pno_dec_tx_t;
+
+static inline int pno_tx_read_u8(pno_dec_tx_t *tx, uint8_t *out) {
+    if ((size_t)(tx->cur - tx->start) >= PNO_MAX_INSN_LEN)
+        return PNO_DEC_TOO_LONG;
+    if (tx->cur >= tx->end)
+        return PNO_DEC_TRUNCATED;
+    *out = *tx->cur++;
+    return 0;
+}
 
 /*
  * Prefix state collected for one instruction. A REX byte is only kept
@@ -51,7 +61,37 @@ typedef struct pno_pfx {
     uint8_t opsz;  /* 66 */
     uint8_t adrsz; /* 67 */
     uint8_t rex;   /* 0 without a valid REX, else 0x40-0x4F */
+    uint8_t vex;   /* 1 when a C4/C5 VEX prefix was decoded */
+    uint8_t vex_map;   /* 1 = 0F, 2 = 0F38, 3 = 0F3A */
+    uint8_t vex_pp;    /* 0 none, 1 66, 2 F3, 3 F2 */
+    uint8_t vex_vvvv;  /* non-inverted vvvv register field, 0-31 */
+
+    /*
+     * VEX/EVEX fields that select the vector form. vex_l is the vector length
+     * code: 0 = 128, 1 = 256, 2 = 512. evex_hi carries EVEX.R' (bit 0)
+     * and EVEX.B' (bit 1), the high register bits for ModRM.reg/rm.
+     */
+    uint8_t vex_w;
+    uint8_t vex_l;
+    uint8_t evex;      /* 1 when a 62 EVEX prefix was decoded */
+    uint8_t evex_aaa;  /* write-mask k0-k7 */
+    uint8_t evex_z;    /* {z}: zero masked lanes */
+    uint8_t evex_b;    /* broadcast / rounding control */
+    uint8_t evex_hi;   /* bit0 = R', bit1 = B' */
 } pno_pfx_t;
+
+/* GPR number with one REX extension bit (B, X or R). */
+static inline pno_reg_t pno_gpr(uint8_t rex_bit, uint8_t n) {
+    return (pno_reg_t)(PNO_REG_RAX + n + (rex_bit ? 8 : 0));
+}
+
+static inline uint8_t pno_address_width(pno_dec_mode_t mode, const pno_pfx_t *pfx) {
+    if (mode == PNO_DEC_MODE_64)
+        return pfx->adrsz ? 32 : 64;
+    if (mode == PNO_DEC_MODE_32)
+        return pfx->adrsz ? 16 : 32;
+    return pfx->adrsz ? 32 : 16;
+}
 
 typedef enum pno_enc_kind {
     PNO_ENC_NONE = 0,
@@ -106,7 +146,11 @@ typedef enum pno_enc_kind {
     PNO_ENC_DOUBLE_SHIFT_CL,
     PNO_ENC_DOUBLE_SHIFT_IMM8,
     PNO_ENC_XADD,
-    PNO_ENC_SYSTEM
+    PNO_ENC_SYSTEM,
+    PNO_ENC_MOVBE,
+    PNO_ENC_JCXZ,
+    PNO_ENC_MAP_0F38,
+    PNO_ENC_VEX
 } pno_enc_kind_t;
 
 /*
@@ -230,16 +274,133 @@ typedef enum pno_opcode {
     PNO_OPCODE_SYSENTER = 0x34,
     PNO_OPCODE_SYSEXIT = 0x35,
     PNO_OPCODE_UD2 = 0x0B,
+    PNO_OPCODE_JCXZ_REL8 = 0xE3,
+    PNO_OPCODE_ESCAPE_0F38 = 0x38,
+    PNO_OPCODE_ESCAPE_0F3A = 0x3A,
+    PNO_OPCODE_MOVBE_R_M = 0xF0,
+    PNO_OPCODE_MOVBE_M_R = 0xF1,
 } pno_opcode_t;
 
 /* Opcode maps and group tables are private implementation data. */
 extern const pno_opcode_entry_t pno_map_onebyte[PNO_MAP_SIZE];
+/*
+ * Fused-decoder dispatch per one-byte opcode: 0 = not eligible, 1 = rm,r,
+ * 2 = r,rm, 3 = fixed (no operand bytes). Generated with the opcode tables
+ * from dec_opcodes.def so eligibility and operand order have one source.
+ */
+extern const uint8_t pno_simple_tab[PNO_MAP_SIZE];
 extern const pno_opcode_entry_t pno_map_twobyte[PNO_MAP_SIZE];
+extern const pno_opcode_entry_t pno_map_0f38[PNO_MAP_SIZE];
 extern const pno_opcode_entry_t pno_grp1_imm8[PNO_GRP_SIZE];
 extern const pno_opcode_entry_t pno_grp1_imm32[PNO_GRP_SIZE];
 extern const pno_form_t pno_map_onebyte_16[PNO_MAP_SIZE];
 extern const pno_form_t pno_grp1_imm16[PNO_GRP_SIZE];
 extern const pno_form_t pno_grp1_imm8s16[PNO_GRP_SIZE];
 extern const pno_opcode_entry_t pno_grp1_imm8s[PNO_GRP_SIZE];
+
+/*
+ * SIMD/vector dispatch. A compact encoding key selects one 256-entry table;
+ * the table yields the static form, and the form's vec_src/vec_cls describe
+ * how to build the operands. All three tables are generated from vec_*.def.
+ */
+#include <pno/vec_count.h>
+
+enum {
+    PNO_VEC_FAM_LEGACY = 0,
+    PNO_VEC_FAM_VEX = 1,
+    PNO_VEC_FAM_EVEX = 2,
+};
+enum {
+    PNO_VEC_MAP_ONE = 0,
+    PNO_VEC_MAP_0F = 1,
+    PNO_VEC_MAP_0F38 = 2,
+    PNO_VEC_MAP_0F3A = 3,
+};
+enum {
+    PNO_VEC_HAS_MODRM = 1u,
+    PNO_VEC_HAS_VEC = 2u,
+    PNO_VEC_WIDTH_FIXED128 = 4u,
+};
+
+/* Vector form -> emitter id | flags<<8; bit0 ModRM, bit1 vector, bit2 128. */
+extern const uint16_t pno_vec_emit_tab[PNO_FORM_COUNT];
+
+/* Pack a family/map/pp/W key into the index of pno_vec_keyid[]. */
+static inline unsigned pno_vec_key(
+    unsigned fam, unsigned map, unsigned pp, unsigned w) {
+    return ((fam * 4u + map) * 4u + pp) * 3u + w;
+}
+
+/*
+ * Bridge to the addressing helpers in dec.c. They stay `static inline` so the
+ * fused path keeps its inlining; the vector decoder (dec_vec.c) reaches them
+ * through these cold-path wrappers instead of forcing them extern.
+ */
+pno_reg_t pno_aux_gpr(uint8_t rex_bit, uint8_t n);
+int pno_aux_modrm_rm(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
+                     uint8_t mod, uint8_t rm, uint8_t reg_width, uint8_t addr_width,
+                     pno_opd_t *opd);
+int pno_aux_modrm_mem(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
+                      uint8_t mod, uint8_t rm, uint8_t addr_width, pno_opd_t *opd);
+
+/* Mandatory-prefix index for a legacy encoding: 0 none, 1 66, 2 F3, 3 F2. */
+static inline unsigned pno_vec_pp(const pno_pfx_t *pfx) {
+    if (pfx->opsz)
+        return 1;
+    if (pfx->rep == 2)
+        return 2;
+    if (pfx->rep == 1)
+        return 3;
+    return 0;
+}
+
+/* VEX scalar forms (BMI1/BMI2), reached through the vector prefix path. */
+int pno_aux_decode_vex(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
+                       uint8_t addr_width, uint8_t opcode, pno_ins_t *out);
+
+/* Cold vector paths, out of line so the scalar dispatcher stays small.
+ * On success the SIMD paths return a fully committed instruction (the
+ * generated emitters write len/ip/lock/... themselves); the BMI fallback
+ * inside pno_vec_prefix_path still needs the shared finish helper. */
+void pno_finish_ins(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_cc_t cc,
+                    uint64_t start_ip, pno_dec_mode_t mode, pno_ins_t *out);
+int pno_vec_try_legacy_0f(pno_dec_tx_t *tx, pno_dec_mode_t mode,
+                          const pno_pfx_t *pfx, uint8_t opcode2,
+                          uint64_t start_ip, pno_ins_t *out);
+/* Only the existing bare C4/C5/62 full64 fallback calls this entry. */
+int pno_vec_decode_bare64(pno_dec_tx_t *tx, uint64_t start_ip,
+                          pno_dec_mode_t mode, pno_ins_t *out);
+int pno_vec_prefix_path(pno_dec_tx_t *tx, pno_dec_mode_t mode,
+                        const pno_pfx_t *pfx, uint8_t opcode,
+                        uint64_t start_ip, pno_ins_t *out);
+
+/* One SIMD/vector instruction, driven by the generated tables (dec_vec.c). */
+int pno_decode_vec(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
+                   unsigned fam, unsigned map, unsigned pp, unsigned w,
+                   uint8_t opcode, uint64_t start_ip, pno_ins_t *out);
+
+/* RIP/EIP-relative displacement resolution (shared by fused and finish). */
+void pno_fixup_ip_rel(pno_mem_t *mem, uint64_t start_ip, uint8_t len);
+
+extern const uint8_t pno_vec_keyid[PNO_VEC_KEY_PACKED];
+/* Low 16 bits: form; high 16 bits: emitter+flags, or group+1 if form=0. */
+extern const uint32_t pno_vec_tab[PNO_VEC_KEY_COUNT][PNO_MAP_SIZE];
+
+/*
+ * ModRM-selected rows: x87 (D8-DF) and the SSE group shifts pick the form
+ * from ModRM.reg and from mod (register ST(i) versus a memory operand).
+ */
+#include <pno/vec_emit_count.h>
+extern const uint32_t pno_vec_groups[PNO_VEC_GROUP_COUNT][72];
+
+
+extern const uint8_t pno_form_nops[PNO_FORM_COUNT];
+extern const pno_form_desc_t pno_form_descs[PNO_FORM_COUNT];
+extern const uint16_t pno_fast_sse2_tab[256];
+
+/* Operand count for a form, without the pno_form_info() bounds check. */
+static inline unsigned pno_nops_of(pno_form_t form) {
+    return form < PNO_FORM_COUNT ? pno_form_nops[form] : 0u;
+}
 
 #endif /* PNO_DEC_INTERNAL_H */
