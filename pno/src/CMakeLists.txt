@@ -1,9 +1,12 @@
 add_library(pianola STATIC
     dec.c
     dec_vec.c
+    dec_vec_ext.c
     dec_tables.c
+    dec_x87_mem.c
     lft.c
     dec_internal.h
+    dec_vec_shared.h
     dec_read.h
     dec_prefix.h
     dec_prefix_collect.def
@@ -21,6 +24,7 @@ add_library(pianola STATIC
 )
 set_source_files_properties(
     dec_internal.h
+    dec_vec_shared.h
     dec_read.h
     dec_prefix.h
     dec_prefix_collect.def

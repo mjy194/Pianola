@@ -31,17 +31,30 @@
      ((op) == PNO_OP_MOVD || (op) == PNO_OP_VMOVD) ? 4u : \
      ((op) == PNO_OP_MOVQ || (op) == PNO_OP_VMOVQ) ? 8u : 0u)
 #define PNO_VEC_WIDTH_FIXED(op) \
-    ((op) == PNO_OP_COMISD || (op) == PNO_OP_COMISS \
-     || (op) == PNO_OP_CVTSI2SD || (op) == PNO_OP_CVTSI2SS \
-     || (op) == PNO_OP_CVTSS2SD || (op) == PNO_OP_CVTTSS2SI \
-     || (op) == PNO_OP_DIVSD || (op) == PNO_OP_DIVSS \
-     || (op) == PNO_OP_MOVD || (op) == PNO_OP_MOVQ \
-     || (op) == PNO_OP_MOVSD || (op) == PNO_OP_MOVSS \
-     || (op) == PNO_OP_MULSD || (op) == PNO_OP_MULSS \
-     || (op) == PNO_OP_SUBSD || (op) == PNO_OP_SUBSS \
-     || (op) == PNO_OP_UCOMISD || (op) == PNO_OP_UCOMISS \
-     || (op) == PNO_OP_VMOVD || (op) == PNO_OP_VMOVQ \
-     || (op) == PNO_OP_VMOVSD || (op) == PNO_OP_VMOVSS)
+    ((op) == PNO_OP_VDIVSS || \
+     (op) == PNO_OP_CVTSS2SI || \
+     (op) == PNO_OP_MINSS || \
+     (op) == PNO_OP_CVTSD2SI || \
+     (op) == PNO_OP_CVTDQ2PD || (op) == PNO_OP_CVTTPD2DQ || \
+     (op) == PNO_OP_CVTPD2PS || (op) == PNO_OP_CMPSD || (op) == PNO_OP_CMPSS || (op) == PNO_OP_COMISD || \
+     (op) == PNO_OP_COMISS || (op) == PNO_OP_CVTSD2SS || (op) == PNO_OP_CVTSI2SD || \
+     (op) == PNO_OP_CVTSI2SS || (op) == PNO_OP_CVTSS2SD || (op) == PNO_OP_CVTTSD2SI || \
+     (op) == PNO_OP_CVTTSS2SI || (op) == PNO_OP_DIVSD || (op) == PNO_OP_DIVSS || \
+     (op) == PNO_OP_MOVD || (op) == PNO_OP_MOVQ || (op) == PNO_OP_MOVSD || \
+     (op) == PNO_OP_MOVSS || (op) == PNO_OP_MINSD || (op) == PNO_OP_MAXSS || (op) == PNO_OP_MAXSD || (op) == PNO_OP_MULSD || (op) == PNO_OP_MULSS || \
+     (op) == PNO_OP_SQRTSD || (op) == PNO_OP_SQRTSS || (op) == PNO_OP_SUBSD || \
+     (op) == PNO_OP_SUBSS || (op) == PNO_OP_UCOMISD || (op) == PNO_OP_UCOMISS || \
+     (op) == PNO_OP_VADDSD || (op) == PNO_OP_VADDSS || (op) == PNO_OP_VCMPSD || \
+     (op) == PNO_OP_VEXTRACTPS || (op) == PNO_OP_VCOMISD || (op) == PNO_OP_VCOMISS || (op) == PNO_OP_VUCOMISS || (op) == PNO_OP_VCVTSD2SS || \
+     (op) == PNO_OP_VCVTSI2SD || (op) == PNO_OP_VCVTSS2SD || (op) == PNO_OP_VCVTTSD2SI || \
+     (op) == PNO_OP_VDIVSD || (op) == PNO_OP_VFMADD132SD || (op) == PNO_OP_VFMADD213SD || \
+     (op) == PNO_OP_VFMADD213SS || (op) == PNO_OP_VFMADD231SD || (op) == PNO_OP_VFMADDSD || \
+     (op) == PNO_OP_VFMADDSS || (op) == PNO_OP_VFMSUB132SD || (op) == PNO_OP_VFMSUB213SD || \
+     (op) == PNO_OP_VFMSUB231SD || (op) == PNO_OP_VFMSUBSD || (op) == PNO_OP_VFNMADD132SD || \
+     (op) == PNO_OP_VFNMADD213SD || (op) == PNO_OP_VFNMADD231SD || (op) == PNO_OP_VFNMADDSD || \
+     (op) == PNO_OP_VMOVD || (op) == PNO_OP_VMOVQ || (op) == PNO_OP_VMOVSD || \
+     (op) == PNO_OP_VMOVSS || (op) == PNO_OP_VMULSD || (op) == PNO_OP_VMULSS || \
+     (op) == PNO_OP_VUCOMISD)
 #define PNO_VEC_BROADCAST_WIDTH(op) \
     (((op) == PNO_OP_VPCMPB || (op) == PNO_OP_VPCMPUB \
       || (op) == PNO_OP_VPCMPEQB || (op) == PNO_OP_VPTESTMB \
@@ -51,13 +64,29 @@
 /*
  * Vector form rows. src/cls are fixed four-slot arrays so one macro can
  * describe every shape; unused slots are PNO_SRC_NONE/PNO_RC_NONE. The width
- * is left 0: a vector form's operand width (128/256/512) comes from the
- * encoding (VEX.L / EVEX.L'L) and is visible on the decoded instance.
+ * is normally 0: vector width is on the decoded instance. New mixed
+ * integer/vector conversions record the GPR width here, separately from
+ * vec_width, so canonical GPR slots do not erase the W-selected meaning.
  */
+#define PNO_VEC_GPR_WIDTH(name) \
+    ((name) == PNO_FORM_VEC_CVTSS2SI_RG64_MV ? 64u : \
+     (name) == PNO_FORM_VEC_CVTSS2SI_RG32_MV ? 32u : \
+     (name) == PNO_FORM_VEC_CVTSD2SI_RG64_MV ? 64u : \
+     (name) == PNO_FORM_VEC_CVTSD2SI_RG32_MV ? 32u : \
+     (name) == PNO_FORM_VEC_VEXTRACTPS_MG32_RV_II ? 32u : \
+     (name) == PNO_FORM_VEC_VEXTRACTPS_MG64_RV_II ? 64u : \
+     (name) == PNO_FORM_VEC_VCVTTSD2SI_RG32_MV ? 32u : \
+     (name) == PNO_FORM_VEC_VCVTTSD2SI_RG64_MV ? 64u : \
+     (name) == PNO_FORM_VEC_CVTTSD2SI_RG32_MV ? 32u : \
+     (name) == PNO_FORM_VEC_CVTTSD2SI_RG64_MV ? 64u : \
+     (name) == PNO_FORM_VEC_VCVTSI2SD_RV_VV_MG32 ? 32u : \
+     (name) == PNO_FORM_VEC_VCVTSI2SD_RV_VV_MG64 ? 64u : \
+     (name) == PNO_FORM_VEC_PEXTRW_RG_O_NONE_II ? 32u : \
+     0u)
 #define PNO_VEC_FORM(name, oper, nops, isa, s0, c0, s1, c1, s2, c2, s3, c3)  \
     [PNO_FORM_VEC_##name] = {                                                \
         .op = (oper),                                                        \
-        .width = 0,                                                          \
+        .width = PNO_VEC_GPR_WIDTH(PNO_FORM_VEC_##name),              \
         .op_count = (nops),                                                  \
         .role = { PNO_ROLE_NONE, PNO_ROLE_NONE, PNO_ROLE_NONE, PNO_ROLE_NONE },\
         .isa_ext = (isa),                                                    \
@@ -79,6 +108,7 @@ const pno_form_desc_t pno_form_descs[PNO_FORM_COUNT] = {
 #include "vec_forms.def"
 };
 #undef PNO_VEC_FORM
+#undef PNO_VEC_GPR_WIDTH
 #undef PNO_FORM_ROW
 #undef PNO_VEC_WIDTH_FIXED
 #undef PNO_VEC_BROADCAST_WIDTH
@@ -135,14 +165,58 @@ const uint32_t pno_vec_tab[PNO_VEC_KEY_COUNT][PNO_MAP_SIZE] = {
 #undef PNO_VEC_GROUP
 #undef PNO_VEC_SELECT
 };
+/* Cache register commit shapes; override the emitter only for m80 cells.
+ * Keep the existing table cells and alignment. */
+#define PNO_VEC_X87_HINT(form) \
+    (PNO_FORM_VEC_##form == PNO_FORM_VEC_FSTP_MS ? PNO_VEC_DISPATCH_X87_REG \
+     : PNO_FORM_VEC_##form == PNO_FORM_VEC_FXCH_MS_MS \
+        ? PNO_VEC_DISPATCH_X87_REG | PNO_VEC_DISPATCH_X87_EXCHANGE : 0u)
+/* FLD/FSTP memory selectors /5 and /7 are their 80-bit forms; the
+ * 32/64-bit forms occupy /0 and /3. Register cells keep their emitters. */
+#define PNO_VEC_X87_M80(form, slot) \
+    (((slot) == 5 || (slot) == 7) \
+     && (PNO_FORM_VEC_##form == PNO_FORM_VEC_FLD_ME \
+         || PNO_FORM_VEC_##form == PNO_FORM_VEC_FSTP_ME))
+#define PNO_VEC_EMIT_ROW(name, hid, flags) \
+    _Static_assert((((uint32_t)(flags) << 24) \
+                    & (PNO_VEC_DISPATCH_X87_REG | PNO_VEC_DISPATCH_X87_EXCHANGE)) == 0, \
+                   "x87 dispatch hints overlap emitter flags");
+#include "vec_emit_tab.def"
+#undef PNO_VEC_EMIT_ROW
+enum { PNO_VEC_X87_M80_GROUP = 0
+#define PNO_VEC_GROUP(kid, opcode, group) + (((kid) == 0 && (opcode) == 0xdb) ? (group) : 0)
+#define PNO_VEC_SELECT(group, slot, form)
+#include "vec_groups.def"
+#undef PNO_VEC_GROUP
+#undef PNO_VEC_SELECT
+};
+#define PNO_VEC_GROUP(kid, opcode, group) \
+    _Static_assert((group) != PNO_VEC_X87_M80_GROUP \
+                   || ((kid) == 0 && (opcode) == 0xdb), \
+                   "m80 group must belong only to legacy DB");
+#define PNO_VEC_SELECT(group, slot, form) \
+    _Static_assert(!PNO_VEC_X87_HINT(form) || (slot) >= 8, \
+                   "packed x87 commits require a register selector"); \
+    _Static_assert(!PNO_VEC_X87_M80(form, slot) \
+                   || ((group) == PNO_VEC_X87_M80_GROUP && (slot) < 8), \
+                   "packed m80 commits require DB /5 or DB /7 memory selectors");
+#include "vec_groups.def"
+#undef PNO_VEC_GROUP
+#undef PNO_VEC_SELECT
+
 const uint32_t pno_vec_groups[PNO_VEC_GROUP_COUNT][72] = {
 #define PNO_VEC_GROUP(kid, opcode, group)
-#define PNO_VEC_SELECT(group, slot, form) [group][slot] = PNO_VEC_DISPATCH(form),
+#define PNO_VEC_SELECT(group, slot, form) \
+    [group][slot] = PNO_VEC_X87_M80(form, slot) \
+        ? ((PNO_VEC_DISPATCH(form) & ~0x00ff0000u) | (PNO_VEC_EMIT_X87_M80 << 16)) \
+        : PNO_VEC_DISPATCH(form) | PNO_VEC_X87_HINT(form),
 #include "vec_groups.def"
 #undef PNO_VEC_GROUP
 #undef PNO_VEC_SELECT
 };
 #undef PNO_VEC_DISPATCH
+#undef PNO_VEC_X87_HINT
+#undef PNO_VEC_X87_M80
 
 const pno_form_desc_t *pno_form_info(pno_form_t form) {
     if (form >= PNO_FORM_COUNT)
@@ -383,11 +457,14 @@ const uint16_t pno_fast_sse2_tab[256] = {
     [0x61] = (1 << 15) | PNO_FORM_VEC_PUNPCKLWD_RV_MV,
     [0x62] = (1 << 15) | PNO_FORM_VEC_PUNPCKLDQ_RV_MV,
     [0x64] = (1 << 15) | PNO_FORM_VEC_PCMPGTB_RV_MV,
+    [0x65] = (1 << 15) | PNO_FORM_VEC_PCMPGTW_RV_MV,
+    [0x66] = (1 << 15) | PNO_FORM_VEC_PCMPGTD_RV_MV,
     [0x68] = (1 << 15) | PNO_FORM_VEC_PUNPCKHBW_RV_MV,
     [0x69] = (1 << 15) | PNO_FORM_VEC_PUNPCKHWD_RV_MV,
     [0x6A] = (1 << 15) | PNO_FORM_VEC_PUNPCKHDQ_RV_MV,
     [0x6C] = (1 << 15) | PNO_FORM_VEC_PUNPCKLQDQ_RV_MV,
     [0x6D] = (1 << 15) | PNO_FORM_VEC_PUNPCKHQDQ_RV_MV,
+    [0x6F] = (1 << 15) | PNO_FORM_VEC_MOVDQA_RV_MV,
     [0x74] = (1 << 15) | PNO_FORM_VEC_PCMPEQB_RV_MV,
     [0x76] = (1 << 15) | PNO_FORM_VEC_PCMPEQD_RV_MV,
     [0x7F] = (0 << 15) | PNO_FORM_VEC_MOVDQA_MV_RV,

@@ -136,8 +136,8 @@ PAUSE F3 90（`90` 仍为 NOP）
 - `pno_vec_keyid[PNO_VEC_KEY_PACKED]` 把编码键压成 `pno_vec_tab` 的索引；每个 32 位表项同时保存 form 与 emitter/flags，避免再按 form 串行查询一次；
 - `vec_dtab.def` 描述由 ModRM.reg/mod 选择的编码（x87 `D8`-`DF`、SSE group shift、CET `RDSSP`/`INCSPP`、`0F 01` 的 PKU/XTEST）。生成器将这些行展开为 `pno_vec_groups`：每组 8 个内存 `/digit` 槽与 64 个完整寄存器选择字节槽。运行时直接索引，不再扫描所有行；同一槽保留原规格中首先命中的行；
 - x87 `FADD` / `FDIV` / `FMUL` 的 D8 与 DC 形式保留相反的 ST0/ST(i) 操作数顺序。`F3 0F 7E` 的 MOVQ 使用 XMM/m64 源 form，与 `66 REX.W 0F 6E` 的 GPR/m64 源 form 分开；
-- 向量寄存器按架构槽命名（`PNO_REG_XMM0..31`）；实例的 `pno_ins_t.vec_width` 记录 128/256/512 位宽，`mask`/`zero` 记录 EVEX 写掩码与 `{z}`，`evex_b` 保留 EVEX.b（broadcast/rounding）属性；保留长度、固定位、`z+aaa=0` 编码返回 `PNO_DEC_INVALID`。
-  `pno_form_desc.width == 0` 对所有 vector form 都表示“宽度由编码决定”；Lift/consumer MUST 使用实例的 `pno_ins_t.vec_width`，不得把静态宽度 0 当作有效操作数宽度。
+- 向量寄存器按架构槽命名（`PNO_REG_XMM0..31`）；实例的 `pno_ins_t.vec_width` 记录 128/256/512 位宽，融合快速路径与 general 路径必须给出相同的 `vec_width`（legacy SSE 形式一律 128，VZEROALL 为 256），`mask`/`zero` 记录 EVEX 写掩码与 `{z}`，`evex_b` 保留 EVEX.b（broadcast/rounding）属性；保留长度、固定位、`z+aaa=0` 编码返回 `PNO_DEC_INVALID`。
+  `pno_form_desc.width == 0` 的 vector form 使用编码向量宽度；混合 GPR/向量 form 可用静态 width 记录 GPR 位宽。Lift/consumer MUST 结合 form 与实例 `vec_width` 解释各操作数，不能把静态 width=0 当作有效数据宽度，也不能将 `vec_width` 一律赋给所有操作数。例如 VCVTPD2PS 的 `vec_width` 表示源/编码宽度，而目标始终 XMM（128 位）；VEXTRACTPS 的静态 width 记录 GPR 位宽，内存目标始终 m32。
 
   当前表未包含 gather/scatter/VSIB form；普通 EVEX memory operand 仍使用 GPR 的 REX.B/X 扩展（r8-r15），而 EVEX.B' 仅扩展 `mod=3` 的 vector r/m 槽。新增 VSIB form 前 MUST 单独扩展 `pno_mem_t` 与 SIB index 解码。
 这些行由 `research/decoder/simd/emit.py` 从 iced 的 `InstructionDefs.txt` 生成到 `inc/pno/vec_*.def` 与 `src/vec_*.def`；x87 固定选择字节和少量编码重叠由生成器显式校正。
@@ -689,3 +689,486 @@ C5 存储曾在一次长测中持平，第二次长测在输出缓冲区偏移 8
 偏移相对于 64 字节对齐的输出存储起点，输入字节缓冲区未作偏移。
 全部撤回，生产源码、运行时节、错误顺序和提交点保持本轮基线。
 完整试验与源码见 `research/decoder/bench/iced-prefix-optimization-2026-10-22.json`。
+
+## 分派与形状宽度准备复核（2026-10-22）
+
+本轮没有保留生产优化。对照实际 registry iced-x86 1.21.0 的 typed handler，
+其寄存器基值、code 和 EVEX tuple 策略已在 handler 数据中确定；PNO 还要从
+form 取得 emitter flags 并计算向量宽度。iced 同样有 mandatory/W/length 转发，
+不能把整段分派视为可删除开销。代表指令的 key+lookup 为 VEX 22 条、EVEX 18 条；
+宽度准备为 VEX/EVEX/C5 10/11/12 条机器指令。这是首条合法 fixture 的内联源码
+归因计数，不是周期占比，也不表示错误分类检查可以移除。
+
+复核的候选在生成器确认立即数形状的宽度策略一致后，仅向 EVEX 快路径提供静态
+width flags；未来混合形状仍退回运行时 flags。没有新增表或发射器参数，错误检查
+顺序与输出提交边界不动。EVEX SIB/RIP 各少 1 条指令，text 少 16 B，入口保存区
+仍为 120 B。VEX/C5 代表路径指令数不变，但共享入口的代码布局仍会变化。
+
+收益不足以覆盖保护流风险：EVEX SIB+disp8 长测两布局分别约快 0.02%/0.46%，
+整数/SSE/向量内存混合流在输出缓冲区偏移 0 的四次短/长、正/反布局检查均慢
+0.33–0.71%。因此撤回候选，最终生产源码和五个运行时节与基线相同。偏移相对于
+64 字节对齐的输出存储，输入字节缓冲区未偏移。完整原始值、对照波动、候选补丁
+和恢复后重建的证据见 `research/decoder/bench/shape-preparation-optimization-2026-10-22.json`。
+
+
+### BMI 与慢整数诊断（2026-10-22，23 日完成复核）
+
+三个优化候选均未通过性能保护，生产解码实现恢复基线。BMI 候选先完成所有
+可能失败的解析（包括 RORX 末尾立即数），再直接写结果，省掉 152 字节暂存
+初始化和复制。ANDN 执行路径访问数从 407 降至 365，BMI 桥接从 86 降至 44，
+吞吐计时改善约 25%；但 RIP 立即数的长测小幅回退重复出现，因此未保留。
+通用整数操作数去清零候选同样因保护路径回退撤回。
+
+上述是候选测量，不是最终收益；指令访问数也不是周期占比。保留三个 RORX
+回滚测试和完整诊断报告，见 `research/decoder/bench/bmi-slow-optimization-2026-10-22.json`。
+最终错误顺序、失败回滚、指令和数据布局与基线实现一致。
+
+
+### 慢整数重复分派诊断（2026-10-23）
+
+SHLD/XADD 的快速核心在拒绝前各有 44 次指令访问（包含公共入口则为 127），
+LOCK ADD 为 15（公共入口 94）。回退重置 cursor 后，前缀收集分别为 26/26/48，
+宽度准备各 12。后两项包含必要状态构造，不应全部视为可删除的重复工作。
+重复的是首字节/前缀分类、0F 特例尝试以及随后单字节表到双字节表的分派。
+
+实验比较裸 0F 跳过收集、裸 0F 直接进入双字节主体、在原收集 switch 增加 0F
+终止项。均通过正确性检查，但目标混合流未改善，LOCK ADD 回退或代码增长明显，
+三版全部撤回。最终解码源码和运行时节保持基线；没有修改公共 API 或增加状态
+传递字段。指令访问数不是周期占比，减少访问数不等于减少整体耗时。
+
+
+### LOCK ADD 调度依赖诊断（2026-10-23）
+
+后续硬件计数及固定大小的指令交换实验定位了分派候选的主要回退来源：
+通用解码把操作数暂存的 disp 写入（该 LOCK ADD 样本为 0）排在第一次 16 字节
+读取之后，改变了随后复制的依赖链。只交换这两个互不依赖的指令，其他字节及
+函数地址不变，指令/读写数量相同，周期从约 103 降至 91；另一组为 105→89。
+因此退休指令数量、栈帧大小、存储转发阻塞次数都不能单独代表耗时。
+
+尝试直接写入已有事务缓冲区、统一寄存器写入、局部编译器物化约束。它们均
+通过正确性检查，但普通整数/SSE 性能保护未通过，全部撤回。最终源码和五个
+运行时节与基线一致；诊断二进制补丁、NOP 及空汇编约束均未进入生产。
+详见 `research/decoder/bench/lock-stalls-optimization-2026-10-23.json`。
+
+
+### 2026-10-23: public-entry layout isolation experiment
+
+The measured slow-section and public-hot-section candidates were rejected; the
+production decoder remains unchanged. Moving the general fallback out of the
+public entry's input section keeps decode/probe addresses fixed while changing
+its operand construction, but the initial relocation itself regresses ordinary
+integer and SSE paths. It also leaves later vector code movable. Identical
+normalized public instructions support a placement explanation, not an increase
+in fast-path decoding work; no particular cache/front-end mechanism is established.
+
+Direct construction in the existing caller-owned transaction buffer retains the
+experimental LOCK ADD benefit (about23–26% in paired comparisons), but still fails
+the original-baseline protection gate. The public output is committed only after
+success; none of these experiments changes error-order or rollback semantics.
+No section attributes, padding or operand-construction changes are retained.
+See the benchmark README's public-entry isolation section and
+`research/decoder/bench/entry-isolation-optimization-2026-10-23.json` for both
+original-baseline and isolated-baseline comparisons and exact coverage.
+
+
+### 2026-10-23: complete fallback isolation and SSE fusion
+
+Diagnostic relocation separates the public-entry/helper text group from vector
+text. SSE's adverse entry layout loses one macro-fused compare/jump per decode;
+relocating only vector text does not recover it. Retired instruction and memory
+access counts remain unchanged. A first-instruction trace identifies a boundary-
+crossing pair at decode+0x55ac as a plausible contributor, without proving unique
+per-instruction cycle attribution.
+
+An executable `.pno_decode_slow` section after ordinary/vector text, plus 32-byte
+public-entry alignment, restores the fusion count under the tested GCC/ELF build.
+With that layout, adding direct operand construction in the existing private
+transaction buffer leaves the complete ordinary/vector `.text` byte-identical.
+However SHLD regresses in paired timing and standalone PMU; 64-byte entry alignment
+also regresses ordinary integer/SSE in one link order. All candidates are rejected
+or superseded and production remains unchanged. No section or alignment attributes
+are retained. See the benchmark README and
+`research/decoder/bench/full-isolation-optimization-2026-10-23.json` for limits,
+coverage and the unretained LOCK ADD gains.
+
+
+### 2026-10-23：libm 标量浮点与 FMA 覆盖
+
+新增的 25 个 form 继续使用静态表分派，FMA3 复用原有三操作数发射器。
+FMA3 的 W1、FMA4 的 W0/W1 使用独立的精确 W 表，不能直接修改与 WIG
+共用的表；否则可能把单精度编码识别成具有相同操作数形状的双精度指令。
+
+`PNO_SRC_IS4` 表示末尾字节高四位给出的寄存器。FMA4 W1 的第四操作数
+来自 ModRM，而第三操作数来自 /is4；发射器按物理编码顺序先解析内存，
+再读取 /is4，最后写出全部操作数。RIP/EIP 以包含 /is4 的最终长度修正。
+低四位忽略，非 64 位模式按 iced 的规则保留寄存器编号低三位。
+新增 `PNO_ISA_FMA`、`PNO_ISA_FMA4` 元数据枚举；它们描述 CPUID 类别，
+不代表运行时 CPU 特性检查，也不增加 Lift 实现。
+
+新增的 VMOVSD 内存加载采用直接 opcode 分派，ModRM 统一由受检读取器读取；
+寄存器兄弟形式仍返回 UNSUPPORTED。避免分组预读在第 15 字节处先返回
+TRUNCATED，保留 TOO_LONG 的优先级。VMOVSD 和 VCOMISD 在对应发射器中校验保留 vvvv，
+所有可能失败的读取和校验仍先于输出写入。`TOO_LONG` 优先于对应读取的
+`TRUNCATED`；失败时输出全字节、cursor 和 IP 不变。
+
+新增的四个发射器放在 `dec_vec_ext.c` / `.pno_decode_ext`，共享
+`dec_vec_shared.h` 和原来的内存解析器。只分离 ELF section 仍会影响编译器
+对旧函数的排列，独立编译单元才恢复了旧 `dec_vec.c.o` 的 `.text` 字节一致性。
+生成器同时核对 descriptor 和 packed emitter 的 fixed-128 元数据，防止漂移。
+
+### 2026-10-23：libm 第二批高频覆盖
+
+增加 `VXORPD`（VEX XMM/YMM，寄存器/内存）、`FSUB ST(0),ST(i)` /
+`FSUB ST(i),ST(0)`、`FDIVRP ST(i),ST(0)`，新增三个 form 和操作枚举。
+`VXORPD` 复用既有三操作数发射器；生成器将 FSUB 的 D8/DC 操作数顺序
+映射到 FADD 的发射模板，将 FDIVRP 映射到 FDIVP 模板。描述表仍保留各自
+独立操作语义，不改变 Decode → Lift 的操作标识，也不增加 Lift 实现。
+发射器数仍为 72；公共入口、受检读取和结果写回逻辑均不变。
+
+### 2026-10-23：MXCSR、FSQRT 与 VUCOMISD
+
+新增四个 form / 操作枚举：VEX `VSTMXCSR m32`、`VLDMXCSR m32`、
+`VUCOMISD xmm,xmm/m64` 和 x87 `FSQRT`，仅扩展 Decode。
+MXCSR 两个方向共用一个独立扩展发射器，在寻址前检查保留 vvvv 和 L=0，
+W 忽略；FSQRT 复用无显式操作数模板；VUCOMISD 复用 VCOMISD 的校验与
+构造模板，固定向量宽度 128，W/L 忽略，仍保留独立操作标识。
+
+MXCSR 使用已有 ModRM 分组查表：选择字节缺失时先返回 TRUNCATED；
+选择成功后，受检 ModRM/SIB/位移读取保持 TOO_LONG 优先于 TRUNCATED。
+本轮未更改公共分组查表的既有顺序。VUCOMISD 使用直接 opcode 分派，
+第 15 字节处缺少 ModRM 时返回 TOO_LONG。上述差别由专门边界用例锁定。
+保留位检查及全部可能失败的读取仍在输出写入之前，失败完整回滚。
+
+### 2026-10-23：比较、混合选择与高频转换
+
+新增 VCMPSD、VBLENDVPD、ANDNPD、VCVTTSD2SI、CVTTSD2SI、VCVTSI2SD、
+VCVTSD2SS、VCVTSS2SD，共 11 个 form。VCMPSD 使用 imm8 模板；VBLENDVPD
+使用已有 /is4 模板，支持 XMM/YMM，W=0，低四位忽略。所有寻址、尾部 imm8 或
+/is4 读取完成后才提交结果，并以最终长度修正 RIP/EIP。
+
+三个含 GPR 的新增转换各分为 32/64 位 form。`pno_form_desc_t.width` 对这些新
+form 表示 GPR 宽度，`pno_ins_t.vec_width` 仍为 128；不能因 GPR 归一化到相同
+寄存器槽而丢失 W 的意义。没有新增实例字段或公共写回动作。
+Legacy CVTTSD2SI 的 REX.W 通过精确 W 分派表选择 form。VEX VCVTTSD2SI 检查
+保留 vvvv；VCVTSI2SD 的 vvvv 是源操作数。两个新 VEX 整数转换的 W=1 目前仅
+支持 64 位模式，16/32 位模式仍返回 UNSUPPORTED；这些是合法但未实现的形式，
+不是 INVALID。W=0 和两个纯浮点转换覆盖 16/32/64 位模式；L 忽略。
+
+只新增两个隔离在 `dec_vec_ext.c` 的发射器，其他新操作复用既有模板。ANDNPD
+和 VCVTSS2SD 使用共享 WIG 表；legacy CVTTSD2SI 仅为 W1 增加必要的表，W0
+复用原表。公共解析、旧发射器和旧入口实现不变，失败保持完整事务回滚。
+
+### 2026-10-23：UNPCKLPD / SQRTSS / FRNDINT / CMPSD / FPATAN
+
+按 libm 频率新增五个 legacy form，复用现有发射器；分派表数量保持 34，
+发射器数量保持 75。UNPCKLPD、SQRTSS 和 CMPSD 支持寄存器/内存源，
+16/32/64 位地址模式及 64 位模式 REX 扩展；REX.W 不改变这三个 form。
+CMPSD 是 `F2 0F C2 /r ib` 的标量浮点比较，保存完整 imm8，并使用最终指令
+长度修正 RIP。它在已有 F2 W0/W1 两个表中使用相同 form，不复制分派表。
+SQRTSS、CMPSD 的向量宽度固定为 128；本轮不增加 VEX/EVEX 形式。
+
+FRNDINT (`D9 FC`) 和 FPATAN (`D9 F3`) 使用 x87 精确 ModRM 分组，
+描述为零显式操作数，向量宽度为 0。隐式 x87 状态属于执行语义，本轮只补 Decode。
+全部 fallible 读取仍在结果提交前完成。直接 opcode 路径在 15 字节上限处先报
+TOO_LONG；x87 分组选择字节缺失时仍按既有顺序先报 TRUNCATED。新增边界用例
+分别锁定这两种顺序，以及 CMPSD 寻址完成但立即数缺失时的全量事务回滚。
+
+### 2026-10-23：VXORPS 与 x87 高频形式
+
+新增 VXORPS（VEX XMM/YMM）、FSUBR 两种寄存器方向、FCMOVNE、FSUB m32fp、
+FNCLEX，共五个 form。VXORPS 复用 packed 三操作数模板，L 选择 128/256，W 忽略；
+没有扩展 EVEX。FSUBR 在 D8 /5 的顺序是 ST0,STi，在 DC /4 是 STi,ST0；
+FCMOVNE 的 DB /1 固定 ST0,STi。生成器分别复用 FADD、FCMOVE 的发射逻辑，
+保留各自独立的操作名及 form。x87 寄存器不应用 REX 扩展，vec_width 为 0。
+
+FSUB_M32 仅接受 D8 /4 的内存形式，form 本身区分 m32fp；复用 FMUL 的内存
+解析器，避免已有 FSUB→FADD 寄存器别名产生一个重复发射器。其内存操作数的
+width 仍表示地址宽度，不能当作 32 位数据宽度。FSUB m64fp、FSUBR 内存形式
+本轮仍未实现。FNCLEX 仅为 DB E2 的精确 ModRM 形式，零显式操作数。
+
+公共前缀解析、提交和失败回滚实现未变。x87 分组缺少 ModRM 时保持 TRUNCATED
+优先；已选中形式后的受检读取保持既有 TOO_LONG/TRUNCATED 顺序，包括 SIB
+缺失与 SIB 已在、但后续位移超长的区别。所有寻址成功后才写输出，RIP 使用
+最终长度。发射器和分派表数量仍分别为 75、34；本轮只扩展 Decode，未增加 Lift。
+
+### 2026-10-23：FADD m32fp / MULPD / FISTP m32int / ADDPD / VADDSS
+
+新增五个 form，全部复用既有发射器。FADD_M32 仅分派 D8 /0 的内存形式，
+沿用 FSUB_M32 的 FMUL 内存发射器；FISTP_M32 仅分派 DB /3 的内存形式，
+复用普通单内存模板。二者都只有一个显式内存操作数，ST0 的读写/弹栈属于
+隐式执行语义。独立 form 分别保留 m32fp 与 m32int 含义，不把动态内存地址
+width 当作数据宽度，也不新增运行时宽度字段。FADD m64fp、FISTP m16/m64
+仍未实现；DB /3 的寄存器编码保持原有分组语义。
+
+MULPD、ADDPD 分别为 66 0F 59/58 的 legacy XMM 形式；REX.W 不改变 form。
+VADDSS 使用现有 F3 VEX 分派表，WIG/LIG，所有模式的 W=1 都支持，L=1 仍为
+XMM/vec_width=128；固定128元数据在描述表与生成器中同步。它不继承此前两个
+VEX 整数转换在非64位模式 W1 的范围限制。本轮未添加 EVEX 或 packed VEX 兄弟形式。
+
+公共读取和提交点不变：x87 分组缺 ModRM 先报 TRUNCATED，flat SSE/VEX 的
+受检 ModRM 读取在长度上限先报 TOO_LONG；保留 SIB 缺失与位移超长的原有次序。
+全部可能失败的寻址解析完成后才写结果，失败完整回滚，RIP 使用最终长度。
+
+### 2026-10-24：FISTP m64int / ANDNPS / UNPCKLPS / MOVLPS store / FYL2XP1
+
+新增五个 form，复用现有75个发射器和34张分派表，分组数仍19。
+FISTP_M64 仅匹配 DF /7 内存形式，与 FISTP_M32 共用单内存模板；数据宽度由
+独立 form 区分，动态内存 width 仍表示寻址宽度。FYL2XP1_DNONE 精确匹配 D9 F9，
+没有显式操作数，隐式 x87 栈作用留给后续 Lift。FISTP m16 和 FYL2X 尚未实现。
+
+ANDNPS、UNPCKLPS 分别为 0F 55/14 的 legacy XMM 形式；MOVLPS_ME_RV 是
+0F 13 的 m64 存储，操作数顺序为内存、XMM。REX.W 不改变这些形式，REX.R/B/X
+扩展对应寄存器和地址。MOVLPS 的 vec_width=128 表示寄存器宽度，m64 数据含义
+由 form 保留。存储形式在写结果前拒绝 mod=3，沿用现有 memory-only 发射器。
+
+同时修复 0F12 的既有错误：MOVHLPS 寄存器发射器曾把 MOVLPS 内存加载编码
+当成寄存器形式接受。现在在任何输出写入前返回 UNSUPPORTED；保留 flat
+受检 ModRM 读取，因此长度上限缺 ModRM 仍先报 TOO_LONG。没有通过改成组
+分派来改变这个顺序；MOVLPS load 本身仍未实现。
+
+x87 分组缺 ModRM 仍先报 TRUNCATED。寻址的 SIB/位移检查顺序、成功后写入
+和失败全量回滚机制不变。新增形式仅增加静态数据，MOVHLPS 校验使本次代码段
+增加16字节；公共 decode/probe 机器码不变，后续向量代码地址移动16字节。
+本轮仅扩展 Decode，未添加 Lift 或未列出的 VEX/EVEX 兄弟形式。
+
+### 2026-10-24：CMPSS / FCMOVNBE / VMULPD / FSUBR m32fp / FCOMP m64fp
+
+新增五个 form，vector form 290→295；发射器
+75、分派表 34、分组 19。
+CMPSS 是 F3 0F C2 /r ib 的 legacy 标量比较，固定 XMM/vec_width=128，保存完整
+8 位立即数，包括谓词定义范围之外的高位。REX.W 不改变形式；内存地址和尾部
+imm8 均成功读取后才提交结果，RIP 修正使用包含 imm8 的最终长度。
+
+FCMOVNBE 的 DB /2 仅匹配寄存器形式，显式顺序为 ST0,STi；复用 FCMOVE
+发射逻辑，但保留独立条件名和 form。x87 寄存器忽略 REX 扩展，vec_width=0。
+FSUBR_M32 仅匹配 D8 /5 内存形式，复用已有 FMUL 单内存模板；FCOMP_M64
+仅匹配 DC /3 内存形式，使用普通单内存模板。两者的内存数据宽度及 x87 隐式
+栈作用由 form 保留，动态内存 width 仍表示地址宽度。
+
+VMULPD 使用 VEX.66.0F 59 /r 的三操作数模板：L=0/1 对应 128/256，W 忽略；
+C5/C4 和 16/32/64 位模式均覆盖。沿用共享分派表，不增加 W/L 专用发射器。
+本轮未扩展 EVEX VMULPD、VCMPSS/CMPPS、FSUBR m64fp、FCOMP m32fp/寄存器
+或其他相邻未列出形式，也未添加 Lift。
+
+x87 分组缺 ModRM 仍先报 TRUNCATED；flat SSE/VEX 受检 ModRM 到达15字节
+上限时仍先报 TOO_LONG。保持 SIB 缺失、位移超长、尾部立即数缺失的检查顺序，
+所有可能失败的解析在写结果前完成，失败保持完整输出、cursor 和 IP 回滚。
+`.text` 和 `.pno_decode_ext` 大小不变，只读数据 +200 B；逐字节核对最终可执行文件，`.text` 的 138,675 B 中仅 3 个立即数字节变化：pno_finish_ins 的 0x4129、pno_decode_general 的 0x9a9c、pno_form_info 的 0x23ea0，均由 0x302→0x307。五个向量 form 插入在 SYSEXIT64/FORM_COUNT 之前，因此两处 form 边界比较和一处 SYSEXIT64 form 赋值更新常量；没有增加、删除或改变指令长度。公共 decode/probe 入口、向量解析与扩展发射器代码不变，已有 PNO 符号地址不变。
+
+### 2026-10-24：VMULSS / FSUB m64fp / FADD m64fp / VCOMISS / VUNPCKLPD
+
+新增五个 form，vector form 295→300；发射器
+75、分派表 34、分组 19。
+VMULSS 是 VEX.F3.0F 59 /r 的三操作数标量乘法，沿用固定128位模板，
+W/L 不改变标量宽度。VCOMISS 是 VEX.0F 2F /r，两个显式操作数、固定128位；
+保留 vvvv 字段必须合法，前缀检查在写结果前完成。
+
+FSUB_M64、FADD_M64 分别仅接受 DC /4、DC /0 内存形式，复用现有单内存
+解析和写出模板，保留各自 m64fp form；x87 隐式 ST0 作用属于后续 Lift。
+动态内存 width 仍表示地址宽度，m32fp/m64fp 数据宽度通过独立 form 区分；
+新增形式不改变已有寄存器方向和 m32fp 形式。
+
+VUNPCKLPD 使用 VEX.66.0F 14 /r 的三操作数 packed 模板，L=0/1 对应
+128/256，W 忽略；C5/C4 和16/32/64位模式由 golden/矩阵覆盖。
+本轮仅 Decode，未添加 Lift 或未列出的 EVEX、相邻操作形式。
+
+x87 分组缺 ModRM 仍先报 TRUNCATED，flat VEX 受检 ModRM 到达15字节
+上限时仍先报 TOO_LONG。SIB 缺失、位移超长的检查顺序和失败完整输出、
+cursor/IP 回滚保持不变；全部可能失败的解析结束后才提交结果。
+`.text` 和 `.pno_decode_ext` 大小不变，只读数据 +200 B；逐字节核对实际可执行文件，`.text` 138,675 B 中3 个字节变化；变化均为立即数：pno_finish_ins 0x4129 的 0x307→0x30c、pno_decode_general 0x9a9c 的 0x307→0x30c、pno_form_info 0x23ea0 的 0x307→0x30c；完整反汇编的指令地址和长度保持一致，没有增加或删除指令；公共 decode/probe 入口逐字节不变；向量解析及扩展发射器代码段逐字节不变，已有 PNO 符号地址不变。
+
+## 2026-10-25：VFMADD132PD / F2XM1 / MOV r8, imm8 / UNPCKHPD / FDIVR ST0, ST(i)
+
+按 libm 出现频率 6/5/5/5/4 逐项补齐，新增四个 vector/FPU form 和一个基础整数 form；vector form 300→304，发射器75→78，分派表34、分组19保持不变。libm 未支持数105→99→94→89→84→80，最终143,290/143,370已支持；libc/bash/ls未支持数保持0/1/31。基线为上一批完成后的工作区快照，不是 Git HEAD。
+
+VFMADD132PD覆盖VEX.W1的XMM/YMM寄存器和内存形式，W0 packed-single及EVEX兄弟形式不在本次范围；性能语料只有6个XMM实例，YMM只做正确性验证。MOV B0–B7覆盖三种模式、AH–BH、REX低字节寄存器和REX.B扩展，66不改变立即数字节数；保留已有通用整数的REP策略，F2/F3前缀MOV仍为UNSUPPORTED。FDIVR仅新增D8 /7的ST0,ST(i)，DC反向形式和内存形式仍未实现。
+
+错误顺序保持既有解析规则：x87分组缺失选择字节在15字节边界仍先返回TRUNCATED；平面SSE/VEX的ModRM及MOV立即数读取保持TOO_LONG先于TRUNCATED；SIB缺失与后续位移超长顺序不变。新增F2XM1、UNPCKHPD、FDIVR在已读ModRM后、操作数解析/写入前拒绝LOCK；MOV读取imm8成功后拒绝LOCK，再写输出。失败时输出、cursor及IP完整回滚。未扩大旧x87/SSE发射器的LOCK校验范围。
+
+代码体积相对基线：.text +48 B，.pno_decode_ext +1786 B，合计+1834 B；.rodata +232 B。VFMADD132PD复用现有发射器。三个新legacy发射器隔离在扩展段，避免把LOCK检查加入旧热点。F2XM1删去不可达内存解析后只增加63 B。MOV首版直接加入大switch使.text增加800 B，并在最终累计检查中确认慢整数混合流约9–11%退化；switch内调用小函数的试验体积更大，亦舍弃。最终在原大switch之前单独分流MOV，解析、LOCK校验、操作数构造和收尾都在扩展函数完成；公共.text增量降至48 B，原慢整数switch不再增加case。
+
+[完整性能和验证报告](../../research/decoder/bench/libm-next-coverage-2026-10-25.json)。本轮仅Decode，未增加Lift。
+
+## 2026-10-25：FCMOVNU / FPREM / FYL2X / VUCOMISS / FNSTSW m16
+
+按 libm 出现频率4/4/4/4/3逐项补齐，新增5个form、19个实例。libm未支持数80→76→72→68→64→61，最终143,309/143,370已支持；libc/bash/ls未支持数保持0/1/31。vector form 304→309，发射器78→79，分派表34、分组19不变。基线为上一批完成后的工作区快照，不是Git HEAD。
+
+FCMOVNU复用FDIVR的ST0、ST(i)输出形状；FPREM和FYL2X复用F2XM1的固定编码无操作数形状。VUCOMISS复用VCOMISD的保留vvvv校验和寄存器/内存解析，支持C5/C4、WIG/LIG、固定128位向量宽度。FNSTSW m16为DD /7内存形式，使用独立扩展段发射器；既有DF E0的AX形式保持不变，两个form在差分中分别匹配Fnstsw_m2byte和Fnstsw_AX。此轮仅扩展Decode。
+
+代码体积相对基线：.text +0 B，.pno_decode_ext +1006 B，合计+1006 B；.rodata +200 B。前四项复用已有发射器；新增内存发射器的全部可失败解析位于输出写入之前。
+
+最终59组原始基线/最终版本独立计时及同进程配对均完成。主配对after/before范围-1.11%～+1.30%，基线副本control范围-1.43%～+1.78%。关键路径：普通整数-0.76%、SSE寄存器-0.66%、C5 -0.20%、RIP +0.12%、VEX内存+0.04%、SIB+disp32 -0.17%、整数/SSE/向量混合流-0.75%、慢整数-0.38%、BMI约0.00%。上一批保护项VFMADD132PD +0.07%、F2XM1约0.00%、MOV r8,imm8 -0.01%、UNPCKHPD -0.21%、FDIVR -0.02%。
+
+VCOMISS是主配对唯一超过+1%的项目：after +1.30%、control +1.78%；追加独立复测+1.4%，配对复测+0.49%、control +2.04%。交换版本位置后，旧版相对新版仍慢+0.23%（control +1.26%）；相同新版A/A为-0.22%（control -0.12%）。这些结果显示位置/布局和运行波动影响，未发现稳定归因于新版的退化证据，不能宣称所有布局下绝对零退化。
+
+前四步只新增表项，现有发射器复用；最终仅新增FNSTSW内存发射器。现有函数地址和大小保持不变，机器码变化限于四个函数中的form编号、数量上限及相应表偏移，没有增加公共入口指令或移动后续向量代码。所有逐步超2%的独立计时异常均追加复测和配对检查，详细原始样本保存在JSON。
+
+[完整性能和验证报告](../../research/decoder/bench/libm-status-coverage-2026-10-25.json)。
+
+## 2026-10-25：FXTRACT / FLDLN2 / FFREEP / MAXSD / VMOVDDUP
+
+按libm出现频率3/3/3/3/3逐项补齐，新增5个form、15个实例。libm未支持数61→58→55→52→49→46，最终143,324/143,370已支持；libc/bash/ls未支持数保持0/1/31。vector form 309→314，发射器79→80，分派表34、分组19不变。基线为上一批完成后的工作区快照，不是Git HEAD。
+
+FXTRACT、FLDLN2复用带LOCK校验的固定x87无操作数发射器。FFREEP为DF /0寄存器形式，独立小发射器输出ST(i)，不隐式添加ST0。MAXSD为F2 0F 5F，复用UNPCKHPD的校验和寄存器/内存形状；固定128位向量宽度，内存数据宽度由MAXSD操作标识为64位。VMOVDDUP复用VCOMISD的保留vvvv校验及操作数形状，但保留动态向量宽度：XMM形式读取xmm/m64，YMM形式读取ymm/m256，WIG。性能语料仅有3个XMM实例；YMM通过golden和iced矩阵验证。legacy MOVDDUP、EVEX VMOVDDUP及MAXPD/MAXPS/MAXSS未在本轮增加。此轮仅扩展Decode。
+
+代码体积相对基线：.text +0 B，.pno_decode_ext +82 B，合计+82 B；.rodata +200 B。四项复用现有发射器，只有FFREEP增加扩展段函数。保持所有可失败解析及校验先于输出写入。
+
+最终64组原始基线/最终版本独立计时及同进程配对均完成。主配对after/before范围-0.83%～+0.40%，基线副本control范围-0.83%～+1.52%。关键路径：普通整数-0.01%、整数混合流+0.09%、SSE寄存器-0.66%、C5约0.00%、RIP -0.09%、VEX内存-0.10%、SIB+disp32 -0.21%、整数/SSE/向量混合流+0.40%、慢整数+0.06%、BMI +0.06%。
+
+上一批保护项FCMOVNU -0.05%、FPREM约0.00%、FYL2X +0.06%、VUCOMISS -0.05%、FNSTSW m16 +0.04%。未发现稳定的版本退化证据，但不能据此承诺所有布局下绝对零退化。
+
+累计独立首轮异常为scalar_mix +4.92%、无基址SIB +6.50%、MOV r8,imm8 +2.67%；额外独立复测分别为-0.3%、-1.6%、-6.9%，追加配对分别为-0.38%、-0.11%、+0.02%（control -0.44%、-0.05%、+0.07%），未复现首轮变慢。负值不作为本轮提速结论，保留原始波动样本。每个步骤独立计时超过+2%的异常也均追加独立复测和同进程配对。
+
+现有函数地址和大小保持不变，四个已有函数的机器码变化仅为form编号、数量上限和对应表偏移常量，没有增加公共入口指令或移动后续向量代码。新增FFREEP发射器隔离在扩展段；其余四项复用现有发射器。
+
+[完整性能和验证报告](../../research/decoder/bench/libm-extract-coverage-2026-10-25.json)。
+
+## 2026-10-25：VFMADD213PD / VCVTPD2PS / VEXTRACTPS / FCMOVBE / FLDL2E
+
+按libm出现频率3/3/3/2/2逐项补齐，新增6个form、13个实例。libm未支持数46→43→40→37→35→33，最终143,337/143,370已支持；libc/bash/ls未支持数保持0/1/31。vector form 314→320，发射器80→81，分派表34、分组19不变。基线为上一批完成后的工作区快照，不是Git HEAD。
+
+VFMADD213PD覆盖VEX.W1的XMM/YMM寄存器和内存形式，复用已有FMA发射器；W0 packed-single及EVEX形式不在本轮范围。VCVTPD2PS支持C5/C4、WIG、L0/L1，复用保留vvvv校验的比较形状；其vec_width记录源/编码宽度128或256，目标始终XMM（128位）。差分同时约束源宽度和目标XMM，不能把vec_width一律解释成所有操作数的位宽。
+
+VEXTRACTPS分为MG32和MG64两个静态form：W0支持16/32/64位模式，W1支持64位模式；沿用已有混合GPR/向量转换策略，W1在16/32位模式返回UNSUPPORTED，专门测试确认回滚。静态width为寄存器目标的32/64位宽，内存目标始终m32，向量源始终XMM。L必须为0且vvvv保留；这些检查先于内存/立即数读取，W1非64位的范围检查在编码合法性检查之后。保留完整imm8，RIP修正使用包含立即数的最终长度。独立扩展发射器在全部可失败读取完成后才写输出。
+
+FCMOVBE为DA /2寄存器形式，复用带LOCK拒绝的ST0、ST(i)形状；FLDL2E精确匹配D9 EA，复用固定x87无操作数形状。此轮仅扩展Decode，不新增Lift。真实计时中的FMA、VCVTPD2PS仅含XMM源，VEXTRACTPS仅含W0；YMM和W1范围由golden及iced矩阵验证。
+
+代码体积相对基线：.text +0 B，.pno_decode_ext +1434 B，合计+1434 B；.rodata +304 B。四项复用现有发射器，只有VEXTRACTPS新增发射器。
+
+最终版本与本轮原始基线比较，69条保护流的同进程before/after/control配对中，after中位变化范围为−1.94%至+0.48%，未观察到可复现的保护路径退化。上一批FXTRACT、FLDLN2、FFREEP、MAXSD、VMOVDDUP的配对变化依次为−0.05%、+0.03%、+0.19%、−0.04%、+0.04%。逐项独立计时中的异常均进行了独立重测及基线副本配对；最终独立计时超过+2%的SSE内存、整数/向量内存混合流、FDIVR、FXTRACT、FLDLN2另行复查，独立重测分别为+1.3%、+1.9%、+0.8%、−3.0%、+1.3%，配对复查分别为−0.06%、−0.05%、−0.20%、+0.04%、−0.04%。独立进程仍有布局/运行波动，不能据单轮数值宣称严格零退化。
+
+已有函数的地址、大小及静态指令条数均保持不变。VEXTRACTPS新增1434字节扩展发射器，使.rodata起址后移4096字节；23个已有函数的字节变化仅包含142处RIP相对数据寻址位移和4处form/数量常量，没有新增旧路径指令或栈访问。.text增量0字节，.pno_decode_ext增量1434字节，.rodata增量304字节。新增指令真实libm实例的PNO/iced中位耗时比约1.33×、1.29×、1.35×、2.51×、2.75×，本轮补齐能力，并未消除新路径与iced的性能差距。
+
+[完整性能和验证报告](../../research/decoder/bench/libm-convert-coverage-2026-10-25.json)。
+
+## 2026-10-28：普通整数与混合流退化修复
+
+根因包含公共出口的额外控制流和明显的布局敏感性。SSE vec_width正确性修复把form范围判断放到所有快速路径的提交出口，普通ALU也执行；硬件计数器中ALU分支数由22增到24。最终ALU指令数约136→133、分支24→22、周期24.3→20.6；整数混合流分支28.0→26.7、SSE寄存器分支35.0→33.7，回到旧基线水平。MOVD/MOVQ两种源代码写法生成的.text与.pno_decode_ext完全相同，不能解释退化。仅将原有代码链接位置移动16字节，ALU两轮独立计时分别快14.3%和16.7%；移动64字节基本不变。纯布局效应不可忽略，不能将所有周期差异归于新增指令，也不能把不同实验的百分比相加分摊。
+
+先尝试在解析时准备局部宽度，整数获益但SSE相对旧基线仍慢约1–1.7%，没有保留该方案。最终把整数、SSE、VZERO的宽度写入分成成功出口，仍共享头部提交；分别写0、128、256，不将宽度变量跨解析过程保活，不再在普通整数出口比较form。所有出口都在可失败读取完成后执行，未改动错误判定与事务回滚逻辑，也没有新增填充或对齐要求。
+
+相对本轮修改前版本，最终方案的配对中ALU快7.6%、整数混合流快5.2%、SSE寄存器快2.6%、整数/SSE/向量混合流快2.2%、整数/向量混合流快3.4%。相对10月25日退化前基线，两种链接顺序下ALU变化−0.27%/−3.11%，整数混合流+0.01%/+0.14%，SSE寄存器−0.76%/−0.18%；两条向量混合流均恢复到约±1%内。C5/RIP/SIB换序复查分别+0.38%/+0.56%/+0.65%，未观察到此前量级的稳定退化。MAXSD和EVEX掩码首轮配对异常在换序后分别−2.65%/−0.03%，仍保留原始样本，不宣称每种布局绝对零退化。
+
+最近新增的VFMADD213PD、VCVTPD2PS、VEXTRACTPS、FCMOVBE、FLDL2E包含在74条保护流中。另对PEXTRW、PCMPGTW、PCMPGTD与本轮修改前版本单独比较：配对约+0.43%（同源control +1.62%）、−4.25%、−4.27%。主代码段减少752字节，扩展段与.rodata不变，form/发射器数量不变。
+
+每个源代码实验都跑8项Release测试、四份真实语料iced差分及iced性能对比。最终ASan/UBSan、pattern初始化各8项通过；保留2226个事务用例和27116组守护页full/probe检查，83个语义负向对照通过。新增15条连续解码元数据用例，经iced probe核对编码，验证SSE/整数/VZERO交替复用输出时宽度不会残留。真实语料未支持数libc/bash/ls/libm为0/0/3/33，无长度、语义、寄存器、位移、立即数差异。
+
+性能固定CPU8并串行运行；独立计时每组7轮交错、3轮预热；配对9轮，含字节相同的基线副本control，额外交换库链接顺序。配对offset 0/8/32始终表示输出缓冲区相对64字节对齐地址的偏移，C5同理，输入位置不变。硬件计数以整个基准进程计数除以实际解码条数（含预热/首次计数），包含基准循环及少量进程开销；用于同语料差异，不等于独立解码函数的绝对指令数。
+
+[完整实验与验证报告](../../research/decoder/bench/alu-width-optimization-2026-10-28.json)。
+
+## 2026-10-28：FDIVR ST(i), ST0 / FLDLG2 / FDIV m64fp / MINSD / MAXSS
+
+按libm频率2/2/2/2/2补齐五项，共10个实例；未支持数33→31→29→27→25→23，最终143,347/143,370已支持。libc/bash/ls未支持数保持0/0/3。基线是刚完成公共出口修复的工作区快照，不是Git HEAD。按源码统计，vector form由323增至328（此前摘要322未计全）；发射器82→83，分派表34、分组19不变。
+
+FDIVR ST(i),ST0覆盖DC /6寄存器形式，保留既有D8 /7的ST0,ST(i)形式，新增小型隔离发射器明确区分操作数顺序并拒绝LOCK；FLDLG2精确匹配D9 EC，复用带校验的无操作数发射器。FDIV m64fp覆盖DC /6内存形式，复用FNSTSW内存形状的地址解析和LOCK校验；FDIV_M64身份保留64位浮点内存语义，内存操作数的addr_width仍表示寻址宽度。FDIV m32fp仍未支持。MINSD（F2 0F 5D，m64）和MAXSS（F3 0F 5F，m32）复用已校验的SSE形状，向量宽度固定128，内存数据宽度由操作标识区分，支持寄存器/内存、REX扩展、三种模式；本轮不增加VEX/EVEX变体。仅扩展Decode，不新增Lift。
+
+重新生成时发现PEXTRW的手改发射器未完整反映在生成器中：已把ModRM.rm+REX.B来源、LOCK及mod=11检查纳入生成器，并将描述表来源从OPC更正为RM；保持既有h82编号和机器码，后续生成器幂等检查通过。其余旧发射器编号保持不变。移除被新FDIVR和MAXSS形式取代的两条旧UNSUPPORTED断言。
+
+代码体积相对基线：.text +0 B，.pno_decode_ext +106 B，.rodata +200 B。只有FDIVR反向形式新增发射器，另外四项复用现有实现；公共入口及刚修复的整数/SSE提交逻辑没有改动。
+
+最终以刚修复整数/混合流的原始快照为基线，对77条既有保护流进行独立进程PNO/iced对比，并对14条关键路径及7条独立计时异常路径进行同进程before/after/control复核。21条配对结果中位变化为−1.17%～+0.89%：ALU +0.04%，普通整数混合流−1.17%，SSE寄存器+0.81%，C5内存+0.06%，RIP立即数−0.42%，VEX内存−0.02%，SIB+disp32 −0.23%，EVEX内存+0.06%，整数/SSE/向量混合流+0.53%，整数/向量混合流+0.23%。这些测量未发现可重复的明显退化；不把亚百分比变化解释为确定的性能收益或损失。
+
+独立进程计时中7条路径曾慢2.14%～13.50%，复核配对均回落至−0.30%～+0.89%。各步骤同样做异常复核：FDIV m64阶段simd_imm首次配对+2.27%，复测+0.63%；MAXSS阶段混合流首次+1.09%，复测+0.77%，同源control也为+0.73%。因此保留这些原始异常及复核数据，不按单轮结果认定回归。主机绝对耗时波动较大，新增五项的PNO/iced差距仍约1.61～2.69倍，此次是覆盖补齐，未解决这些路径的性能差距。
+
+静态比较确认所有既有函数的地址、大小和指令数量保持不变；公共入口、旧向量发射器及PEXTRW h82机器码逐字节一致。四个既有辅助函数仅因新增5个form而改变边界/ID立即数和对应表项引用位移，没有为已有路径增加指令。新增反向FDIVR代码位于独立扩展段。错误判定顺序和失败回滚由逐步事务测试及最终2330个事务用例、28331对受保护边界测试验证；性能结论只适用于本次语料、机器和测量范围。
+
+[完整报告](../../research/decoder/bench/libm-div-minmax-coverage-2026-10-28.json)。
+
+## 2026-11-04：CVTDQ2PD / CVTTPD2DQ / CVTPD2PS / VPERMILPD / VUNPCKHPD
+
+按libm频率补齐CVTDQ2PD、CVTTPD2DQ、CVTPD2PS、VPERMILPD立即数形式和VUNPCKHPD，各2个实例，共10个。未支持数23→21→19→17→15→13，最终143,357/143,370已支持；libc/bash/ls未支持数仍为0/0/3。基线为上一批FDIVR/FLDLG2/FDIV m64fp/MINSD/MAXSS完成后的工作区快照。vector form由328增至333，发射器83→84，分派表34、分组19不变。
+
+前三项为legacy SSE2形式：CVTDQ2PD使用F3 0F E6，源内存64位；CVTTPD2DQ使用66 0F E6，源内存128位，区别于F2 0F E6的CVTPD2DQ；CVTPD2PS使用66 0F 5A，源内存128位。三者输出均为XMM，vec_width固定128；内存addr_width表示寻址宽度，数据宽度由form身份区分。复用已有带LOCK检查的SSE发射器。
+
+VPERMILPD仅补齐VEX 66 0F3A 05 /r ib立即数形式，支持XMM/YMM、W0（W1为INVALID），要求保留vvvv字段为1111b。其“REG/RM/IMM+reserved-vvvv”形状新增一个扩展段发射器，复用已有保留vvvv校验与立即数读取器，并额外检查W=0；寄存器控制向量形式、EVEX形式仍未补齐。VUNPCKHPD补齐VEX 66 0F 15三操作数XMM/YMM形式，复用既有三操作数发射器。两者保留全部立即数或vvvv源寄存器信息，支持16/32/64模式、扩展寄存器、SIB、RIP/EIP及地址宽度覆盖。移除被新支持形式取代的VUNPCKHPD旧UNSUPPORTED断言。本轮仅Decode，没有增加Lift。
+
+相对本轮基线，.text +0 B，.pno_decode_ext +1148 B，.rodata +200 B。详细函数布局及反汇编比较保存在报告中。
+
+每一步分别对82、83、84、85、86条既有保护流进行PNO/iced对比，并将新补齐形式加入后续保护集；独立计时异常经同进程配对复核。CVTPD2PS阶段FMA213PD首次配对+1.15%，复测+0.16%（同源control +0.07%）；VUNPCKHPD阶段ALU独立复测+2.9%，配对−0.30%（control −0.38%），未重现退化。
+
+最终版本相对本轮起始基线再次对比82条保护流，并对19条关键路径和额外异常流进行共23条同进程配对复核。最终配对中位变化为-2.33%～+0.56%：ALU −1.15%，整数混合流−2.33%，SSE寄存器+0.10%，C5内存−0.01%，RIP立即数−0.75%，VEX内存−0.10%，SIB+disp32 +0.52%（control +0.79%），EVEX内存+0.41%（control +0.27%），整数/SSE/向量混合流+0.27%，整数/向量混合流+0.02%。上一批FDIVR反向形式、FLDLG2、FDIV m64fp、MINSD、MAXSS均参与最终配对，未发现稳定退化。
+
+最终独立计时中6条流曾出现2.64%～12.36%的变慢，交错复测及配对后均回到基线附近；原始结果和复测数据一并保留。配对中的负向变化不作为确定优化收益，本轮目标为覆盖补齐。新增五项实际libm实例的PNO/iced耗时比约1.14～1.94倍，尚有性能差距。
+
+反汇编确认全部既有函数地址、大小和指令数量保持不变；差异为142处RIP相对表引用位移、四处form编号或边界立即数，没有新增旧路径指令。新VPERMILPD发射器位于扩展段，前三项转换与VUNPCKHPD复用既有实现。错误顺序和失败回滚由逐步事务测试及最终2506个事务用例、30374对受保护边界测试验证。
+
+[完整报告](../../research/decoder/bench/libm-packed-coverage-2026-11-04.json)。
+
+## 2026-11-04：FDIVR m32/m64 / FLDL2T / FUCOMPP / FPREM1
+
+按libm频率继续补齐FDIVR m32fp、FLDL2T、FDIVR m64fp、FUCOMPP和FPREM1，各1个实例。未支持数13→12→11→10→9→8，最终143,362/143,370已支持；libc/bash/ls未支持数仍为0/0/3。基线为上一批CVTDQ2PD/CVTTPD2DQ/CVTPD2PS/VPERMILPD/VUNPCKHPD完成后的工作区快照。vector form由333增至338，发射器仍84，分派表34、分组19不变。
+
+FDIVR m32fp与m64fp分别使用D8 /7和DC /7的内存形式，复用现有checked内存发射器；严格区分m32、m64和两种寄存器方向。FLDL2T精确匹配D9 E9，FUCOMPP为DA E9，FPREM1为D9 F5，均复用带LOCK检查的无操作数发射器，输出op_count=0、vec_width=0。支持16/32/64模式、可适用的前缀、16/32/64位寻址和RIP/EIP/SIB；数据宽度由form身份区分，内存addr_width表示寻址宽度。本轮仅Decode，没有增加Lift。
+
+五项覆盖本身不新增机器码，只读表与操作名称增加232 B。最终接受版本相对本轮基线：.text +0 B，.pno_decode_ext +0 B，.rodata +232 B。性能定位与专用入口试验结论见下文。
+
+每一步分别对87、88、89、90、91条既有保护流进行PNO/iced对比，并把新补齐形式纳入后续保护集。FDIVR m32阶段标量FMA首次配对+1.25%，复测+0.59%（同源control −0.01%）；其他独立进程异常均经交错计时和配对复核，未发现稳定退化。
+
+分层微基准首先测得FLDL2T完整API约15.37ns、预解码vector入口7.62ns、发射器+头部写回3.21ns；FDIVR RIP内存形式分别约20.92/12.07/8.39ns。复测相同基线分别为13.77/7.10/3.11ns与18.73/10.54/7.97ns，说明绝对耗时存在环境波动。这些实验每次重置单条解码状态，只用于定位入口和分派范围，收益判断以真实流的配对计时为准。
+
+尝试并撤回两种专用入口：第一种保留原通用体，新增512B扩展段的x87分派，虽然部分x87流加速，但字符串流重复配对稳定变慢5.35%/6.44%（control +0.10%/+0.35%），因此不保留。第二种改为共享legacy单字节入口，增加752B，正确性通过；16条目标流及7条同进程配对中，新增x87多数改善仅0.49%～0.88%，FPREM1与一条字符串流有反向波动，收益不足以支持代码增长，也不保留。最终仅保留五项复用已有发射器的指令覆盖和连续流回归测试。
+
+最终版本对本轮起始基线再次跑完87条保护流，并对关键路径及独立计时异常做26条同进程配对。配对中位变化范围-2.62%～+0.62%，各路径的原始结果与control均保存在报告中；整数、混合流、SSE、C5、RIP、SIB及上一批转换/重排路径未发现稳定退化。不把小幅负向变化解释为确定性能优化。新增五项实际libm实例仍约为iced耗时的2.48～2.80倍，性能差距主要仍在公共入口、分派和结果提交链路。
+
+代码体积相对基线：.text +0B、.pno_decode_ext +0B、.rodata +232B，.data.rel.ro不变。所有既有函数地址、大小和指令数量保持不变；机器码差异仅三处表引用位移、四处form编号或边界常量。两种入口原型的源码改动已撤回。连续流测试扩为20条指令，验证带掩码EVEX→x87→SSE→x87内存→整数时的宽度、掩码、清零属性及full/probe一致性。最终2581个事务用例、31152对边界测试、115个语义负向对照通过，错误顺序和失败回滚正确。
+
+[完整报告](../../research/decoder/bench/libm-x87-tail-coverage-2026-11-04.json)。
+
+## 2026-11-04：FCOMPP / CVTSD2SI / ADDPS / MINSS / CVTSS2SI
+
+按libm出现频率逐项补齐FCOMPP、CVTSD2SI、ADDPS、MINSS和CVTSS2SI，各1个实例。未支持数8→7→6→5→4→3，最终143,367/143,370已支持；libc/bash/ls未支持数仍为0/0/3。基线为上一批FDIVR m32/m64、FLDL2T、FUCOMPP和FPREM1完成后的工作区快照。vector form由338增至345（两种转换各含r32/r64），发射器84→85，分派表34→35，唯一ModRM分组仍19。
+
+FCOMPP精确匹配DE D9，复用checked无操作数发射器，op_count=0、vec_width=0。ADDPS使用0F 58、MINSS使用F3 0F 5D，复用checked SSE发射器，均为XMM；对应内存数据宽度128/32位，支持WIG与扩展寄存器。
+
+CVTSD2SI使用F2 0F 2D（m64）、CVTSS2SI使用F3 0F 2D（m32），补齐32位与64位整数目标，共四个form；64位目标仅由64位模式下有效REX.W选择。66不产生16位目标。form.width保留GPR目标32/64，vec_width为128，内存addr_width仍表示寻址宽度，浮点源精度与转换/截断身份由op及form区分。本轮不增加VEX/EVEX形式或Lift。
+
+iced确认66+F2/F3以及反向顺序均由F2/F3选择标量转换；旧mandatory-prefix选择优先66，导致这些有效编码返回UNSUPPORTED。仅在legacy 0F 2D修正该选择，其他opcode的选择规则保留。新转换共用一个追加于扩展段的checked GPR/VEC发射器，LOCK在寻址前拒绝，所有可能失败的读取完成后才写操作数，原有发射器编号保留。
+
+CVTSS2SI将F3的W1分派从共享表3分离为表34，复制旧平坦行并保留W0/WIG映射。生成器将与WIG父表完全一致的三个ModRM分组复用原组号；已有19组的编号和原有selector绑定保持不变，DE组仅增加新FCOMPP的selector，避免复制864B分组单元。新增两条F3+W1保护流覆盖旧SSE行和CET分组。
+
+相对基线：.text +112 B，.pno_decode_ext +1086 B，.rodata +1304 B，.data.rel.ro +8 B。详细布局、反汇编及分组一致性证据保存在报告。
+
+每一步分别对94、95、96、97、98条既有保护流进行PNO/iced对比，把新补齐形式纳入后续保护集。CVTSD2SI阶段旧SSE内存样本独立复测+2.2%，配对回到+0.19%（同源control +0.02%）；其他独立计时异常均复核，未发现稳定退化。
+
+最终版相对本轮起始基线再次跑完94条保护流，关键路径及异常流共37条同进程配对，中位变化范围-3.01%～+0.89%。ALU −0.27%，整数混合流−3.01%，SSE寄存器+0.33%，C5内存−0.32%，RIP立即数−0.41%，VEX内存+0.02%，SIB+disp32 −0.08%。SIB无基址独立计时+3.3%，配对+0.23%（control +0.27%），未重现退化。上一批FDIVR m32、FLDL2T、FDIVR m64、FUCOMPP、FPREM1均纳入最终配对，未发现稳定退化；W1旧SSE保护流+0.09%，旧CET分组−0.54%。这些小幅或负向变化不作为确定性能优化收益，全部原始结果与control一并保留。
+
+代码仅新增一份受校验GPR/VEC发射器及必要的0F 2D组合前缀选择：.text +112B（含对齐），.pno_decode_ext +1086B（含对齐），合计1198B；.rodata +1304B、.data.rel.ro +8B，合计只读数据1312B。只有pno_vec_try_legacy_0f本体增大106B，其他既有函数大小和指令数量不变；后续向量代码地址随之移动，因此用性能门禁验证布局影响。三份W1 ModRM组共享原WIG组，避免864B复制，原组号和原selector绑定不变，DE组仅新增FCOMPP槽位。
+
+新增五项真实libm实例的PNO/iced耗时比约1.61～2.55倍：FCOMPP仍有较大的公共入口开销；转换、ADDPS、MINSS也尚未追平iced。转换性能样本为真实出现的r64编码，r32与组合前缀由正确性及边界用例覆盖。133个语义负向对照检查比较/转换身份、截断区别、源精度和GPR宽度，均被拒绝。最终2914个事务用例、34838对受保护边界测试通过，错误顺序和失败回滚保持正确。
+
+[完整报告](../../research/decoder/bench/libm-round-min-coverage-2026-11-04.json)。
+
+## 2026-11-04：FSUBR m64fp / MOVUPD / VDIVSS
+
+按 libm 样本频率逐项补齐 FSUBR m64fp、MOVUPD 和 VDIVSS，各出现 1 个实例。未支持数 3→2→1→0，最终 143,370/143,370 全部支持；libc/bash/ls 未支持数保持 0/0/3，ls 剩余 PACKUSWB×2、PSRLD imm×1。这里统计固定语料覆盖，完整 ISA 和 iced 的全部能力仍有差距。基线为上一批 FCOMPP、CVTSD2SI、ADDPS、MINSS、CVTSS2SI 完成后的工作区快照，不是 Git HEAD。vector form 345→349，发射器 85→86，分派表保持 35，唯一 ModRM 分组保持 19。
+
+FSUBR m64fp 使用 DC /5，复用 checked x87 内存发射器，先完成读取再写结果，LOCK 在寻址前拒绝。严格差分区分 m32/m64、FSUB/FSUBR。MOVUPD 同时补齐 66 0F 10 加载与 66 0F 11 存储，支持寄存器/内存、WIG、扩展寄存器与 16/32/64 位模式；加载复用发射器，反向存储只新增一个扩展段发射器。VDIVSS 仅补 VEX F3 0F 5E，复用三操作数发射器，WIG/LIG、固定 XMM，全部 vvvv 源寄存器有效。本轮不增加 EVEX 或 Lift。
+
+MOVUPD 和 VDIVSS 的 vec_width 均为 128，FSUBR 为 0；内存 addr_width 表示寻址宽度；FSUBR m64fp、MOVUPD、VDIVSS 的内存数据宽度由 op/form 区分，分别是 64、128、32 位。旧 ModRM 分组编号和单元绑定全部保留，只在原 DC 分组加入 FSUBR m64 的 /5 单元。
+
+iced 确认 66 与 F2/F3 混用时，0F 10/11 由 F2/F3 选择 MOVSD/MOVSS，两种前缀顺序均如此。新增 MOVUPD 表行会暴露旧前缀优先级错误，因此在该 opcode 分支集中修正选择；原 0F 2D 转换规则保留。所有 legacy 0F 10/11 的 LOCK 在 checked ModRM 读取后、寻址与结果写入前拒绝：缺少 ModRM 时保留 TOO_LONG/TRUNCATED 优先级，已有 ModRM 时 INVALID 先于后续地址读取，失败恢复 cursor 和输出。
+
+相对基线：.text +64 B，.pno_decode_ext +1072 B，.rodata +160 B，.data.rel.ro +8 B。只有存储形状增加发射器；已有公共入口之外的函数尺寸保持不变，部分后续函数地址随布局移动。报告保留归一化反汇编和中间失败性能候选的证据。
+
+首版 VDIVSS 阶段将 MOVUPD 前缀修正放进公共前缀准备，导致部分转换和 CET 分组约 3% 的退化。两个前置分支候选仍有可重复退化，均未接受；最终保留既有前缀准备，将 0F 10/11 的修正放到 map/标量优先级判断之后，legacy 入口函数相对原始基线只增长 72 B。
+
+最终相对本轮原始基线完成 99 条独立进程保护流及 39 条同进程配对复核。最初超过 1% 的 FLDLG2、CVTPD2PS 第二次确认分别为 +0.01%、+0.79%；FCOMP m64 与 FDIVR m64 的独立计时异常在配对中收敛到 +0.11%、+0.22%。39 条最终配对中位比变化范围为 −1.03%～+0.79%，未发现可重复超过 1% 的退化。控制副本也有布局/测量波动，微小负变化不作为确定加速。
+
+| 保护流 | 相对原始基线耗时变化 |
+|---|---:|
+| 普通整数 ALU | +0.20% |
+| 整数混合 | -0.35% |
+| SSE 寄存器 | -0.31% |
+| C5 内存 | -0.54% |
+| RIP 立即数 | -0.31% |
+| VEX SIB disp32 | -0.19% |
+| EVEX 内存 | -0.43% |
+| 整数/SSE/VEX/EVEX 混合 | -0.55% |
+| 旧 F3+W1 分组 | +0.53% |
+| CVTTPD2DQ | +0.19% |
+| CVTPD2PS | +0.79% |
+
+新增三个 libm 实例的最终 PNO/iced 耗时比分别为 FSUBR m64fp 2.92×、MOVUPD 加载 2.16×、VDIVSS 1.33×；MOVUPD 合成存储为 2.21×。本轮补齐覆盖并守住已有路径，尚未消除新形式的性能差距。
+
+[完整报告](../../research/decoder/bench/libm-subr-mov-div-coverage-2026-11-04.json)。

@@ -1,0 +1,69 @@
+/* Private vector emitter helpers shared by the established and extension
+ * translation units. Address parsing and error precedence remain centralized. */
+#ifndef PNO_DEC_VEC_SHARED_H
+#define PNO_DEC_VEC_SHARED_H
+#include "dec_internal.h"
+#include "dec_mem.h"
+
+/*
+ * Register for a vector form operand. The vector, mask, MMX and x87 register
+ * files each occupy a contiguous run of pno_reg_t; GPR operands go through
+ * pno_gpr/pno_reg8 at the call site so the width-specific name is right.
+ */
+static pno_reg_t pno_vec_reg(uint8_t cls, unsigned n) {
+    switch (cls) {
+    case PNO_RC_VEC:
+        return (pno_reg_t)(PNO_REG_XMM0 + (n & 31));
+    case PNO_RC_MASK:
+        return (pno_reg_t)(PNO_REG_K0 + (n & 7));
+    case PNO_RC_MMX:
+        return (pno_reg_t)(PNO_REG_MM0 + (n & 7));
+    case PNO_RC_X87:
+        return (pno_reg_t)(PNO_REG_ST0 + (n & 7));
+    default:
+        return PNO_REG_NONE;
+    }
+}
+
+
+static void pno_vec_scale_disp(
+    const pno_pfx_t *pfx, uint8_t mod, uint8_t scale, uint8_t broadcast_width,
+    pno_opd_t *opd) {
+    if (opd->kind != PNO_OPD_MEM)
+        return;
+    if (pfx->evex && mod == 1 && scale > 1)
+        opd->value.mem.disp *= scale;
+    if (pfx->evex && pfx->evex_b) {
+        opd->value.mem.broadcast = 1;
+        opd->value.mem.element_width = broadcast_width
+            ? broadcast_width : (uint16_t)(scale * 8u);
+    }
+}
+/* Larger emitters share the legacy 16-bit address switch while keeping the
+ * common 32/64-bit parser visible for inlining. Short two-operand vector
+ * shapes use the full parser directly to avoid extra spills. Both paths use
+ * the shared parser, including its original read/error ordering. */
+static inline int pno_vec_modrm_mem(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
+    uint8_t mod, uint8_t rm, uint8_t addr_width, pno_opd_t *opd) {
+    if (__builtin_expect(addr_width == 16, 0))
+        return pno_aux_modrm_mem(tx, pfx, mode, mod, rm, addr_width, opd);
+    return pno_modrm_mem(tx, pfx, mode, mod, rm, addr_width, opd);
+}
+
+
+/* ModRM field extractors and VEX/EVEX extensions, shared by the emitters. */
+static inline uint8_t pno_mod(uint8_t modrm) { return (uint8_t)(modrm >> 6); }
+static inline uint8_t pno_reg(uint8_t modrm) { return (uint8_t)((modrm >> 3) & 7); }
+static inline uint8_t pno_rm(uint8_t modrm) { return (uint8_t)(modrm & 7); }
+static inline unsigned pno_reg_ext(const pno_pfx_t *pfx) {
+    return ((pfx->rex & PNO_REX_R) ? 8u : 0u) + ((pfx->evex_hi & 1u) ? 16u : 0u);
+}
+static inline unsigned pno_rm_ext(const pno_pfx_t *pfx) {
+    return ((pfx->rex & PNO_REX_B) ? 8u : 0u) + ((pfx->evex_hi & 2u) ? 16u : 0u);
+}
+static inline unsigned pno_vvvv(const pno_pfx_t *pfx, pno_dec_mode_t mode) {
+    return mode == PNO_DEC_MODE_64 ? pfx->vex_vvvv : (unsigned)(pfx->vex_vvvv & 7);
+}
+
+#endif

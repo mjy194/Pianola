@@ -46,7 +46,7 @@ form / 条件码 / lock，以及要校验的操作数（寄存器、内存、立
 | `scalar_ext_forms` | LEAVE、MOVZX/MOVSX/MOVSXD、Group 4/5 的 INC/DEC/CALL/JMP/PUSH 形式与关键 66/REX.W 边界 |
 | `scalar_basic_forms` | byte ALU、XCHG（ModRM 与 accumulator-short）、IMUL、CMPXCHG、CMOVcc、SETcc、accumulator immediates、PUSH immediates、sign-extension、BSWAP |
 | `bit_atomic_system_forms` | BT/BTS/BTR/BTC、SHLD/SHRD、XADD、TZCNT/LZCNT 与 SYSCALL/SYSENTER/SYSEXIT/UD2 |
-| `simd_forms` | 每个向量/FPU form 一条真实 libc `.text` 实例；断言长度与 form（操作数细节由 iced 差分覆盖） |
+| `simd_forms` | 每个向量/FPU form 一条真实 libc `.text` 实例；断言长度与 form（操作数细节由 iced 差分覆盖）；含 `pextrw`（`66 0F C5`）的 GPR/向量/imm 操作数、REX.R/REX.B/REX.W 扩展以及 mod≠11 与 LOCK 拒绝 |
 | `intel_extension_forms` | MOVBE、JCXZ/JECXZ/JRCXZ、PAUSE 与 VEX 编码的 BMI1/BMI2 标量形式（ANDN/BEXTR/BLS*/BZHI/MULX/PDEP/PEXT/RORX/{SAR,SHL,SHR}X），含 16/32 位模式、VEX 扩展位与非法前缀组合 |
 
 `form_coverage` 运行时追踪成功解码的 form；除 `pno_test_form_allowlisted()` 的明确豁免外，每个非 INVALID form 都必须至少命中一次，新增 form 会自动扩大要求。`x87_operand_order` 用 192 个组合覆盖 D8/DC 方向、全部 ST(i)、16/32/64 位模式及相邻 pop 形式；`movq_register_class` 区分 XMM/m64 与 GPR/m64 源。所有表驱动用例同时检查 full decode 与 probe 的返回码、游标及元数据一致，失败时两种输出都必须保持不变。
@@ -1292,3 +1292,740 @@ ASan 使用 `detect_leaks=0`，保留地址和未定义行为检测；环境不�
 `.eh_frame_hdr=884`。标量 `.text` 82245 B，SHA-256 为
 `c69f2cb11d20a4ad2ffa58ab63c9164cd48ca6a507697bcbc715590eb4ae1329`。
 所有重型构建、测试、跟踪、计数和计时串行执行。
+
+## 分派与形状准备候选的恢复验证（2026-10-22）
+
+报告：`research/decoder/bench/shape-preparation-optimization-2026-10-22.json`。
+中断后临时目录已丢失；本报告重新构建并测量仍在工作树中的 EVEX-only 静态宽度
+候选，旧的四个已撤回形状试验不作为本报告验收证据。恢复的 36 份输入语料哈希
+与前报告相同；其余 common 输入由相同的不支持集合重新生成并记录哈希。基线源码
+与已提交版本匹配，五个运行时节与前报告最终版本完全一致。
+
+基线和候选均通过 7/7 CTest、四组真实程序 iced 差分、六组公开矩阵
+（32,949,435 组）及私有事务矩阵（21,307,392 组，哈希
+`f39a65c57fcd3e83`）。真实差分仍为 libc 363434、bash 196979、ls 25109、
+libm 143370 条，不支持集合为 0/1/50/6670，其余差异为零。公开检查比较返回值、
+有效输出语义及失败时全部输出字节/公开游标/IP；私有矩阵包含内部 cur/has_mem。
+成功时不比较无效 union 成员和 padding。穷举前缀矩阵使用固定 opcode/RIP fixture，
+不代表全部 x86 编码穷举。
+
+候选完成 36 组 before/after/iced/probe 交替计时和 28 组双链接布局 paired，
+后者包含 before/after/identical-control、9×80 ms、输出缓冲区偏移 0/8/32 字节。
+偏移相对于 64 字节对齐输出存储；输入字节不偏移。页对齐只用于诊断，保留每个
+变体自己的表，并验证对象 text/rodata 字节未变，没有引入生产对齐或填充。
+13×160 ms 长测分别复核 C5 load、EVEX RIP、EVEX 非立即数的偏移 0/32，
+以及 C5 store、VEX 无位移 SIB、混合流、EVEX SIB+disp8 的偏移 0/8/32；
+均完成正反链接顺序。所有重型构建、测试、跟踪和计时串行。
+
+混合流输出偏移 0 的短正/短反/长正/长反分别为 +0.71/+0.36/+0.33/+0.68%，
+对应相同基线副本为 -0.08/-0.84/-0.41/+0.46%。结合仅零点几个百分点的目标
+收益，保守拒绝候选；不宣称统计显著性。C5/RIP 未复现的异常和中性长测均保留。
+生成器另验证三种宽度策略（可变、固定、混合回退）及实际形状宽度等价。
+
+恢复基线后，Release、ASan/UBSan、pattern 初始化和 Debug -O0 各通过 7/7 CTest；
+前三构建的六组公开矩阵和私有矩阵与基线一致。ASan 使用 `detect_leaks=0`，
+保留地址和未定义行为检测。严格警告及生成器复现检查通过。最终独立基准的
+`.text=138659`、`.rodata=76608`、`.data.rel.ro=544`、`.eh_frame=9952`、
+`.eh_frame_hdr=884` 及各节哈希与基线一致；没有额外宣称最终 A/A 计时。
+
+
+### BMI 与慢整数诊断（2026-10-22，23 日完成复核）
+
+三个优化候选均因性能保护项未通过而撤回。新增三个 iced probe 确认的 RORX
+寄存器、RIP 和 SIB 用例，覆盖末尾立即数缺失时输出不得被提前改写。
+事务测试共 71 个用例、1888 个 guarded full/probe 配对。
+
+候选及恢复基线后的最终版本分别完成 Release、ASan/UBSan、pattern 初始化和
+Debug -O0 各 7/7 CTest。前三构建各运行七组公开矩阵 53,396,667 输入及私有
+向量矩阵 21,307,392 输入，与基线一致。其中新增 BMI 矩阵 20,447,232 输入，
+hash=`44fa8a7685b01033`。成功比较有效字段，失败比较整个输出及公开 cursor/IP；
+覆盖长度边界、前缀、模式和错误顺序，不宣称全部编码穷举。ASan 使用
+`detect_leaks=0`。严格警告及生成器复现检查通过。
+
+每个候选保留独立测试、四个真实二进制 iced 差分及 before/after/iced/probe
+计时。BMI 直接提交候选的完整保护复核覆盖 18 流、两种链接顺序、输出缓冲区
+偏移 0/8/32 字节和相同基线副本；另有 RIP、普通整数、SHLD 和 ls 的长测，及
+RIP/普通整数三份均为基线的角色对照。偏移相对于 64 字节对齐输出存储，输入
+不偏移。诊断页对齐验证对象字节一致，未用于生产。所有重型操作串行。
+
+RIP 长测 +0.38%/+0.27%，相同控制 +0.05%/+0.02%；三份基线的对应角色差异
+-0.05%/-0.03%，不足以解释候选慢化，故保守拒绝。不是普遍或统计显著性结论。
+最终恢复基线后核对五个运行时节及源码一致，不将候选收益计入最终，也不宣称
+额外最终 A/A 计时。各阶段覆盖及原始数据见 `bmi-slow-optimization-2026-10-22.json`。
+
+
+### 慢整数分派实验门禁（2026-10-23）
+
+三个候选各完成 7/7 Release CTest、四个真实二进制 iced 差分、六组既有公开矩阵
+以及 12 流 before/after/iced/probe 计时。新增独立 0F 等价矩阵覆盖 256 个第二
+opcode、256 个 ModRM、16/32/64 位、八种前缀形状及可用长度 0..16，包含 14/15
+个前缀的长度边界，共 26,738,688 输入；基线及三候选 hash 均为
+`5240ef74288ffd81`。成功比较有效字段，失败比较全部输出和公开 cursor/IP。
+该矩阵保存在实验报告中，不宣称所有前缀排列或 x86 编码穷举。
+
+首候选还完成四个目标流、两种链接顺序、输出缓冲区偏移 0/8/32 的 paired 检查；
+输入不偏移。后两候选已因目标回退和代码增长拒绝，没有宣称完整保护流扫描。
+所有重型操作串行，诊断对齐有对象字节证明且不用于生产。
+
+恢复基线后的 Release、ASan/UBSan、pattern-init、Debug-O0 各通过 7/7 CTest；
+前三种构建各完成八组公开矩阵（80,135,355 输入）与私有矩阵（21,307,392），
+结果与基线一致。ASan 禁用泄漏检查但保留地址/未定义行为检测。严格警告、
+生成器复现及源码/五个运行时节一致性通过。未额外重跑最终 A/A 性能测试。
+数据见 `slow-dispatch-optimization-2026-10-23.json`，所有候选收益均未保留。
+
+
+### LOCK ADD 栈访问、布局与调度实验（2026-10-23）
+
+三版源代码候选各通过 7/7 Release CTest、四个真实二进制 iced 差分、八组公开
+矩阵（80,135,355 输入）及 20 流 before/after/iced/probe 计时。直接写入和统一
+写入两版各做 18 流、正反链接顺序、输出缓冲区偏移 0/8/32 paired；物化约束版
+做四个拒绝目标流的同样检查，没有宣称未运行的全保护扫描。输入不偏移。
+
+PMU 使用 CPU0/cpu_core、五轮交替测量；按 count*(1+warm+reps) 归一化，包含
+少量驱动/启动开销。阻塞事件计数不是阻塞周期。代码位置与动态栈偏移各四档的
+诊断验证 general/public 指令序列相同；不代表全部内部基本块布局的穷举。
+另有固定大小的 spill 与独立指令交换诊断，只用于归因，不是生产候选，也未
+声称对修改后的诊断 ELF 做了全部等价矩阵。补丁的字节证明和语义依据均保存。
+PEBS 权重是有阈值的条件采样，未据此分摊总周期。
+
+三版均撤回后，Release、ASan/UBSan、pattern-init、Debug-O0 各通过 7/7 CTest；
+前三种构建分别通过八组公开矩阵和 21,307,392 输入的私有向量矩阵。严格警告、
+生成器复现及源码/五节运行时一致性通过。没有额外最终 A/A 计时；所有重型操作
+串行。新报告为 `lock-stalls-optimization-2026-10-23.json`。
+
+
+### 2026-10-23: public-entry isolation gates
+
+Three candidates (slow section only, slow section plus direct transaction operand,
+and slow section plus public hot section) each pass7/7 Release CTest, four real
+iced differential corpora with unchanged unsupported sets, and eight public
+matrices totaling80,135,355 inputs. Hashes match the original baseline, including
+error precedence, cursor/IP rollback and full public-output byte preservation on
+failure; successful equivalence compares active semantic fields, not inactive
+unions/padding. These are bounded matrices, not exhaustive x86 validation.
+
+Each candidate has fresh18-stream original/after/iced/probe timing. Paired coverage:
+slow-section-only18streams in both link orders; direct-vs-isolated18streams in one
+order; direct-vs-original and hot-vs-original four rejection targets in both orders.
+All use output-buffer offsets0/8/32 from64-byte-aligned storage; input offsets are
+unchanged. The rejected hot layout was not combined with direct operand construction.
+
+Production source is restored. Final Release, ASan/UBSan (detect_leaks=0), pattern
+initialization and Debug configurations pass7/7 tests each. The first three also
+pass eight public matrices and21,307,392 private vector cases. Strict warnings,
+generator reproducibility and identical `.text`, `.rodata`, `.data.rel.ro`,
+`.eh_frame` and `.eh_frame_hdr` bind the restored executable to the measured baseline;
+there is no extra final A/A timing claim. Full raw records, scripts, sources and
+hashes are in `research/decoder/bench/entry-isolation-optimization-2026-10-23.json`.
+
+
+### 2026-10-23: complete-isolation experiment coverage
+
+Seven fixed-code diagnostic layouts each pass eight public matrices and guarded
+transaction checks, and have seven-stream iced and paired comparisons. Object-byte
+proofs accompany independent text-group relocation; these are diagnostic layouts,
+not production fixed addresses. Public decode/probe normalized instruction sequences
+match across all diagnostic and source variants. The first SSE trace matches at
+162 instructions; this does not claim to trace every instruction in the stream.
+
+Four source candidates each pass 7/7 Release CTest, four real iced differential sets
+with unchanged unsupported sets, and eight public matrices (80,135,355 inputs),
+including error precedence and full public output/cursor/IP preservation on failure.
+Success comparisons use active semantic fields, not inactive unions/padding.
+Each source stage has iced timing (18 streams, or 21 for direct64) and paired
+screening in both link orders. Direct32 receives full 18-stream paired protection,
+four targeted long streams and three additional BMI/SHLD/XADD streams in both orders;
+six streams compare against the aligned32 baseline. Direct64 has only six-target
+paired screening, not a complete paired protection gate. Output-buffer offsets
+0/8/32 are from 64-byte-aligned storage; input positions do not change.
+
+All candidates are rejected or superseded. Restored Release, ASan/UBSan
+(detect_leaks=0), automatic-pattern initialization and Debug pass 7/7 tests each.
+The first three also pass all eight public matrices plus 21,307,392 private vector
+checks. Strict warnings, generator reproducibility and `.text`, `.rodata`,
+`.data.rel.ro`, `.eh_frame`, `.eh_frame_hdr` identity verify restoration to the
+measured baseline. No extra final A/A timing is claimed. The bounded matrices are
+not exhaustive x86 verification. Raw data and exact coverage are recorded in
+`research/decoder/bench/full-isolation-optimization-2026-10-23.json`.
+
+
+### 2026-10-23：标量浮点 / FMA 覆盖门禁
+
+新增 25 个 form 的 golden 均先经当前 `iced_check probe` 确认，再写入
+`dec_test_cases_simd.h`。覆盖扩展寄存器、16/32/64 位模式、SIB disp8/disp32、
+RIP，以及 FMA4 的两个 W 顺序、/is4 高四位寄存器和忽略的低四位。
+FMA4 尾字节在第 15 字节之前缺失返回 TRUNCATED；读取位置已经达到
+15 时返回 TOO_LONG，即使输入也已耗尽。非法 vvvv 和 LOCK 另有负例。
+
+`pianola.dec.iced.scalar` 系统扫描 W/L、vvvv、全部 ModRM、SIB 和 /is4：
+70,656 个查询中 iced 判定 68,864 个有效，其中 PNO 支持 51,968 个，
+其余 16,896 个是未实现的相邻编码。所有已声明新增形式必须成功，不能被
+`--allow-unsupported` 隐藏。1,792 个 iced INVALID 查询仅记录；非法编码和
+错误顺序（含 VMOVSD 第 15 字节 ModRM 读取）由 golden / guard-page 测试检查，不将其描述成全量非法编码等价证明。
+
+差分器对本轮新增的标量操作还检查语义名称和 128 位寄存器宽度，避免只比较
+操作数时漏掉 SS/SD 误分派。用曾错误共享 WIG 表的原型作为负对照，能检出
+1 个 semantic name/width mismatch，严格模式返回失败。
+
+最终 Release、ASan/UBSan、自动变量 pattern 初始化配置均为 8/8 CTest 通过。
+ASan/UBSan 运行设置 `ASAN_OPTIONS=detect_leaks=0`：本环境的 ptrace 限制
+使 LeakSanitizer 在退出阶段失败；未声称完成 leak 检查。
+保护页测试为 3,237 组 full/probe 边界对照，包含原有 71 个专门事务用例；
+失败检查完整输出字节、cursor、IP 不变。四个真实语料的长度、形状、寄存器、
+位移和立即数差分均为零，libm 未支持数为 1,453，其余语料未支持集合不变。
+
+复现入口：启用 `PNO_BUILD_TESTS=ON` 和 `PNO_BUILD_ICED_DIFF=ON` 后运行 CTest；
+`research/decoder/simd/gen_emitters.py` 再生成输出无变化，并核对两份 fixed-128
+元数据。逐项正确性、性能数据和最终布局证据见
+`research/decoder/bench/scalar-fma-coverage-2026-10-23.json`。
+
+### 2026-10-23：libm 高频 VXORPD / FSUB / FDIVRP
+
+在上一轮标量浮点/FMA 已接受实现上，按频率分三步增加 VXORPD、FSUB 寄存器
+双方向、FDIVRP。每步运行 8 项 CTest、四份真实程序 iced 差分和保护路径/新增
+路径的 iced 性能对比。35 个新增 golden 用例先经 iced probe 确认；YMM 寄存器
+按公共模型归一到 XMM 编号，向量宽度另由差分验证。
+
+有界矩阵增加 VXORPD 的 W/L/vvvv/ModRM 组合及全部 x87 寄存器编码。
+共 75,264 个查询，iced 有效 73,380、INVALID 1,884；有效项中支持 56,279，
+未实现邻接形式 17,101，已支持项差异为零。INVALID 项仅计数，错误顺序和
+回滚由 golden 与 guard-page 测试检查；新指令不能被 allow-unsupported 隐藏。
+差分额外校验新操作名称和向量宽度，避免形状相同的不同操作被视为相等。
+
+Release、ASan/UBSan、pattern-auto-init 均通过 8/8；后两者分别检测内存错误和
+对旧栈值的依赖。沙箱下关闭 LeakSanitizer，不声称完成泄漏检查。
+事务套件 71 个专门案例及 3,373 对 full/probe 边界检查通过，失败比较完整输出、
+cursor 和 IP。libm 未支持数 1,453 → 973；libc/bash/ls 为 0/1/49。
+
+计时固定 CPU8，七轮交替独立进程；累计对照另使用同进程 before/after/control，
+三个输出缓冲区偏移 0/8/32。对齐诊断仅修改复制对象的 section alignment，
+不增加生产填充。全部原始样本、异常波动和代码布局证明见
+[`libm-frequency-coverage-2026-10-23.json`](../../research/decoder/bench/libm-frequency-coverage-2026-10-23.json)。
+
+### 2026-10-23：MXCSR / FSQRT / VUCOMISD 覆盖
+
+按剩余 libm 频率分三步实现 VSTMXCSR/VLDMXCSR、FSQRT、VUCOMISD，
+每步运行 8 项测试、四份真实语料 iced 差分、11 组保护流和新路径 iced 计时。
+本轮补齐 182 条实例，libm 未支持数 973 → 791；libc/bash/ls 维持 0/1/49，
+已支持语料差异全部为零。增加 23 个先由 iced probe 确认的有效用例，以及
+15 个专门保留位/截断/超长/判定顺序用例。
+
+Release、ASan/UBSan、pattern-auto-init 均通过 8/8，LeakSanitizer 因沙箱关闭。
+事务套件共 86 个专门案例、3,661 对 full/probe guard-page 检查，失败比较全部
+输出字节、cursor 和 IP。MXCSR 的既有分组预读顺序与后续受检读取顺序分别
+锁定，VUCOMISD 则验证直接分派的 ModRM 超长优先和保留 vvvv 拒绝。
+
+有界 iced 矩阵扩展至 79,360 个输入：有效 74,500、INVALID 4,860；有效项中
+支持 57,400、未实现邻接形式 17,100，已支持项差异为零。INVALID 只计数，
+不声称全面验证所有非法编码；关键非法输入另由上述事务用例断言。
+计时与累计同进程对照、代码体积及全部原始样本见
+[`libm-control-coverage-2026-10-23.json`](../../research/decoder/bench/libm-control-coverage-2026-10-23.json)。
+
+### 2026-10-23：VCMPSD / VBLENDVPD / ANDNPD 与转换
+
+按出现频率完成八个操作、11 个 form。每个功能步骤以及发射器隔离、分派表合并
+两个修正步骤均运行 8 项 CTest、四份真实语料差分、12 组保护路径和 iced 计时。
+libm 未支持实例 791 → 535，减少 256；libc/bash/ls 仍为 0/1/49，已支持指令的
+长度、形状、寄存器、位移、立即数差异均为零。
+
+新增 69 个有效 golden，先由 iced probe 确认；新增 13 个专门错误/范围案例。
+覆盖最后一个字节的 imm8、/is4、RIP 后缺少尾字节、保留 vvvv 在寻址前失败、
+15 字节边界，以及非 64 位模式 W1 合法但暂未支持的两个 VEX 整数转换。
+最终 99 个专门事务案例、4,337 对 full/probe guard-page 检查通过，失败比较
+输出全字节、cursor、IP。Release、ASan/UBSan、pattern-auto-init 均 8/8；
+沙箱下关闭 LeakSanitizer，不声称完成泄漏检查。
+
+有界矩阵 102,656 个 64 位输入：iced 有效 94,724、INVALID 7,932；有效项中
+支持 77,624、未实现邻接形式 17,100，已支持项差异为零。INVALID 仅计数。
+新增 GPR 转换同时校验操作名、向量宽度和 descriptor 整数宽度，六个故意替换
+操作名/整数宽度而保留归一化操作数的负对照均被拒绝。
+
+最终保护集扩展至 32 组，另逐项对比本轮新增操作在首次实现与最终版本的性能。
+同进程对照保留 before/after/control 三份实现，0/8/32 是输出缓冲区偏移。
+初期 VCVTSI2SD 发射器漏入旧模块的原型、修正后的布局、各次波动均保留在
+[`libm-compare-convert-2026-10-23.json`](../../research/decoder/bench/libm-compare-convert-2026-10-23.json)。
+
+### 2026-10-23：legacy 浮点五项覆盖
+
+按 33/31/30/30/27 的 libm 实例频率补齐 UNPCKLPD、SQRTSS、FRNDINT、CMPSD、
+FPATAN。五个步骤分别通过 8 项 CTest、libc/bash/ls/libm 差分、13 组保护路径
+和新增指令流的 iced 性能比较。保护集在上一轮基础上增加比较/转换混合流。
+libm 未支持实例按步骤为 535 → 502 → 471 → 441 → 411 → 384；其他三份语料
+仍为 0/1/49，已支持指令的长度、形状、寄存器、位移和立即数差异为零。
+
+新增 39 个经 iced probe 确认的有效 golden，覆盖 16/32/64 位模式、REX 扩展、
+SIB、RIP 和 15 字节有效指令；新增 17 个错误顺序案例。最终 116 个专门事务
+案例、4,782 对 full/probe guard-page 检查通过，失败检查输出全字节及 cursor/IP。
+Release、ASan/UBSan、pattern-auto-init 均 8/8；沙箱下关闭 LeakSanitizer。
+
+64 位有界矩阵扩至 107,008 个输入：iced 有效 99,076、INVALID 7,932；有效项
+支持 81,978，邻接未实现形式 17,098，差异为零。CMPSD 对寄存器与 RIP 形式
+分别枚举全部 256 个 imm8 值；x87 矩阵要求 FRNDINT、FPATAN 必须实现。
+INVALID 仍仅计数；具体 TOO_LONG/TRUNCATED 次序由专门事务用例验证。
+五个故意替换操作名、保留操作数的负对照均被拒绝，包括零显式操作数的 x87。
+
+最终累计性能集为 33 组，另比较五项新增流的初始与最终版本；同进程对照使用
+before/after/control 和 0/8/32 **输出缓冲区偏移**。原始样本、逐步差分、代码
+布局及异常复测见
+[`libm-legacy-coverage-2026-10-23.json`](../../research/decoder/bench/libm-legacy-coverage-2026-10-23.json)。
+
+### 2026-10-23：VXORPS / FSUBR / FCMOVNE / FSUB m32fp / FNCLEX
+
+五步分别通过 8 项 CTest、四份真实语料 iced 差分、14 组保护流及新增路径计时。
+保护集加入上一轮 UNPCKLPD/SQRTSS/FRNDINT/CMPSD/FPATAN 流。FSUBR 同时覆盖
+两个寄存器方向（libm 22+7 次），本轮新增覆盖 103 个实例，libm 未支持实例
+384 → 360 → 331 → 314 → 297 → 281；ls 49 → 46，libc/bash 保持 0/1。
+已支持项的长度、形状、寄存器、位移、立即数差异均为零。
+
+新增 55 个经 iced probe 确认的有效 golden、44 个错误/范围案例。有效用例覆盖
+16/32/64 位模式、VXORPS XMM/YMM、x87 寄存器顺序及 REX 扩展忽略、SIB/RIP、
+15 字节有效指令。错误用例区分分组缺 selector、受检读取超长、SIB 有无对错误
+次序的影响，并锁定七个合法邻接未实现编码返回 UNSUPPORTED。
+最终 160 个专门事务案例和 5,459 对 full/probe guard-page 检查通过；失败比较
+完整输出及 cursor/IP。Release、ASan/UBSan、pattern-auto-init 均 8/8，沙箱下
+关闭 LeakSanitizer。
+
+64 位矩阵共 112,256 个输入：iced 有效 104,324、INVALID 7,932；有效项支持
+86,315、邻接未实现形式 18,009，支持项差异为零。未支持数增加来自矩阵扩展，
+不表示真实程序覆盖倒退。INVALID 仅计数；错误次序由专门事务用例验证。
+加强 FADD/FMUL/FCMOVE 的操作名校验，避免新 form 误映射到旧操作时跳过检查；
+九个负对照覆盖双向操作名替换及 FSUB m32/m64 数据宽度混淆。
+
+最终累计性能集扩大到 34 组，另对比五项新增流初始与最终版本；14 组主要路径
+采用 before/after/control 同进程复测，0/8/32 均为输出缓冲区偏移。各步异常
+样本和复测均保留在
+[`libm-x87-coverage-2026-10-23.json`](../../research/decoder/bench/libm-x87-coverage-2026-10-23.json)。
+
+
+### 2026-10-23：FADD m32fp / MULPD / FISTP m32int / ADDPD / VADDSS
+
+五步各自通过 8 项 CTest、四份真实语料 iced 差分、15 组保护流及新增路径计时。
+保护集新增上一轮 VXORPS/FSUBR/FCMOVNE/FSUB m32fp/FNCLEX 流。libm 未支持
+实例 281 → 266 → 251 → 240 → 229 → 218，新增覆盖 63 个；ls 46 → 37，
+libc/bash 仍为 0/1。已支持项的长度、形状、寄存器、位移、立即数差异均为零。
+
+新增 46 个有效 golden，先由 iced probe 确认，覆盖三种模式、SIB/RIP、REX、
+VADDSS WIG/LIG（含非64位 W1/L1）和15字节有效指令。新增 85 个错误/范围
+案例，最终 245 个专门事务案例、6662 对 full/probe guard-page 检查通过；
+失败比较输出全字节、cursor、IP。Release、ASan/UBSan、pattern-auto-init 均8/8，
+沙箱关闭 LeakSanitizer。保留 grouped 与 flat ModRM、SIB/位移超长的原有错误次序。
+
+64 位矩阵 119,492 个输入：iced 有效 111,416、INVALID 8,076；有效项
+支持 93,335、邻接未实现形式 18,081，支持项差异为零。INVALID 仅计数。
+差分新增 expected-side gate：iced 认定为本轮操作时，即使 PNO 返回旧的
+FLD/FSTP/ANDPD/VSUBSS 形式，也必须核对操作名。16 个双向操作名、标量类型
+和内存宽度负对照全部拒绝；FADD/FISTP 单内存形式精确检查 m32fp/m32int。
+
+最终累计性能集35组，15组主要路径采用 before/after/control 同进程复测；
+0/8/32 都是输出缓冲区偏移。另对比五项新增流初始与最终版本。全部样本、
+异常复测和静态审查见
+[`libm-arithmetic-coverage-2026-10-23.json`](../../research/decoder/bench/libm-arithmetic-coverage-2026-10-23.json)。
+
+### 2026-10-24：FISTP m64int / ANDNPS / UNPCKLPS / MOVLPS store / FYL2XP1
+
+五步各自通过8项CTest、四份真实语料iced差分、16组保护流和新增流性能对比。
+保护集增加上一轮FADD/MULPD/FISTP m32int/ADDPD/VADDSS流。libm未支持实例
+218→209→200→191→182→174，共补44条；ls 37→31，libc/bash仍0/1。
+已支持项的长度、操作数形状、寄存器、位移、立即数差异全部为零。
+
+新增42个五项有效golden及6个MOVHLPS回归golden，均先经iced probe确认，
+覆盖16/32/64位、REX、SIB/RIP和15字节有效形式。201个新错误/范围案例覆盖
+MOVLPS全部64个非法寄存器编码、ModRM/SIB/位移截断与超长优先级；删除一条
+已过时的“FISTP m64未支持”断言。最终445个专门事务案例、8351对full/probe
+保护页检查通过；失败比较完整输出、cursor和IP。Release、ASan/UBSan、
+pattern-auto-init均8/8；受跟踪沙箱关闭LeakSanitizer，保留ASan/UBSan。
+
+64位编码矩阵125,192输入，iced有效116,796、INVALID 8,396；支持
+97,396，邻接未实现19,400，支持项零差异。INVALID仅计数，错误次序单独断言。
+矩阵加入DF内存组、三项SSE全ModRM/REX、0F12共享编码，并只豁免MOVLPS load。
+差分按form核对FISTP m32/m64，并精确检查MOVLPS store方向；22组先通过真实
+oracle、再替换Code的负对照全部拒绝。MOVLPS load误解码的修复前复现也已保留。
+
+累计36组性能对比；16组主要路径用before/after/control同进程复测，0/8/32均为
+**输出缓冲区偏移**。五项新增流分别比较首次实现与最终版本。原始计时、异常复测、
+代码布局及独立静态审查见
+[`libm-store-coverage-2026-10-24.json`](../../research/decoder/bench/libm-store-coverage-2026-10-24.json)。
+
+### 2026-10-24：CMPSS / FCMOVNBE / VMULPD / FSUBR m32fp / FCOMP m64fp
+
+五步各自通过8项 CTest、四份真实语料 iced 差分、22组保护流和新增流性能对比。
+保护集包含上一轮 FISTP m64int、ANDNPS、UNPCKLPS、MOVLPS store、FYL2XP1
+各自单流和合并流，以及整数、SSE、C5、RIP、SIB、混合流及此前浮点形式。
+libm 未支持实例 174→166→158→150→143→136，共新增覆盖 38 条；libc/bash/ls 未支持数
+保持0/1/31。已支持项的长度、形状、寄存器、位移、立即数差异均为零。
+
+新增 50 个有效 golden，先经 iced probe 确认；覆盖16/32/64位、REX、
+SIB/RIP、15字节指令、完整 CMPSS imm8、FCMOVNBE 八个 STi 和 VMULPD
+C4/C5、WIG、XMM/YMM。新增 314 个错误/范围用例，移除
+3 条已过时的未支持断言；最终 756 个专门事务案例、
+11,591 对 full/probe 保护页检查通过。失败比较完整输出、cursor 和 IP。
+Release、ASan/UBSan、pattern-auto-init 各 8/8、
+8/8、8/8；沙箱关闭 LeakSanitizer，保留 ASan/UBSan。
+
+64位矩阵 131,081 个输入，iced 有效 122,685、INVALID 8,396；
+支持 103,437，邻接未实现 19,248，支持项零差异。
+INVALID 仅计数，错误顺序和回滚由专门案例断言。差分核对 CMPSS 操作名与完整
+imm8、FCMOVNBE 条件、VMULPD 128/256 位宽、FSUBR m32fp 和 FCOMP m64fp
+精确形式；24 个语义负对照和
+30 个寄存器/RIP imm8 位翻转负对照均先通过原 oracle，再确认变造结果被拒绝。
+
+最终累计 42 组独立性能对比、22 组
+before/after/control 同进程配对；0/8/32 均为**输出缓冲区偏移**，输入不随参数移动。
+另比较五个新增流首次实现与最终版本，VMULPD 的真实 libm 计时样本仅为 XMM；
+YMM 由 golden 和矩阵验证。原始样本、异常复测、代码体积及布局证据见
+[`libm-cmp-coverage-2026-10-24.json`](../../research/decoder/bench/libm-cmp-coverage-2026-10-24.json)。
+
+### 2026-10-24：VMULSS / FSUB m64fp / FADD m64fp / VCOMISS / VUNPCKLPD
+
+五步各自通过8项 CTest、四份真实语料 iced 差分、28组保护流和新增流性能对比。
+保护集新增上一轮 CMPSS、FCMOVNBE、VMULPD、FSUBR m32fp、FCOMP m64fp
+各自单流与合并流，继续保护整数、SSE、C5、RIP、SIB、混合流及此前所有浮点流。
+libm 未支持实例 136→129→123→117→111→105，新增覆盖 31条；libc/bash/ls 未支持数保持0/1/31。
+已支持项的长度、形状、寄存器、位移、立即数差异均为零。
+
+新增 52个有效 golden，先由 iced probe 确认；覆盖16/32/64位、REX、
+SIB/RIP、15字节边界、VMULSS 标量宽度、VCOMISS 保留字段和 VUNPCKLPD
+XMM/YMM。新增 655个错误/范围用例，移除 3条
+已过时未支持断言；最终 1408个专门事务案例、17,971对 full/probe 保护页检查。
+失败比较完整输出、cursor 和 IP。Release、ASan/UBSan、pattern-auto-init 分别
+8/8、8/8、8/8；沙箱关闭 LeakSanitizer，保留 ASan/UBSan。
+
+64位矩阵 141,321个输入，iced 有效 131,901、INVALID 9,420；
+支持 112,797，邻接未实现 19,104，支持项零差异。
+INVALID 仅计数，错误顺序与回滚由专门案例断言。29个负对照先通过
+原 oracle，再确认变造结果被拒绝（shape_bad 29个）；具体编码、操作名、
+条件和宽度检查证据均保留，不把未实现的合法邻接形式算作差分通过。
+
+累计 48组独立性能对比，28组
+before/after/control 同进程配对；0/8/32 均为**输出缓冲区偏移**，输入不移动。
+另比较五个新增流首次实现与最终版本。VUNPCKLPD 真实 libm 流含 XMM 6条、YMM 0条，不能据此推断样本中缺失宽度的性能。
+全部原始记录、异常复测、代码体积及布局证据见
+[`libm-mul-coverage-2026-10-24.json`](../../research/decoder/bench/libm-mul-coverage-2026-10-24.json)。
+
+## 2026-10-25：VFMADD132PD / F2XM1 / MOV r8, imm8 / UNPCKHPD / FDIVR ST0, ST(i)
+
+每步8/8 CTest、四份真实语料iced差分和保护流性能对比均完成。新增51个有效golden（先iced probe）、237个错误/范围用例；最终1,645个事务用例、20,455对full/probe守护页检查通过。Release、ASan/UBSan、pattern初始化各8/8通过，生成器幂等，40个语义负向对照被正确拒绝。最终矩阵146,953个查询，其中137,533有效、9,420 INVALID；支持116,390，未覆盖邻居21,143，所有支持项长度/操作数/寄存器/位移/立即数差异为零。INVALID仅统计，错误顺序由专门事务用例断言。ASan在本环境关闭LeakSanitizer，其余ASan/UBSan检查启用。
+
+错误顺序保持既有解析规则：x87分组缺失选择字节在15字节边界仍先返回TRUNCATED；平面SSE/VEX的ModRM及MOV立即数读取保持TOO_LONG先于TRUNCATED；SIB缺失与后续位移超长顺序不变。新增F2XM1、UNPCKHPD、FDIVR在已读ModRM后、操作数解析/写入前拒绝LOCK；MOV读取imm8成功后拒绝LOCK，再写输出。失败时输出、cursor及IP完整回滚。未扩大旧x87/SSE发射器的LOCK校验范围。
+
+所有计时顺序执行并固定CPU8；独立进程7轮交替、3轮预热、每样本至少80ms目标。同进程before/after/control为9轮，0/8/32均指**输出缓冲区偏移**，输入字节不移动。每一步保护流数33/34/35/36/37，随新形式加入；最终累计54组独立对比及37组配对，异常另行复测。绝对耗时受本次机器状态影响，不能跨批次推断优化幅度。
+
+最终37组配对的after/before范围-0.86%～+1.39%；基线副本control范围-1.43%～+0.99%。关键路径：普通整数-0.02%、SSE寄存器-0.23%、C5+0.30%、RIP-0.29%、SIB+disp32-0.05%、整数/SSE/向量混合流+0.47%、慢整数混合流+0.91%。
+
+上一批保护项：vmulss-0.59%、fsub64+0.14%、fadd64+0.16%、vcomiss-0.04%、vunpcklpd+0.28%。
+
+主配对中超过1%的packed_x87、vxorps_x87和cmp_float均追加独立/配对复测；复测after/control分别为packed_x87 +0.16%/-0.10%、vxorps_x87 +1.18%/+1.30%、cmp_float +0.97%/+0.92%，残余变化与基线副本偏差相近。
+
+慢整数首版独立/配对约+9–11%的退化已消除。最终独立对比+0.54%，主配对+0.91%（control +0.35%）；方向互换后旧版相对新版仍为+0.63%（control +0.55%），相同新版的A/A为+0.10%（control +0.14%）。这些结果不支持把残余差异稳定归因于新版；位置/布局和运行波动有影响，但不能据此宣称绝对零退化。保护流未发现稳定的版本退化证据。
+
+[完整性能和验证报告](../../research/decoder/bench/libm-next-coverage-2026-10-25.json)。
+
+## 2026-10-25：FCMOVNU / FPREM / FYL2X / VUCOMISS / FNSTSW m16
+
+每步8/8 CTest、四份真实语料iced差分和保护流性能对比均完成。新增58个有效golden及105个错误用例均先用iced probe核对，移除被新支持形式取代的旧UNSUPPORTED断言。Release、ASan/UBSan、pattern初始化各8/8通过，生成器幂等，51个语义负向对照被正确拒绝。
+
+最终矩阵149,577个查询，139,061有效、10,516 INVALID；结果：`checked=139061  len_ok=117640  len_bad=0  shape_bad=0  reg_bad=0  disp_bad=0  imm_bad=0  unsup=21421  invalid=0  trunc=0  error=0`。INVALID仅统计，错误顺序由事务用例断言，包括group selector在15字节边界缺失、flat ModRM的TOO_LONG优先、SIB/位移错误顺序、reserved-vvvv先于内存读取及LOCK拒绝。逐字节守护页检查同时验证full/probe结果、输出、cursor和IP失败回滚。ASan只关闭本环境不适用的LeakSanitizer。
+
+```text
+[PASS] transaction_operands         (1744 cases)
+[PASS] vector guarded boundaries: 21640 full/probe pairs
+```
+
+独立计时固定CPU8，每组7轮交错、3次预热；同进程before/after/control配对9轮，输出缓冲区偏移0/8/32字节，输入字节位置不变。control为原始基线副本。C5回退的偏移同样指输出缓冲区相对64字节对齐地址的偏移，不能解释为输入偏移。新增指令计时重复真实libm实例，不代表所有寻址/前缀组合的性能。
+
+最终59组原始基线/最终版本独立计时及同进程配对均完成。主配对after/before范围-1.11%～+1.30%，基线副本control范围-1.43%～+1.78%。关键路径：普通整数-0.76%、SSE寄存器-0.66%、C5 -0.20%、RIP +0.12%、VEX内存+0.04%、SIB+disp32 -0.17%、整数/SSE/向量混合流-0.75%、慢整数-0.38%、BMI约0.00%。上一批保护项VFMADD132PD +0.07%、F2XM1约0.00%、MOV r8,imm8 -0.01%、UNPCKHPD -0.21%、FDIVR -0.02%。
+
+VCOMISS是主配对唯一超过+1%的项目：after +1.30%、control +1.78%；追加独立复测+1.4%，配对复测+0.49%、control +2.04%。交换版本位置后，旧版相对新版仍慢+0.23%（control +1.26%）；相同新版A/A为-0.22%（control -0.12%）。这些结果显示位置/布局和运行波动影响，未发现稳定归因于新版的退化证据，不能宣称所有布局下绝对零退化。
+
+前四步只新增表项，现有发射器复用；最终仅新增FNSTSW内存发射器。现有函数地址和大小保持不变，机器码变化限于四个函数中的form编号、数量上限及相应表偏移，没有增加公共入口指令或移动后续向量代码。所有逐步超2%的独立计时异常均追加复测和配对检查，详细原始样本保存在JSON。
+
+[完整性能和验证报告](../../research/decoder/bench/libm-status-coverage-2026-10-25.json)。
+
+## 2026-10-25：FXTRACT / FLDLN2 / FFREEP / MAXSD / VMOVDDUP
+
+每步8/8 CTest、四份真实语料iced差分和保护流性能对比均完成。新增62个有效golden及203个错误用例均先用iced probe核对，移除被新支持形式取代的旧UNSUPPORTED断言。Release、ASan/UBSan、pattern初始化各8/8通过，生成器幂等，67个语义负向对照被正确拒绝。
+
+最终矩阵152,906个查询，141,366有效、11,540 INVALID；结果：`checked=141366  len_ok=119955  len_bad=0  shape_bad=0  reg_bad=0  disp_bad=0  imm_bad=0  unsup=21411  invalid=0  trunc=0  error=0`。INVALID仅统计，错误顺序由事务用例断言，包括group selector在15字节边界缺失、flat ModRM的TOO_LONG优先、SIB/位移错误顺序、reserved-vvvv先于内存读取及LOCK拒绝。逐字节守护页检查同时验证full/probe结果、输出、cursor和IP失败回滚。ASan只关闭本环境不适用的LeakSanitizer。
+
+```text
+[PASS] transaction_operands         (1946 cases)
+[PASS] vector guarded boundaries: 23848 full/probe pairs
+```
+
+独立计时固定CPU8，每组7轮交错、3次预热；同进程before/after/control配对9轮，输出缓冲区偏移0/8/32字节，输入字节位置不变。control为原始基线副本。C5回退的偏移同样指输出缓冲区相对64字节对齐地址的偏移，不能解释为输入偏移。新增指令计时重复真实libm实例，不代表所有寻址/前缀组合的性能。
+
+最终64组原始基线/最终版本独立计时及同进程配对均完成。主配对after/before范围-0.83%～+0.40%，基线副本control范围-0.83%～+1.52%。关键路径：普通整数-0.01%、整数混合流+0.09%、SSE寄存器-0.66%、C5约0.00%、RIP -0.09%、VEX内存-0.10%、SIB+disp32 -0.21%、整数/SSE/向量混合流+0.40%、慢整数+0.06%、BMI +0.06%。
+
+上一批保护项FCMOVNU -0.05%、FPREM约0.00%、FYL2X +0.06%、VUCOMISS -0.05%、FNSTSW m16 +0.04%。未发现稳定的版本退化证据，但不能据此承诺所有布局下绝对零退化。
+
+累计独立首轮异常为scalar_mix +4.92%、无基址SIB +6.50%、MOV r8,imm8 +2.67%；额外独立复测分别为-0.3%、-1.6%、-6.9%，追加配对分别为-0.38%、-0.11%、+0.02%（control -0.44%、-0.05%、+0.07%），未复现首轮变慢。负值不作为本轮提速结论，保留原始波动样本。每个步骤独立计时超过+2%的异常也均追加独立复测和同进程配对。
+
+现有函数地址和大小保持不变，四个已有函数的机器码变化仅为form编号、数量上限和对应表偏移常量，没有增加公共入口指令或移动后续向量代码。新增FFREEP发射器隔离在扩展段；其余四项复用现有发射器。
+
+[完整性能和验证报告](../../research/decoder/bench/libm-extract-coverage-2026-10-25.json)。
+
+## 2026-10-25：VFMADD213PD / VCVTPD2PS / VEXTRACTPS / FCMOVBE / FLDL2E
+
+每步8/8 CTest、四份真实语料iced差分和保护流性能对比均完成。新增75个有效golden及281个错误用例均先用iced probe核对，移除被新支持形式取代的旧UNSUPPORTED断言。Release、ASan/UBSan、pattern初始化各8/8通过，生成器幂等，83个语义负向对照被正确拒绝。
+
+最终矩阵162,122个查询，148,022有效、14,100 INVALID；结果：`checked=148022  len_ok=124572  len_bad=0  shape_bad=0  reg_bad=0  disp_bad=0  imm_bad=0  unsup=23450  invalid=0  trunc=0  error=0`。INVALID仅统计，错误顺序由事务用例断言，包括group selector在15字节边界缺失、flat ModRM的TOO_LONG优先、SIB/位移错误顺序、reserved-vvvv先于内存读取及LOCK拒绝。逐字节守护页检查同时验证full/probe结果、输出、cursor和IP失败回滚。ASan只关闭本环境不适用的LeakSanitizer。
+
+```text
+[PASS] transaction_operands         (2226 cases)
+[PASS] vector guarded boundaries: 27049 full/probe pairs
+```
+
+独立计时固定CPU8，每组7轮交错、3次预热；同进程before/after/control配对9轮，输出缓冲区偏移0/8/32字节，输入字节位置不变。control为原始基线副本。C5回退的偏移同样指输出缓冲区相对64字节对齐地址的偏移，不能解释为输入偏移。新增指令计时重复真实libm实例，不代表所有寻址/前缀组合的性能。
+
+最终版本与本轮原始基线比较，69条保护流的同进程before/after/control配对中，after中位变化范围为−1.94%至+0.48%，未观察到可复现的保护路径退化。上一批FXTRACT、FLDLN2、FFREEP、MAXSD、VMOVDDUP的配对变化依次为−0.05%、+0.03%、+0.19%、−0.04%、+0.04%。逐项独立计时中的异常均进行了独立重测及基线副本配对；最终独立计时超过+2%的SSE内存、整数/向量内存混合流、FDIVR、FXTRACT、FLDLN2另行复查，独立重测分别为+1.3%、+1.9%、+0.8%、−3.0%、+1.3%，配对复查分别为−0.06%、−0.05%、−0.20%、+0.04%、−0.04%。独立进程仍有布局/运行波动，不能据单轮数值宣称严格零退化。
+
+已有函数的地址、大小及静态指令条数均保持不变。VEXTRACTPS新增1434字节扩展发射器，使.rodata起址后移4096字节；23个已有函数的字节变化仅包含142处RIP相对数据寻址位移和4处form/数量常量，没有新增旧路径指令或栈访问。.text增量0字节，.pno_decode_ext增量1434字节，.rodata增量304字节。新增指令真实libm实例的PNO/iced中位耗时比约1.33×、1.29×、1.35×、2.51×、2.75×，本轮补齐能力，并未消除新路径与iced的性能差距。
+
+[完整性能和验证报告](../../research/decoder/bench/libm-convert-coverage-2026-10-25.json)。
+
+## 2026-10-28：普通整数与混合流退化修复
+
+根因包含公共出口的额外控制流和明显的布局敏感性。SSE vec_width正确性修复把form范围判断放到所有快速路径的提交出口，普通ALU也执行；硬件计数器中ALU分支数由22增到24。最终ALU指令数约136→133、分支24→22、周期24.3→20.6；整数混合流分支28.0→26.7、SSE寄存器分支35.0→33.7，回到旧基线水平。MOVD/MOVQ两种源代码写法生成的.text与.pno_decode_ext完全相同，不能解释退化。仅将原有代码链接位置移动16字节，ALU两轮独立计时分别快14.3%和16.7%；移动64字节基本不变。纯布局效应不可忽略，不能将所有周期差异归于新增指令，也不能把不同实验的百分比相加分摊。
+
+先尝试在解析时准备局部宽度，整数获益但SSE相对旧基线仍慢约1–1.7%，没有保留该方案。最终把整数、SSE、VZERO的宽度写入分成成功出口，仍共享头部提交；分别写0、128、256，不将宽度变量跨解析过程保活，不再在普通整数出口比较form。所有出口都在可失败读取完成后执行，未改动错误判定与事务回滚逻辑，也没有新增填充或对齐要求。
+
+相对本轮修改前版本，最终方案的配对中ALU快7.6%、整数混合流快5.2%、SSE寄存器快2.6%、整数/SSE/向量混合流快2.2%、整数/向量混合流快3.4%。相对10月25日退化前基线，两种链接顺序下ALU变化−0.27%/−3.11%，整数混合流+0.01%/+0.14%，SSE寄存器−0.76%/−0.18%；两条向量混合流均恢复到约±1%内。C5/RIP/SIB换序复查分别+0.38%/+0.56%/+0.65%，未观察到此前量级的稳定退化。MAXSD和EVEX掩码首轮配对异常在换序后分别−2.65%/−0.03%，仍保留原始样本，不宣称每种布局绝对零退化。
+
+最近新增的VFMADD213PD、VCVTPD2PS、VEXTRACTPS、FCMOVBE、FLDL2E包含在74条保护流中。另对PEXTRW、PCMPGTW、PCMPGTD与本轮修改前版本单独比较：配对约+0.43%（同源control +1.62%）、−4.25%、−4.27%。主代码段减少752字节，扩展段与.rodata不变，form/发射器数量不变。
+
+每个源代码实验都跑8项Release测试、四份真实语料iced差分及iced性能对比。最终ASan/UBSan、pattern初始化各8项通过；保留2226个事务用例和27116组守护页full/probe检查，83个语义负向对照通过。新增15条连续解码元数据用例，经iced probe核对编码，验证SSE/整数/VZERO交替复用输出时宽度不会残留。真实语料未支持数libc/bash/ls/libm为0/0/3/33，无长度、语义、寄存器、位移、立即数差异。
+
+性能固定CPU8并串行运行；独立计时每组7轮交错、3轮预热；配对9轮，含字节相同的基线副本control，额外交换库链接顺序。配对offset 0/8/32始终表示输出缓冲区相对64字节对齐地址的偏移，C5同理，输入位置不变。硬件计数以整个基准进程计数除以实际解码条数（含预热/首次计数），包含基准循环及少量进程开销；用于同语料差异，不等于独立解码函数的绝对指令数。
+
+[完整实验与验证报告](../../research/decoder/bench/alu-width-optimization-2026-10-28.json)。
+
+## 2026-10-28：FDIVR ST(i), ST0 / FLDLG2 / FDIV m64fp / MINSD / MAXSS
+
+每一步8/8 Release测试、四份真实语料iced差分及性能对比通过。新增61个有效golden和106个错误用例，均先经iced probe核对；包含操作数方向、内存宽度、LOCK先于寻址、x87 selector缺失、TOO_LONG/TRUNCATED边界顺序与失败回滚。最终ASan/UBSan和pattern初始化各8/8，生成器幂等；93个操作/宽度语义负向对照全部被拒绝。ASan只关闭当前环境不适用的LeakSanitizer。
+
+矩阵164,682个查询，150,582有效、14,100 INVALID，结果：`checked=150582  len_ok=127213  len_bad=0  shape_bad=0  reg_bad=0  disp_bad=0  imm_bad=0  unsup=23369  invalid=0  trunc=0  error=0`。INVALID行仅统计，错误优先级由事务用例验证。
+
+```text
+[PASS] transaction_operands         (2330 cases)
+[PASS] vector guarded boundaries: 28331 full/probe pairs
+```
+
+计时固定CPU8、串行运行，独立进程7轮交错并预热；配对9轮，包含原基线的同源control。输出缓冲区偏移0/8/32指相对64字节对齐存储的偏移，输入位置不变，C5也使用相同含义。新增指令性能仅重复真实libm实例，不代表全部支持编码的速度。
+
+最终以刚修复整数/混合流的原始快照为基线，对77条既有保护流进行独立进程PNO/iced对比，并对14条关键路径及7条独立计时异常路径进行同进程before/after/control复核。21条配对结果中位变化为−1.17%～+0.89%：ALU +0.04%，普通整数混合流−1.17%，SSE寄存器+0.81%，C5内存+0.06%，RIP立即数−0.42%，VEX内存−0.02%，SIB+disp32 −0.23%，EVEX内存+0.06%，整数/SSE/向量混合流+0.53%，整数/向量混合流+0.23%。这些测量未发现可重复的明显退化；不把亚百分比变化解释为确定的性能收益或损失。
+
+独立进程计时中7条路径曾慢2.14%～13.50%，复核配对均回落至−0.30%～+0.89%。各步骤同样做异常复核：FDIV m64阶段simd_imm首次配对+2.27%，复测+0.63%；MAXSS阶段混合流首次+1.09%，复测+0.77%，同源control也为+0.73%。因此保留这些原始异常及复核数据，不按单轮结果认定回归。主机绝对耗时波动较大，新增五项的PNO/iced差距仍约1.61～2.69倍，此次是覆盖补齐，未解决这些路径的性能差距。
+
+静态比较确认所有既有函数的地址、大小和指令数量保持不变；公共入口、旧向量发射器及PEXTRW h82机器码逐字节一致。四个既有辅助函数仅因新增5个form而改变边界/ID立即数和对应表项引用位移，没有为已有路径增加指令。新增反向FDIVR代码位于独立扩展段。错误判定顺序和失败回滚由逐步事务测试及最终2330个事务用例、28331对受保护边界测试验证；性能结论只适用于本次语料、机器和测量范围。
+
+[完整报告](../../research/decoder/bench/libm-div-minmax-coverage-2026-10-28.json)。
+
+## 2026-11-04：CVTDQ2PD / CVTTPD2DQ / CVTPD2PS / VPERMILPD / VUNPCKHPD
+
+五个阶段分别通过8/8 Release测试、四份真实程序语料的严格iced差分以及PNO/iced性能比较。新增53个先经iced probe核对的有效golden、177个错误用例；覆盖LOCK/保留vvvv先于寻址、缺失ModRM/SIB/位移/立即数、15字节边界TOO_LONG/TRUNCATED判定顺序、输出/cursor失败回滚。矩阵覆盖全部ModRM及W/L/vvvv组合，VPERMILPD额外检查256种立即数的XMM/YMM寄存器和RIP形式。
+
+最终ASan/UBSan与pattern初始化各8/8，生成器可幂等重建；105个篡改操作或数据/向量宽度的语义负向对照全部被拒绝。ASan关闭当前环境不适用的LeakSanitizer。矩阵175,690次查询，160,054有效，15,636 INVALID；INVALID行只统计，判定顺序由事务测试验证。
+
+```text
+[PASS] transaction_operands         (2506 cases)
+[PASS] vector guarded boundaries: 30374 full/probe pairs
+checked=160054  len_ok=136685  len_bad=0  shape_bad=0  reg_bad=0  disp_bad=0  imm_bad=0  unsup=23369  invalid=0  trunc=0  error=0
+```
+
+性能固定CPU8串行运行：独立进程7轮交错、3次预热、至少80ms目标；异常使用9轮同进程before/after/control复核。配对输出缓冲区偏移0/8/32均相对64字节对齐存储，输入位置不变，C5含义相同。新增指令计时重复各自2条真实libm实例。
+
+每一步分别对82、83、84、85、86条既有保护流进行PNO/iced对比，并将新补齐形式加入后续保护集；独立计时异常经同进程配对复核。CVTPD2PS阶段FMA213PD首次配对+1.15%，复测+0.16%（同源control +0.07%）；VUNPCKHPD阶段ALU独立复测+2.9%，配对−0.30%（control −0.38%），未重现退化。
+
+最终版本相对本轮起始基线再次对比82条保护流，并对19条关键路径和额外异常流进行共23条同进程配对复核。最终配对中位变化为-2.33%～+0.56%：ALU −1.15%，整数混合流−2.33%，SSE寄存器+0.10%，C5内存−0.01%，RIP立即数−0.75%，VEX内存−0.10%，SIB+disp32 +0.52%（control +0.79%），EVEX内存+0.41%（control +0.27%），整数/SSE/向量混合流+0.27%，整数/向量混合流+0.02%。上一批FDIVR反向形式、FLDLG2、FDIV m64fp、MINSD、MAXSS均参与最终配对，未发现稳定退化。
+
+最终独立计时中6条流曾出现2.64%～12.36%的变慢，交错复测及配对后均回到基线附近；原始结果和复测数据一并保留。配对中的负向变化不作为确定优化收益，本轮目标为覆盖补齐。新增五项实际libm实例的PNO/iced耗时比约1.14～1.94倍，尚有性能差距。
+
+反汇编确认全部既有函数地址、大小和指令数量保持不变；差异为142处RIP相对表引用位移、四处form编号或边界立即数，没有新增旧路径指令。新VPERMILPD发射器位于扩展段，前三项转换与VUNPCKHPD复用既有实现。错误顺序和失败回滚由逐步事务测试及最终2506个事务用例、30374对受保护边界测试验证。
+
+[完整报告](../../research/decoder/bench/libm-packed-coverage-2026-11-04.json)。
+
+## 2026-11-04：FDIVR m32/m64 / FLDL2T / FUCOMPP / FPREM1
+
+五个阶段分别通过8/8 Release测试、四份真实程序语料的严格iced差分以及PNO/iced性能比较。新增35个先经iced probe核对的有效golden、75个错误用例；覆盖LOCK先于寻址、缺失selector/SIB/位移、15字节边界TOO_LONG/TRUNCATED判定顺序、输出/cursor失败回滚。矩阵保留既有向量W/L/vvvv/ModRM组合，并覆盖所有x87寄存器selector及相关内存组；新增无操作数形式均要求被完整支持。
+
+最终ASan/UBSan与pattern初始化各8/8，生成器可幂等重建；115个篡改操作或数据/向量宽度的语义负向对照全部被拒绝。ASan关闭当前环境不适用的LeakSanitizer。矩阵175,690次查询，160,054有效，15,636 INVALID；INVALID行只统计，判定顺序由事务测试验证。
+
+```text
+[PASS] transaction_operands         (2581 cases)
+[PASS] vector guarded boundaries: 31152 full/probe pairs
+checked=160054  len_ok=136832  len_bad=0  shape_bad=0  reg_bad=0  disp_bad=0  imm_bad=0  unsup=23222  invalid=0  trunc=0  error=0
+```
+
+性能固定CPU8串行运行：独立进程7轮交错、3次预热、至少80ms目标；异常使用9轮同进程before/after/control复核。配对输出缓冲区偏移0/8/32均相对64字节对齐存储，输入位置不变，C5含义相同。新增指令计时重复各自1条真实libm实例。
+
+每一步分别对87、88、89、90、91条既有保护流进行PNO/iced对比，并把新补齐形式纳入后续保护集。FDIVR m32阶段标量FMA首次配对+1.25%，复测+0.59%（同源control −0.01%）；其他独立进程异常均经交错计时和配对复核，未发现稳定退化。
+
+分层微基准首先测得FLDL2T完整API约15.37ns、预解码vector入口7.62ns、发射器+头部写回3.21ns；FDIVR RIP内存形式分别约20.92/12.07/8.39ns。复测相同基线分别为13.77/7.10/3.11ns与18.73/10.54/7.97ns，说明绝对耗时存在环境波动。这些实验每次重置单条解码状态，只用于定位入口和分派范围，收益判断以真实流的配对计时为准。
+
+尝试并撤回两种专用入口：第一种保留原通用体，新增512B扩展段的x87分派，虽然部分x87流加速，但字符串流重复配对稳定变慢5.35%/6.44%（control +0.10%/+0.35%），因此不保留。第二种改为共享legacy单字节入口，增加752B，正确性通过；16条目标流及7条同进程配对中，新增x87多数改善仅0.49%～0.88%，FPREM1与一条字符串流有反向波动，收益不足以支持代码增长，也不保留。最终仅保留五项复用已有发射器的指令覆盖和连续流回归测试。
+
+最终版本对本轮起始基线再次跑完87条保护流，并对关键路径及独立计时异常做26条同进程配对。配对中位变化范围-2.62%～+0.62%，各路径的原始结果与control均保存在报告中；整数、混合流、SSE、C5、RIP、SIB及上一批转换/重排路径未发现稳定退化。不把小幅负向变化解释为确定性能优化。新增五项实际libm实例仍约为iced耗时的2.48～2.80倍，性能差距主要仍在公共入口、分派和结果提交链路。
+
+代码体积相对基线：.text +0B、.pno_decode_ext +0B、.rodata +232B，.data.rel.ro不变。所有既有函数地址、大小和指令数量保持不变；机器码差异仅三处表引用位移、四处form编号或边界常量。两种入口原型的源码改动已撤回。连续流测试扩为20条指令，验证带掩码EVEX→x87→SSE→x87内存→整数时的宽度、掩码、清零属性及full/probe一致性。最终2581个事务用例、31152对边界测试、115个语义负向对照通过，错误顺序和失败回滚正确。
+
+[完整报告](../../research/decoder/bench/libm-x87-tail-coverage-2026-11-04.json)。
+
+## 2026-11-04：FCOMPP / CVTSD2SI / ADDPS / MINSS / CVTSS2SI
+
+五个阶段分别通过8/8 Release测试、四份真实程序语料的严格iced差分以及PNO/iced性能比较。新增73个先经iced probe核对的有效golden、333个错误用例；覆盖LOCK先于寻址、缺失selector/ModRM/SIB/位移、15字节边界TOO_LONG/TRUNCATED判定顺序、输出/cursor失败回滚。矩阵新增四项SSE编码的全部ModRM与五种REX组合，验证GPR宽度、WIG和扩展字段，并保留此前x87、向量W/L/vvvv及立即数覆盖；组合前缀的两种顺序、REX.W与三种模式另有golden和事务用例。
+
+最终ASan/UBSan与pattern初始化各8/8，生成器可幂等重建；133个篡改操作或数据/向量宽度的语义负向对照全部被拒绝。ASan关闭当前环境不适用的LeakSanitizer。矩阵180,810次查询，165,174有效，15,636 INVALID；INVALID行只统计，判定顺序由事务测试验证。
+
+```text
+[PASS] transaction_operands         (2914 cases)
+[PASS] vector guarded boundaries: 34838 full/probe pairs
+checked=165174  len_ok=141953  len_bad=0  shape_bad=0  reg_bad=0  disp_bad=0  imm_bad=0  unsup=23221  invalid=0  trunc=0  error=0
+```
+
+性能固定CPU8串行运行：独立进程7轮交错、3次预热、至少80ms目标；异常使用9轮同进程before/after/control复核。配对输出缓冲区偏移0/8/32均相对64字节对齐存储，输入位置不变，C5含义相同。新增指令计时重复各自1条真实libm实例；转换计时样本均为实际出现的r64形式，r32本轮未单独计时。
+
+每一步分别对94、95、96、97、98条既有保护流进行PNO/iced对比，把新补齐形式纳入后续保护集。CVTSD2SI阶段旧SSE内存样本独立复测+2.2%，配对回到+0.19%（同源control +0.02%）；其他独立计时异常均复核，未发现稳定退化。
+
+最终版相对本轮起始基线再次跑完94条保护流，关键路径及异常流共37条同进程配对，中位变化范围-3.01%～+0.89%。ALU −0.27%，整数混合流−3.01%，SSE寄存器+0.33%，C5内存−0.32%，RIP立即数−0.41%，VEX内存+0.02%，SIB+disp32 −0.08%。SIB无基址独立计时+3.3%，配对+0.23%（control +0.27%），未重现退化。上一批FDIVR m32、FLDL2T、FDIVR m64、FUCOMPP、FPREM1均纳入最终配对，未发现稳定退化；W1旧SSE保护流+0.09%，旧CET分组−0.54%。这些小幅或负向变化不作为确定性能优化收益，全部原始结果与control一并保留。
+
+代码仅新增一份受校验GPR/VEC发射器及必要的0F 2D组合前缀选择：.text +112B（含对齐），.pno_decode_ext +1086B（含对齐），合计1198B；.rodata +1304B、.data.rel.ro +8B，合计只读数据1312B。只有pno_vec_try_legacy_0f本体增大106B，其他既有函数大小和指令数量不变；后续向量代码地址随之移动，因此用性能门禁验证布局影响。三份W1 ModRM组共享原WIG组，避免864B复制，原组号和原selector绑定不变，DE组仅新增FCOMPP槽位。
+
+新增五项真实libm实例的PNO/iced耗时比约1.61～2.55倍：FCOMPP仍有较大的公共入口开销；转换、ADDPS、MINSS也尚未追平iced。转换性能样本为真实出现的r64编码，r32与组合前缀由正确性及边界用例覆盖。133个语义负向对照检查比较/转换身份、截断区别、源精度和GPR宽度，均被拒绝。最终2914个事务用例、34838对受保护边界测试通过，错误顺序和失败回滚保持正确。
+
+[完整报告](../../research/decoder/bench/libm-round-min-coverage-2026-11-04.json)。
+
+## 2026-11-04：FSUBR m64fp / MOVUPD / VDIVSS
+
+三个指令阶段及前缀分支精简阶段分别通过 8/8 Release 测试和四份真实程序的严格 iced 差分。新增 77 个先经 iced probe 核对的有效 golden、245 个错误用例，其中组合前缀额外覆盖 32 个有效用例、80 个 LOCK 边界用例；删除 4 个已失效的“未支持”断言。覆盖缺少 ModRM/SIB/位移、15 字节 TOO_LONG/TRUNCATED 顺序、LOCK 先于寻址以及 cursor/完整输出失败回滚。
+
+矩阵扩展 MOVUPD 两个方向的所有 ModRM/REX 组合，以及 VDIVSS 的 W/L/vvvv/ModRM 组合，并保留既有转换、浮点和 x87 覆盖。共 187,466 次查询、171,830 有效、15,636 INVALID；该广域矩阵允许尚未实现的其他有效形式，所有已覆盖形式严格差分为零；INVALID 行只统计，错误顺序由事务测试验证。
+
+最终 ASan/UBSan 与 pattern 初始化各 8/8，生成器幂等，144 个语义篡改负向对照全部被拒绝。ASan 关闭当前环境不适用的 LeakSanitizer。
+
+```text
+[PASS] transaction_operands         (3155 cases)
+[PASS] vector guarded boundaries: 37473 full/probe pairs
+checked=171830  len_ok=148681  len_bad=0  shape_bad=0  reg_bad=0  disp_bad=0  imm_bad=0  unsup=23149  invalid=0  trunc=0  error=0
+```
+
+正式性能测试固定 CPU8 串行运行：独立进程 7 轮交错、3 次预热、以 80ms 为目标（重复次数上限 1000）；异常用 9 轮同进程 before/after/control 复核。配对输出缓冲区偏移 0/8/32 均相对 64 字节对齐存储，输入位置不变，C5 回退测试的偏移也指输出。三个阶段分别保护 99/100/102 条既有流，最终相对原始基线保护 99 条。前缀精简的首轮探索使用 CPU0，正式接受依据为随后 CPU8 的重测和最终累计比较。 新指令正式计时各自重复 1 条实际 libm 实例；MOVUPD 实际只有加载，存储另用经 iced 核对的寄存器、SIB disp8/disp32、RIP disp32 四种合成形式单独计时。
+
+首版 VDIVSS 阶段将 MOVUPD 前缀修正放进公共前缀准备，导致部分转换和 CET 分组约 3% 的退化。两个前置分支候选仍有可重复退化，均未接受；最终保留既有前缀准备，将 0F 10/11 的修正放到 map/标量优先级判断之后，legacy 入口函数相对原始基线只增长 72 B。
+
+最终相对本轮原始基线完成 99 条独立进程保护流及 39 条同进程配对复核。最初超过 1% 的 FLDLG2、CVTPD2PS 第二次确认分别为 +0.01%、+0.79%；FCOMP m64 与 FDIVR m64 的独立计时异常在配对中收敛到 +0.11%、+0.22%。39 条最终配对中位比变化范围为 −1.03%～+0.79%，未发现可重复超过 1% 的退化。控制副本也有布局/测量波动，微小负变化不作为确定加速。
+
+| 保护流 | 相对原始基线耗时变化 |
+|---|---:|
+| 普通整数 ALU | +0.20% |
+| 整数混合 | -0.35% |
+| SSE 寄存器 | -0.31% |
+| C5 内存 | -0.54% |
+| RIP 立即数 | -0.31% |
+| VEX SIB disp32 | -0.19% |
+| EVEX 内存 | -0.43% |
+| 整数/SSE/VEX/EVEX 混合 | -0.55% |
+| 旧 F3+W1 分组 | +0.53% |
+| CVTTPD2DQ | +0.19% |
+| CVTPD2PS | +0.79% |
+
+新增三个 libm 实例的最终 PNO/iced 耗时比分别为 FSUBR m64fp 2.92×、MOVUPD 加载 2.16×、VDIVSS 1.33×；MOVUPD 合成存储为 2.21×。本轮补齐覆盖并守住已有路径，尚未消除新形式的性能差距。
+
+[完整报告](../../research/decoder/bench/libm-subr-mov-div-coverage-2026-11-04.json)。
+
+
+## MOVAPS 结果合并写入回归门禁
+
+`vec_transaction_test.c` 的 `movaps_commit` 用 4,352 个先由 `iced_check probe`
+确认的组合，覆盖 `0F 28`/`0F 29` 两个方向、无 REX/全部 16 种 REX、全部
+ModRM.reg 编号、七类内存寻址和一类寄存器控制形式，以及普通长度/CS 前缀补齐至 15 字节的
+指令边界。寻址包括基址、SIB、有/无索引、有/无基址、disp8、disp32、RIP
+相对和正负位移；REX.W 忽略以及 R/X/B 扩展均按独立期望检查。
+
+这些用例同时进入现有受保护页边界检查：逐字节截断时 full/probe 返回值一致，
+失败时 cursor、IP 和完整输出不变，输出两侧哨兵保持完整。本轮总计 90,094 对
+full/probe 边界检查，Release 和 ASan/UBSan 各 8/8 通过。
+
+附加实验对 27,029,376 个输入核对冻结基线的语义、错误分类和失败回滚，并对
+11,968 个 MOVAPS 编码做严格 iced 差分。前者还覆盖 16/32/64 位模式、重复/冲突
+前缀、相邻 `0F` 操作码及全部截断点。两层检查分别用于保证错误顺序不变和独立
+核对正确编码；不把基线等价性当作 iced 正确性的替代。
+
+性能门禁包含普通整数、SSE、C5、RIP、SIB、混合流、八类 F2、x87 和拆分后的
+MOVAPS 寄存器/内存加载控制流。方法、剩余布局敏感性和全部结果见
+[MOVAPS 优化报告](../../research/decoder/bench/movaps-store-optimization-2026-11-05.json)。
+
+## x87 m80 结果写入回归门禁
+
+`vec_transaction_test.c` 的 `x87_m80_commit` 增加 1,216 个先由
+`iced_check probe` 核对的组合，覆盖 `DB /5` FLD m80fp、`DB /7` FSTP m80fp、
+16/32/64 位模式、地址大小覆盖、FS/CS 前缀、全部 REX 位、八类寻址形状及
+补齐到 15 字节的指令。每个组合同时检查逐字节截断、full/probe 一致性、
+cursor/IP/完整输出失败回滚及边界哨兵；总计 101,380 对受保护页边界检查。
+
+附加检查用 24,026,112 个跨模式、重复/冲突前缀、D8–DF 相邻操作码、
+ModRM/SIB 和截断输入，与冻结 MOVAPS 基线核对有效语义、错误分类和完整
+失败回滚。另用 14,688 个目标编码做独立 iced 严格差分，全部支持且无差异。
+基线等价性用于保护错误顺序，独立 oracle 用于核对目标编码的语义。
+
+块写入的结构偏移和 NONE 标签由编译期断言保护；选择表断言保证 m80 专用
+发射器只进入 legacy DB 内存组，寄存器提交标记只出现在寄存器选择项。专用
+发射器处理 16/32/64 位代码模式及地址大小覆盖；共用入口和头部写入保持原样。
+发射器指针表的附加项由生成器输出，编译期断言保护其编号与表长。
+最终 Release、ASan/UBSan 各 8/8 通过，libc/bash/ls/libm 的固定严格差分
+与基线一致（ls 保留原有三条未支持）。
+
+[性能实验、保护流和最终验证记录](../../research/decoder/bench/x87-m80-optimization-2026-11-05.json)。
+
+## MOVDQA / SSE 内存操作数写入回归门禁
+
+`vec_transaction_test.c` 的 `sse2_mem_commit` 增加 78,336 个先经
+`iced_check probe` 核对的组合，覆盖既有 `66` 快速表的全部 36 个操作码、
+两个操作数方向、无 REX/全部 16 种 REX、全部 ModRM.reg、七类内存寻址和
+寄存器控制形式，以及 CS 前缀补齐到 15 字节的边界。MOVAPS 门禁复用为
+`check_sse_move_commits`，另加 4,352 个独立 iced 核对的 MOVUPS 加载/存储组合。
+
+最终共有 1,114,868 对 full/probe 受保护页边界检查，逐字节截断时检查错误、
+cursor/IP/完整输出回滚及两侧哨兵。82,688 个目标编码的严格 iced 差分无差异，
+全部支持。附加基线等价性检查覆盖 129,140,352 个输入：16/32/64 位模式、
+重复/冲突前缀、REX、43 个目标/相邻 `0F` 操作码、ModRM/SIB 和全部截断点；
+有效语义、错误分类和失败回滚哈希均与冻结 x87 m80 基线一致。
+
+修改限定在成功解析并完成 RIP 修正后的内存操作数写入，保留公共事务规则和
+寄存器分支。SSE2 的组合存储由字段偏移断言保护，使用 `memcpy` 兼容八字节
+对齐的输出。Release 与 ASan/UBSan 各 8/8 通过，libc/bash/ls/libm 固定严格
+差分与基线一致，ls 保留原有三条未支持。最终重建代码/数据段在相同地址逐字节
+匹配正式计时版本。
+
+性能检查扫描 111 条保护流，对 54 条重点/异常流做配对，并以独立生产布局、
+另一颗核心及无改动/反向链接复核异常。所有 0/8/32 字节偏移均指**输出缓冲区**，
+包括 C5，输入位置不变。目标路径收益及剩余整流/布局波动详见
+[完整报告](../../research/decoder/bench/movdqa-memory-optimization-2026-11-05.json)。
+
+## F3 / MOVSS 回退与结果块写入门禁
+
+`vec_transaction_test.c` 的 `movss_commit` 增加 4,352 个先经
+`iced_check probe` 核对的组合，覆盖 `F3 [REX] 0F 10/11` 两个方向、
+无 REX/全部 16 种 REX、全部 ModRM.reg、七类内存寻址、寄存器形式及 CS
+前缀补齐至 15 字节。沿用逐字节截断和受保护页测试；总计 1,168,324 对
+full/probe 检查，同时验证 cursor/IP/完整输出失败回滚及两侧哨兵。
+
+优化只在 64 位规范 F3 前缀路径生效。MOVSS 先完成共享 ModRM/寻址/RIP
+修正，再合并写入结果；其他规范 F3 向量形式复用原选择器。ENDBR64/MOVDQU
+仍优先走原快速路径，标量或未知操作码由原通用路径处理。公共暂存资格及
+152 字节成功复制保留，其他前缀顺序和 16/32 位模式仍走原路径。
+
+三组附加基线等价性检查共 71,499,296 个输入：50,203,296 个跨模式、冲突/重复
+F3 前缀及相邻操作码组合；18,292,736 个规范 F3 的全部 256 个 `0F` 操作码组合；
+3,003,264 个覆盖 PSHUFD 的跨模式/前缀/ModRM/SIB/截断组合。有效语义、错误分类
+和失败回滚均与冻结 MOVDQA/SSE 基线一致。另有 4,352 个 MOVSS、2,176 个 PSHUFD
+编码做独立严格 iced 差分，全部支持且无差异。
+
+PSHUFD 只删除被公共成功头部覆盖的 mask/zero 赋值。单步跟踪与退休指令计数
+共同核对这项清理，公共头部仍负责这两个字段。最终 Release 与 ASan/UBSan
+各 8/8；libc/bash/ls/libm 固定严格差分保持基线，ls 保留原有三条未支持。
+最终重建的代码/数据段在相同地址逐字节匹配正式计时版本。
+
+性能门禁扫描 111 条既有保护流，最终对 48 条重点/异常流做同进程配对，并做
+独立生产布局、两颗物理核心及延长计时复核。0/8/32 字节均为**输出缓冲区偏移**，
+包括 C5，输入位置不变。方法、撤回候选和残余布局波动见
+[完整报告](../../research/decoder/bench/movss-fallback-optimization-2026-11-06.json)。

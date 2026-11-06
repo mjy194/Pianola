@@ -150,7 +150,8 @@ typedef enum pno_enc_kind {
     PNO_ENC_MOVBE,
     PNO_ENC_JCXZ,
     PNO_ENC_MAP_0F38,
-    PNO_ENC_VEX
+    PNO_ENC_VEX,
+    PNO_ENC_REG_IMM8  /* B0-B7: MOV byte register, imm8 */
 } pno_enc_kind_t;
 
 /*
@@ -186,6 +187,7 @@ typedef enum pno_opcode {
     PNO_OPCODE_POP_R64_BASE = 0x58,
     PNO_OPCODE_JCC_REL8_BASE = 0x70,
     PNO_OPCODE_NOP = 0x90,
+    PNO_OPCODE_MOV_R8_IMM8_BASE = 0xB0,
     PNO_OPCODE_MOV_R32_IMM32_BASE = 0xB8,
     PNO_OPCODE_GRP1_RM8_IMM8 = 0x80,
     PNO_OPCODE_GRP1_RM_IMM32 = 0x81,
@@ -322,6 +324,13 @@ enum {
     PNO_VEC_WIDTH_FIXED128 = 4u,
 };
 
+/* Dispatch-row hints in unused flag bits. They do not change the emitter
+ * index or the common ModRM/vector-width flags in pno_vec_emit_tab. */
+enum {
+    PNO_VEC_DISPATCH_X87_REG = 1u << 27,
+    PNO_VEC_DISPATCH_X87_EXCHANGE = 1u << 28,
+};
+
 /* Vector form -> emitter id | flags<<8; bit0 ModRM, bit1 vector, bit2 128. */
 extern const uint16_t pno_vec_emit_tab[PNO_FORM_COUNT];
 
@@ -375,6 +384,11 @@ int pno_vec_prefix_path(pno_dec_tx_t *tx, pno_dec_mode_t mode,
                         uint64_t start_ip, pno_ins_t *out);
 
 /* One SIMD/vector instruction, driven by the generated tables (dec_vec.c). */
+/* Same vector ABI keeps the legacy scalar call site and its frame stable. */
+int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
+                   unsigned fam, unsigned map, unsigned pp, unsigned w,
+                   uint8_t opcode, uint64_t start_ip, pno_ins_t *out);
+
 int pno_decode_vec(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
                    unsigned fam, unsigned map, unsigned pp, unsigned w,
                    uint8_t opcode, uint64_t start_ip, pno_ins_t *out);
@@ -391,6 +405,12 @@ extern const uint32_t pno_vec_tab[PNO_VEC_KEY_COUNT][PNO_MAP_SIZE];
  * from ModRM.reg and from mod (register ST(i) versus a memory operand).
  */
 #include <pno/vec_emit_count.h>
+/* A selector-specific emitter: FLD/FSTP's form ids also describe m32/m64. */
+enum { PNO_VEC_EMIT_X87_M80 = PNO_VEC_EMIT_COUNT + 1 };
+_Static_assert(PNO_VEC_EMIT_X87_M80 <= 255, "emitter id must fit dispatch byte");
+int pno_x87_m80(pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t ip,
+                pno_ins_t *out, uint8_t modrm, uint64_t info);
+
 extern const uint32_t pno_vec_groups[PNO_VEC_GROUP_COUNT][72];
 
 

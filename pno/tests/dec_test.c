@@ -208,6 +208,37 @@ static int test_invalid_mode(void) {
     return 0;
 }
 
+/* Group lookup peeks at byte 16 before trying to consume a known row. */
+static int test_x87_selector_limit(void) {
+    static const struct { size_t size; uint8_t modrm; int expected; } cases[] = {
+        { 15, 0x28, PNO_DEC_TRUNCATED },
+        { 16, 0x20, PNO_DEC_UNSUPPORTED },
+        { 16, 0x28, PNO_DEC_TOO_LONG },
+    };
+    uint8_t bytes[16];
+    memset(bytes, 0x2e, 14);
+    bytes[14] = 0xdb;
+    for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
+        pno_dec_t dec;
+        pno_ins_t ins, saved;
+        pno_view_t view, saved_view;
+        bytes[15] = cases[i].modrm;
+        memset(&ins, 0xa5, sizeof(ins));
+        memset(&view, 0x5a, sizeof(view));
+        memcpy(&saved, &ins, sizeof(ins));
+        memcpy(&saved_view, &view, sizeof(view));
+        if (!pno_dec_init(&dec, bytes, cases[i].size, 0x1000, PNO_DEC_MODE_64)
+            || pno_dec_decode(&dec, &ins) != cases[i].expected
+            || dec.p != bytes || dec.ip != 0x1000 || memcmp(&ins, &saved, sizeof(ins))
+            || pno_dec_probe(&dec, &view) != cases[i].expected
+            || dec.p != bytes || dec.ip != 0x1000 || memcmp(&view, &saved_view, sizeof(view))) {
+            fprintf(stderr, "x87 selector boundary failed at case %zu\n", i);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int test_decoder_regressions(void) {
     static const uint8_t fallback[] = { 0x81, 0x40, 0x00, 0x01, 0x02, 0x03 };
     static const uint8_t shift_truncated[] = { 0xc1, 0xe0 };
@@ -1277,10 +1308,11 @@ static int test_isa_metadata(void) {
         { PNO_FORM_LZCNT_R16_RM16, PNO_ISA_LZCNT },
         { PNO_FORM_LZCNT_R32_RM32, PNO_ISA_LZCNT },
         { PNO_FORM_LZCNT_R64_RM64, PNO_ISA_LZCNT },
+        /* CPUID Feature Flag: SSE2 */
+        { PNO_FORM_VEC_PEXTRW_RG_O_NONE_II, PNO_ISA_SSE2 },
         /* CPUID Feature Flag: None (ordinary architectural instructions) */
         { PNO_FORM_ADD_RM32_R32, PNO_ISA_BASE },
         { PNO_FORM_JRCXZ_REL8, PNO_ISA_BASE },
-        { PNO_FORM_JCXZ_REL8, PNO_ISA_BASE },
         { PNO_FORM_JECXZ_REL8, PNO_ISA_BASE },
         { PNO_FORM_PAUSE, PNO_ISA_BASE },
         { PNO_FORM_NOP, PNO_ISA_BASE },
@@ -1306,6 +1338,60 @@ static int test_isa_metadata(void) {
         printf("  [PASS] %-28s (%zu rows)\n", "isa_metadata",
             sizeof(rows) / sizeof(rows[0]));
     return failures;
+}
+
+/* Iced-confirmed encodings cover every fused vector family and then reuse
+ * the same output for integers, so stale vector metadata cannot go unnoticed. */
+static int test_fused_vector_width_sequence(void) {
+    static const uint8_t bytes[] = {
+        0x66, 0x0f, 0x6f, 0xc1, 0x01, 0xc0,
+        0xf3, 0x0f, 0x6f, 0x00, 0x90,
+        0x0f, 0x28, 0xc1, 0x01, 0xc0,
+        0x66, 0x0f, 0x6e, 0xc1, 0x01, 0xc0,
+        0x66, 0x0f, 0x70, 0xc1, 0x1b, 0x01, 0xc0,
+        0xc5, 0xfc, 0x77, 0x01, 0xc0,
+        0x66, 0x0f, 0x65, 0xd3,
+        0x66, 0x0f, 0x66, 0xd3,
+        0x66, 0x0f, 0xc5, 0xc1, 0x01,
+        0x62, 0xf3, 0x65, 0xaa, 0x25, 0xe2, 0xfe,
+        0xd9, 0xe9,
+        0x66, 0x0f, 0x6f, 0xc1,
+        0xd8, 0x38,
+        0x01, 0xc0,
+    };
+    static const uint16_t widths[] = {
+        128, 0, 128, 0, 128, 0, 128, 0, 128, 0, 256, 0, 128, 128, 128, 256, 0, 128, 0, 0,
+    };
+    static const uint8_t lengths[] = { 4, 2, 4, 1, 3, 2, 4, 2, 5, 2, 3, 2, 4, 4, 5, 7, 2, 4, 2, 2 };
+    static const uint8_t masks[] = {
+        PNO_MASK_NONE, PNO_MASK_NONE, PNO_MASK_NONE, PNO_MASK_NONE, PNO_MASK_NONE,
+        PNO_MASK_NONE, PNO_MASK_NONE, PNO_MASK_NONE, PNO_MASK_NONE, PNO_MASK_NONE,
+        PNO_MASK_NONE, PNO_MASK_NONE, PNO_MASK_NONE, PNO_MASK_NONE, PNO_MASK_NONE,
+        2, PNO_MASK_NONE, PNO_MASK_NONE, PNO_MASK_NONE, PNO_MASK_NONE,
+    };
+    static const uint8_t zeros[] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0 };
+    pno_dec_t dec, probe;
+    pno_ins_t ins;
+    pno_view_t view;
+    memset(&ins, 0xa5, sizeof(ins));
+    memset(&view, 0xa5, sizeof(view));
+    if (!pno_dec_init(&dec, bytes, sizeof(bytes), 0x1000, PNO_DEC_MODE_64)
+        || !pno_dec_init(&probe, bytes, sizeof(bytes), 0x1000, PNO_DEC_MODE_64))
+        return 1;
+    for (size_t i = 0; i < sizeof(lengths); i++) {
+        if (pno_dec_decode(&dec, &ins) != lengths[i]
+            || pno_dec_probe(&probe, &view) != lengths[i]
+            || ins.vec_width != widths[i] || view.vec_width != widths[i]
+            || ins.mask != masks[i] || view.mask != masks[i]
+            || ins.zero != zeros[i] || view.zero != zeros[i]
+            || ins.evex_b || view.evex_b || dec.p != probe.p || dec.ip != probe.ip) {
+            fprintf(stderr, "[fused_vector_width] FAIL: item %zu\n", i);
+            return 1;
+        }
+    }
+    if (dec.p != dec.end) return 1;
+    printf("  [PASS] fused_vector_width_sequence (20 instructions)\n");
+    return 0;
 }
 
 int main(void) {
@@ -1350,6 +1436,7 @@ int main(void) {
     failures += test_intel_extension_forms();
     failures += test_isa_metadata();
     failures += test_vector_metadata();
+    failures += test_fused_vector_width_sequence();
     failures += test_x87_operand_order();
     failures += test_movq_register_class();
     failures += pno_test_verify_all_forms();
@@ -1357,6 +1444,7 @@ int main(void) {
     failures += test_fused_truncation_rollback();
     failures += test_sequential_cursor();
     failures += test_invalid_mode();
+    failures += test_x87_selector_limit();
     failures += test_decoder_regressions();
     failures += test_random_boundary_fuzz();
 

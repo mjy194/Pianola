@@ -544,9 +544,11 @@ enum {
 #define PNO_VFORM(name) PNO_FORM_VEC_##name,
 #include "pno/vec_forms.def"
 #undef PNO_VFORM
+#define PNO_FORM_VEC_FIRST PNO_FORM_VEC_MOVDQA_RV_MV
 
     /* REX.W form of SYSEXIT in 64-bit code. */
     PNO_FORM_SYSEXIT64,
+    PNO_FORM_MOV_R8_IMM8,
     PNO_FORM_COUNT,
 };
 
@@ -716,6 +718,8 @@ typedef enum pno_isa_ext {
     PNO_ISA_FPU,
     PNO_ISA_PKU,
     PNO_ISA_CET,
+    PNO_ISA_FMA,
+    PNO_ISA_FMA4,
 } pno_isa_ext_t;
 
 /*
@@ -731,6 +735,7 @@ typedef enum pno_op_src {
     PNO_SRC_REL,  /* branch displacement */
     PNO_SRC_OPC,  /* register encoded in the opcode byte (x87 ST(i)) */
     PNO_SRC_DISCARD, /* ModRM addressing is consumed but yields no operand */
+    PNO_SRC_IS4,  /* register in high nibble of trailing /is4 byte */
 } pno_op_src_t;
 
 /* Register file an operand belongs to. */
@@ -749,7 +754,7 @@ typedef enum pno_op_cls {
 /* Static meaning shared by all instances of one form. */
 typedef struct pno_form_desc {
     pno_op_t op;
-    uint8_t width;
+    uint8_t width; /* Scalar width; new mixed conversion forms use GPR width. */
     uint8_t op_count;
     pno_op_role_t role[4];
     pno_isa_ext_t isa_ext;

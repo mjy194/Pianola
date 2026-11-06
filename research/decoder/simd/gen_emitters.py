@@ -22,18 +22,74 @@ FORM_RE = re.compile(
 # Ops whose emission inspects the runtime opcode (or has op-constant special
 # casing that must not merge with the generic register-field path).
 SPECIAL_OPS = {
+    'VPERMILPD',
+    'PEXTRW',
+    'FDIVR_REVERSE',
+    'VEXTRACTPS',
+    'FFREEP',
+    'FNSTSW_MEM',
+    'F2XM1', 'FDIVR', 'UNPCKHPD',
+    'VCVTSI2SD',
+    'VCVTTSD2SI',
+    'VSTMXCSR',
+    'VCOMISD',
     'KMOVD', 'KMOVQ', 'KORTESTB', 'KORTESTD', 'KORTESTQ', 'KORTESTW',
     'MOVMSKPS', 'MOVMSKPD', 'MOVHLPS', 'PMOVMSKB', 'VPMOVMSKB',
     'VPBROADCASTB', 'VPBROADCASTD',
     'FXCH', 'FUCOMI', 'FUCOMIP', 'FCOMI', 'FCOMIP', 'FCMOVE',
     'FADD', 'FDIV', 'FMUL', 'FADDP', 'FMULP', 'FSUBP', 'FSUBRP', 'FDIVP',
 }
-ST0_FIRST = {'FXCH', 'FUCOMI', 'FUCOMIP', 'FCOMI', 'FCOMIP', 'FCMOVE',
+ST0_FIRST = {'FDIVR', 'FXCH', 'FUCOMI', 'FUCOMIP', 'FCOMI', 'FCOMIP', 'FCMOVE',
              'FADD', 'FDIV', 'FMUL'}
 
 # Op-constant metadata; keep in sync with the PNO_VEC_* macros in
 # src/dec_tables.c (the iced differential gate catches any drift).
 WIDTH_FIXED_OPS = {
+    'VDIVSS',
+    'CVTSS2SI',
+    'MINSS',
+    'CVTSD2SI',
+    'CVTPD2PS',
+    'CVTTPD2DQ',
+    'CVTDQ2PD',
+    'MAXSS',
+    'MINSD',
+    'VEXTRACTPS',
+    'MAXSD',
+    'VUCOMISS',
+    'VCOMISS',
+    'VMULSS',
+    'CMPSS',
+    'VADDSS',
+    'CMPSD',
+    'SQRTSS',
+    'VCVTSS2SD',
+    'VCVTSD2SS',
+    'VCVTSI2SD',
+    'CVTTSD2SI',
+    'VCVTTSD2SI',
+    'VCMPSD',
+    'VUCOMISD',
+    'VFMADDSS',
+    'VFMADD213SS',
+    'VFMSUB231SD',
+    'VFMSUB213SD',
+    'VFMSUBSD',
+    'VFNMADD213SD',
+    'VFNMADD231SD',
+    'VFNMADDSD',
+    'SQRTSD',
+    'VFMADD231SD',
+    'VFNMADD132SD',
+    'VDIVSD',
+    'VFMSUB132SD',
+    'CVTSD2SS',
+    'VCOMISD',
+    'VFMADD132SD',
+    'VFMADDSD',
+    'VFMADD213SD',
+    'VADDSD',
+    'VMULSD',
     'COMISD', 'COMISS', 'CVTSI2SD', 'CVTSI2SS', 'CVTSS2SD', 'CVTTSS2SI',
     'DIVSD', 'DIVSS', 'MOVD', 'MOVQ', 'MOVSD', 'MOVSS',
     'MULSD', 'MULSS', 'SUBSD', 'SUBSS', 'UCOMISD', 'UCOMISS',
@@ -50,7 +106,7 @@ BROADCAST_WIDTH = {
 def bcast_c(op):
     return str(BROADCAST_WIDTH.get(op, 0))
 
-ST0_SECOND = {'FADDP', 'FMULP', 'FSUBP', 'FSUBRP', 'FDIVP'}
+ST0_SECOND = {'FDIVR_REVERSE', 'FADDP', 'FMULP', 'FSUBP', 'FSUBRP', 'FDIVP'}
 
 
 def load_forms():
@@ -65,7 +121,61 @@ def load_forms():
 def cluster(forms):
     out = OrderedDict()
     for name, (op, sc) in forms.items():
-        key = (op if op in SPECIAL_OPS else '', sc,
+        # FSUB has the same D8/DC register order as FADD. Keep the
+        # descriptor operation distinct while sharing the emission body.
+        # FDIVRP likewise shares the ST(i), ST(0) order of FDIVP.
+        # VEX MXCSR and scalar compares also share encoding checks.
+        # FCMOVNU shares FDIVR's ST0-first order and LOCK rejection;
+        # fixed x87 operations share the checked operand-free emitter.
+        emission_op = {
+            'MOVUPD': 'UNPCKHPD',
+            'CVTSS2SI': 'UNPCKHPD',
+            'MINSS': 'UNPCKHPD',
+            'ADDPS': 'UNPCKHPD',
+            'CVTSD2SI': 'UNPCKHPD',
+            'FCOMPP': 'F2XM1',
+            'FPREM1': 'F2XM1',
+            'FUCOMPP': 'F2XM1',
+            'FLDL2T': 'F2XM1',
+            'CVTPD2PS': 'UNPCKHPD',
+            'CVTTPD2DQ': 'UNPCKHPD',
+            'CVTDQ2PD': 'UNPCKHPD',
+            'MAXSS': 'UNPCKHPD',
+            'MINSD': 'UNPCKHPD',
+            'FLDLG2': 'F2XM1',
+            'FLDL2E': 'F2XM1',
+            'FCMOVBE': 'FDIVR',
+            'VCVTPD2PS': 'VCOMISD',
+            # Same operand stores and reserved-vvvv check; the form keeps L-dependent width.
+            'VMOVDDUP': 'VCOMISD',
+            'MAXSD': 'UNPCKHPD',
+            'FLDLN2': 'F2XM1',
+            'FXTRACT': 'F2XM1',
+            'VUCOMISS': 'VCOMISD',
+            'FYL2X': 'F2XM1',
+            'FPREM': 'F2XM1',
+            'FCMOVNU': 'FDIVR',
+            'FSUBR': 'FADD', 'FSUB': 'FADD', 'FDIVRP': 'FDIVP',
+            'FCMOVNE': 'FCMOVE', 'FCMOVNBE': 'FCMOVE',
+            'VLDMXCSR': 'VSTMXCSR',
+            'VUCOMISD': 'VCOMISD', 'VCOMISS': 'VCOMISD',
+        }.get(op, op)
+        # The explicit-width memory arithmetic forms share FMUL's memory parser.
+        if name in ("FADD_M32", "FADD_M64", "FSUB_M32", "FSUB_M64", "FSUBR_M32"):
+            emission_op = "FMUL"
+        if name == 'FDIVR_STI_ST0':
+            emission_op = 'FDIVR_REVERSE'
+        if name == 'FDIV_M64':
+            emission_op = 'FNSTSW_MEM'
+        if name == 'FDIVR_M32':
+            emission_op = 'FNSTSW_MEM'
+        if name == 'FDIVR_M64':
+            emission_op = 'FNSTSW_MEM'
+        if name == 'FSUBR_M64':
+            emission_op = 'FNSTSW_MEM'
+        if name == 'FNSTSW_M16':
+            emission_op = 'FNSTSW_MEM'
+        key = (emission_op if emission_op in SPECIAL_OPS else '', sc,
                MEM_WIDTH.get(op, 0), BROADCAST_WIDTH.get(op, 0))
         out.setdefault(key, []).append(name)
     return out
@@ -140,12 +250,21 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
     o = f'out->opd[{i}]'
     if s in ('PNO_SRC_NONE', 'PNO_SRC_REG', 'PNO_SRC_VVVV', 'PNO_SRC_OPC'):
         return [], register_slot_lines(i, op, s, c, mem_w, bcast_w)
+    if s == 'PNO_SRC_IS4':
+        return ([f'uint8_t is4_{i};',
+                 f'rc = pno_tx_read_u8(tx, &is4_{i});',
+                 'if (rc) return rc;'],
+                [f'{o}.kind = PNO_OPD_REG;',
+                 f'{o}.value.reg = pno_vec_reg(PNO_RC_VEC, (is4_{i} >> 4) & (mode == PNO_DEC_MODE_64 ? 15 : 7));'])
     if s == 'PNO_SRC_IMM':
         return ([f'uint8_t imm_{i};',
                  f'rc = pno_tx_read_u8(tx, &imm_{i});',
                  'if (rc) return rc;'],
                 [f'{o}.kind = PNO_OPD_IMM;', f'{o}.value.imm = imm_{i};'])
     if s == 'PNO_SRC_DISCARD':
+        # F2XM1 and its fixed-selector aliases need no operand reads.
+        if op == 'F2XM1':
+            return [], []
         return (['if (pno_mod(modrm) != 3) {',
                  '    pno_opd_t sink;',
                  '    uint8_t addr_width = pno_address_width(mode, pfx);',
@@ -258,7 +377,7 @@ def bake_keyid():
                 f.write(f'PNO_VEC_ROW({k}, 0x{opc:02x}, {tab[k][opc]})\n')
 
 
-def emit_groups():
+def emit_groups(form_flags):
     """Index ModRM groups by memory /digit or the full register selector.
 
     Memory forms have eight /digit slots; mod=3 has 64 complete selector
@@ -266,8 +385,8 @@ def emit_groups():
     setdefault preserves the original first-matching-row rule.
     """
     groups = OrderedDict()
-    flat = set(re.findall(r'PNO_VEC_ROW\((\d+), (0x[0-9a-f]+),',
-                          open(OUT + 'src/vec_tab.def').read()))
+    flat = {(kid, opcode): form for kid, opcode, form in re.findall(
+        r'PNO_VEC_ROW\((\d+), (0x[0-9a-f]+), (\w+)\)', open(OUT + 'src/vec_tab.def').read())}
     for line in open(OUT + 'src/vec_dtab.def'):
         m = re.match(r'PNO_VEC_DROW\((\d+), (0x[0-9a-f]+), (\d+), (\d+), (\w+)\)', line)
         if not m:
@@ -287,17 +406,53 @@ def emit_groups():
             slots = [8 + (sel & 63)]
         for slot in slots:
             cells.setdefault(slot, form)
+    # Exact legacy-W tables can reuse an unchanged WIG selector group.
+    # Keep unrelated groups distinct so established IDs and layouts stay stable.
+    keys = {int(k): int(v) for k, v in KEYID_RE.findall(
+        open(OUT + 'src/vec_keyid.def').read())}
+    # The specialized legacy one-byte map consumes ModRM for grouped rows
+    # only. Neither the flat forms nor the grouped forms have vector width.
+    onebyte_keys = {str(keys[w]) for w in (0, 1)}
+    for (kid, opcode), name in flat.items():
+        if kid in onebyte_keys:
+            assert not (form_flags[name] & 3), f'unexpected flat one-byte shape: {name}'
+    for (kid, opcode), cells in groups.items():
+        if kid in onebyte_keys:
+            assert all(form_flags[name] == 1 for name in cells.values()), f'unexpected group: {opcode}'
+
+    legacy_parent = {}
+    for base in range(0, 4 * 4 * 3, 3):
+        wig = keys.get(base + 2, 0xff)
+        for w in (0, 1):
+            exact = keys.get(base + w, 0xff)
+            if wig != 0xff and exact not in (0xff, wig):
+                legacy_parent[exact] = wig
+    indices = {}
+    count = 0
     with open(OUT + 'src/vec_groups.def', 'w') as f:
         f.write('/* Direct ModRM selectors. Generated by simd/gen_emitters.py. */\n')
-        for group, ((kid, opcode), cells) in enumerate(groups.items()):
+        for (kid, opcode), cells in groups.items():
+            parent = (str(legacy_parent.get(int(kid), -1)), opcode)
+            group = indices.get(parent)
+            reuse = group is not None and groups[parent] == cells
+            if not reuse:
+                group = count
+                count += 1
+            indices[(kid, opcode)] = group
             f.write(f'PNO_VEC_GROUP({kid}, {opcode}, {group})\n')
-            for slot, form in sorted(cells.items()):
-                f.write(f'PNO_VEC_SELECT({group}, {slot}, {form})\n')
+            if not reuse:
+                for slot, form in sorted(cells.items()):
+                    f.write(f'PNO_VEC_SELECT({group}, {slot}, {form})\n')
     with open(OUT + 'inc/pno/vec_emit_count.h', 'a') as f:
-        f.write(f'#define PNO_VEC_GROUP_COUNT {len(groups)}\n')
+        f.write(f'#define PNO_VEC_GROUP_COUNT {count}\n')
 
 
 def main():
+    # Public descriptor flags and the packed emitter flags must agree.
+    metadata = open(OUT + 'src/dec_tables.c').read().split(
+        '#define PNO_VEC_WIDTH_FIXED(op)', 1)[1].split(
+        '#define PNO_VEC_BROADCAST_WIDTH', 1)[0]
+    assert set(re.findall(r'PNO_OP_(\w+)', metadata)) == WIDTH_FIXED_OPS
     bake_keyid()
     forms = load_forms()
     clusters = cluster(forms)
@@ -324,7 +479,10 @@ def main():
                 memory_helper = 'pno_vec_modrm_mem_sib'
             # The helper choice bounds expansion: complex shapes cannot see
             # the cold 16-bit parser, even when their hot helpers are flattened.
-            short64 = short_vec_rm and not mem_w and not bcast_w
+            short64 = (short_vec_rm and not mem_w and not bcast_w
+                       and op not in ('VCOMISD', 'UNPCKHPD'))
+            if op in ('VCOMISD', 'UNPCKHPD'):
+                memory_helper = 'pno_vec_modrm_mem'
             attr = 'inline __attribute__((always_inline)) ' if short64 else '__attribute__((flatten)) '
             name = f'pno_vec_emit_body_h{hid}' if short64 else f'pno_vec_emit_h{hid}'
             split_imm_shape = sib_shape and not op and not mem_w and not bcast_w
@@ -333,7 +491,21 @@ def main():
                 # out of the caller while exposing the small IP/reg exits.
                 attr = '__attribute__((noinline, flatten)) '
                 name = f'pno_vec_emit_h{hid}_memory'
-            f.write(f'static {attr}int {name}(\n'
+            extension = (op in ('VPERMILPD', 'PEXTRW', 'FDIVR_REVERSE', 'VEXTRACTPS', 'FFREEP', 'FNSTSW_MEM', 'F2XM1', 'FDIVR', 'UNPCKHPD', 'VCOMISD',
+                                'VSTMXCSR', 'VCVTTSD2SI', 'VCVTSI2SD')
+                         or 'VMOVSD_RV_ME' in names
+                         or any(src == 'PNO_SRC_IS4' for src, _ in sc))
+            storage = 'static '
+            if extension:
+                attr = '__attribute__((noinline, flatten, section(".pno_decode_ext"))) '
+                storage = ''
+                f.write('#ifndef PNO_VEC_EXT_IMPL\n'
+                        f'int {name}(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,\n'
+                        '    pno_ins_t *, uint8_t, uint64_t);\n'
+                        '#else\n')
+            else:
+                f.write('#ifndef PNO_VEC_EXT_IMPL\n')
+            f.write(f'{storage}{attr}int {name}(\n'
                     '    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,\n'
                     '    pno_ins_t *out, uint8_t modrm, uint64_t info) {\n'
                     '    uint16_t vec_width = (uint16_t)info;\n'
@@ -344,8 +516,45 @@ def main():
                     '    int rc;\n'
                     '    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;\n'
                     '    (void)modrm; (void)vec_width; (void)rc; (void)out;\n')
+            # Scalar memory loads and compares reserve VEX.vvvv. Check it
+            # in this shape, before addressing reads or output stores.
+            # Use flat dispatch so the checked ModRM reader keeps TOO_LONG
+            # before TRUNCATED at byte 15. The register sibling is valid but
+            # not implemented; distinguish it from an invalid memory form.
+            # MOVHLPS shares its opcode with an unimplemented memory load.
+            # Reject that sibling before stores; keep the flat ModRM read.
+            # Newly covered legacy forms reject LOCK before operand stores.
+            if op in ('FDIVR_REVERSE', 'FFREEP', 'FNSTSW_MEM', 'F2XM1', 'FDIVR', 'UNPCKHPD'):
+                f.write('    if (pfx->lock) return PNO_DEC_INVALID;\n')
+            if op == 'PEXTRW':
+                # Legacy extract uses ModRM.rm plus REX.B, not opcode bits.
+                f.write('    if (pfx->lock) return PNO_DEC_INVALID;\n')
+                f.write('    if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;\n')
+            if op == 'MOVHLPS':
+                f.write('    if (pno_mod(modrm) != 3) return PNO_DEC_UNSUPPORTED;\n')
+            if 'VMOVSD_RV_ME' in names:
+                f.write('    if (pno_mod(modrm) == 3) return PNO_DEC_UNSUPPORTED;\n')
+            if op in ('VPERMILPD', 'VCOMISD') or 'VMOVSD_RV_ME' in names:
+                f.write('    if (pfx->vex_vvvv != 0) return PNO_DEC_INVALID;\n')
+            if op == 'VPERMILPD':
+                f.write('    if (pfx->vex_w) return PNO_DEC_INVALID;\n')
+            if op == 'VEXTRACTPS':
+                f.write('    if (pfx->vex_vvvv != 0 || pfx->vex_l != 0) return PNO_DEC_INVALID;\n')
+                # Match the existing mixed GPR/vector conversion policy.
+                f.write('    if (pfx->vex_w && mode != PNO_DEC_MODE_64) return PNO_DEC_UNSUPPORTED;\n')
+            if op == 'VSTMXCSR':
+                f.write('    if (pfx->vex_vvvv != 0 || pfx->vex_l != 0) return PNO_DEC_INVALID;\n')
+            if op == 'VCVTTSD2SI':
+                f.write('    if (pfx->vex_vvvv != 0) return PNO_DEC_INVALID;\n')
+                f.write('    if (pfx->vex_w && mode != PNO_DEC_MODE_64) return PNO_DEC_UNSUPPORTED;\n')
+            if op == 'VCVTSI2SD':
+                f.write('    if (pfx->vex_w && mode != PNO_DEC_MODE_64) return PNO_DEC_UNSUPPORTED;\n')
             stores = []
-            for i, (src, cls) in enumerate(sc):
+            # /is4 is physically after ModRM/SIB/displacement, even for
+            # W1 forms where it names operand 2 and memory is operand 3.
+            parse_order = sorted(range(4), key=lambda i: sc[i][0] == 'PNO_SRC_IS4')
+            for i in parse_order:
+                src, cls = sc[i]
                 parse, store = slot_lines(
                     i, op, src, cls, mem_w, bcast_w, memory_helper,
                     known_vec_width=sib_shape, memory_only=split_imm_shape)
@@ -437,6 +646,12 @@ def main():
                     f.write(f'    return pno_vec_emit_body_h{hid}(tx, pfx, start_ip, out, modrm,\n'
                             f'                                 (info & ~(255ull << 16)) | ((uint64_t){selected} << 16));\n'
                             '}\n\n')
+            if 'FSTP_MS' in names:
+                f.write(f'#define PNO_X87_FSTP_EMITTER pno_vec_emit_h{hid}\n')
+            if 'FXCH_MS_MS' in names:
+                f.write(f'#define PNO_X87_FXCH_EMITTER pno_vec_emit_h{hid}\n')
+            f.write('#endif /* PNO_VEC_EXT_IMPL */\n\n')
+        f.write('#ifndef PNO_VEC_EXT_IMPL\n')
         f.write('/* info: width[15:0], mode[23:16], family[31:24], opcode[39:32]. */\n')
         f.write('typedef int (*pno_vec_emit_fn_t)(\n'
                 '    pno_dec_tx_t *, const pno_pfx_t *, uint64_t, pno_ins_t *,\n'
@@ -444,8 +659,14 @@ def main():
         f.write('static const pno_vec_emit_fn_t pno_vec_emit_fn[] = {\n')
         for hid in range(1, len(clusters) + 1):
             f.write(f'    pno_vec_emit_h{hid},\n')
+        f.write('    /* Selector-specific m80 memory constructor; see dec_tables.c. */\n')
+        f.write('    pno_x87_m80,\n')
         f.write('};\n')
+        f.write('_Static_assert(sizeof(pno_vec_emit_fn) / sizeof(pno_vec_emit_fn[0])\n'
+                '               == PNO_VEC_EMIT_X87_M80, "m80 emitter index must be last");\n')
+        f.write('#endif /* PNO_VEC_EXT_IMPL */\n')
 
+    form_flags = {}
     with open(OUT + 'src/vec_emit_tab.def', 'w') as f:
         f.write('/* Vector form -> (emitter id | flags << 8). Generated; 0 = none.\n'
                 ' * Flags: 1 ModRM, 2 vector operand, 4 fixed 128-bit width. */\n')
@@ -460,12 +681,13 @@ def main():
                     fl |= 2
                 if op in WIDTH_FIXED_OPS:
                     fl |= 4
+                form_flags[name] = fl
                 f.write(f'PNO_VEC_EMIT_ROW({name}, {hid}, {fl})\n')
 
     with open(OUT + 'inc/pno/vec_emit_count.h', 'w') as f:
         f.write('/* Generated count; see research/decoder/simd/gen_emitters.py. */\n')
         f.write(f'#define PNO_VEC_EMIT_COUNT {len(clusters)}\n')
-    emit_groups()
+    emit_groups(form_flags)
 
     print(f'forms={len(forms)} clusters={len(clusters)}')
 

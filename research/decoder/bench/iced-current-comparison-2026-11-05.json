@@ -1,0 +1,4009 @@
+{
+  "date": "2026-11-05",
+  "source_matches_accepted": true,
+  "source_sha256": {
+    "proj/pno/src/dec.c": "6d88d0d0ddca26c6ae22d15d11566b12781fd7c3ae97c1cf7c9112075d644e95",
+    "proj/pno/src/dec_vec.c": "695b96c81fe4fc879b5116c000aad2afc3227986653c455327be8be0db199f4f",
+    "proj/pno/src/dec_vec_ext.c": "a7b58ac77ed8f068a6b8498303df30b2f9e10ec94c6346c5a79b05289ba72d0f",
+    "proj/pno/src/dec_internal.h": "781f4bba606ac7b139ad23efbca52ddb7e5cee203b6b0c772149f7c183e15eed",
+    "proj/pno/src/dec_tables.c": "e7c90de7c2c9f46f0047d1fc98de53ef8bb8fdcebaadcb6877507e86b5627120",
+    "proj/pno/src/vec_emitters.def": "6097f1adfd536fa4cc705040e59b1a728ff97f0f7353fbadb8d0deb7393b4f04",
+    "proj/pno/tests/vec_transaction_test.c": "fdb70624e3e3e820eef622afdbf90369402528f485e81af65205cb90908233fa",
+    "proj/pno/src/CMakeLists.txt": "ee28324237cf207d6c0b5be980966f0f886db95f949dcdc0d5a86cb411f4a53c",
+    "proj/pno/src/dec_x87_mem.c": "c369f8067f2f3489e68b0fba1b7b66f41858f86dd075a37614ad9176c511d652",
+    "proj/research/decoder/simd/gen_emitters.py": "b9adc63950c67a4e5aa62e6721179bf0f11acc2c39bdd8f1a0f28ae593c60354"
+  },
+  "binary_sha256": {
+    "pno": "4c1b3b39d18a9a149a117356d8049eae71f96828ae9240251de28d47f7bfec09",
+    "iced": "9b2a15c970e3dc0de5223f589724eac1d840c5072db8bddcee4f8a8d8e0746a4"
+  },
+  "iced_version": "1.21.0",
+  "cpu": 7,
+  "siblings": [
+    6,
+    7
+  ],
+  "selection_load": {
+    "0": 0.12371134020618557,
+    "1": 0.1507537688442211,
+    "2": 0.31155778894472363,
+    "3": 0.21287128712871284,
+    "4": 0.15500000000000003,
+    "5": 0.1691542288557214,
+    "6": 0.20398009950248752,
+    "7": 0.06965174129353235,
+    "8": 0.19306930693069302,
+    "9": 0.11940298507462688,
+    "10": 0.18905472636815923,
+    "11": 0.125,
+    "12": 0.13861386138613863,
+    "13": 0.14778325123152714,
+    "14": 0.1188118811881188,
+    "15": 0.13793103448275867,
+    "16": 0.11386138613861385,
+    "17": 0.13366336633663367,
+    "18": 0.11386138613861385,
+    "19": 0.10447761194029848,
+    "20": 0.005025125628140725,
+    "21": 0.0
+  },
+  "method": "Serial pinned full decode; 7 rotated ABBA rounds, 2M decoded instructions per timed process, 3 warm sweeps. Median same-round PNO/iced ratio. Full libm corroborated on a second P-core. No production edits; reuses source/hash-verified accepted binary. Both harnesses require valid decodes and retain output. PNO output152B versus iced40B; static linear corpus, not runtime libm execution frequency. Extracted-stream ratios do not add up to whole-stream time.",
+  "streams": {
+    "other": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/other.bin",
+      "count": 80066,
+      "sha256": "97033de7326e31ee0c91e5c4b4f74c13667ff02b48b694754bc3ff08d2121605",
+      "kind": "group",
+      "cpu": 7,
+      "ns": {
+        "pno": 13.37911,
+        "iced": 12.5531145
+      },
+      "ratio": 1.070522932841685,
+      "round_ratio_range": [
+        1.0450380157963355,
+        1.096257620893344
+      ],
+      "samples": [
+        {
+          "pno": 13.337399,
+          "iced": 12.45877
+        },
+        {
+          "pno": 13.436479,
+          "iced": 12.5036085
+        },
+        {
+          "pno": 13.381976,
+          "iced": 12.5531145
+        },
+        {
+          "pno": 13.37911,
+          "iced": 12.4221515
+        },
+        {
+          "pno": 13.341533,
+          "iced": 12.620433
+        },
+        {
+          "pno": 13.354847,
+          "iced": 12.779293
+        },
+        {
+          "pno": 13.826312999999999,
+          "iced": 12.6122845
+        }
+      ]
+    },
+    "x87": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/x87.bin",
+      "count": 13455,
+      "sha256": "99c9d3054d31e28dc76b7886f473f138ea3efb82a592cc9b849ea68f2b8ea4ca",
+      "kind": "group",
+      "cpu": 7,
+      "ns": {
+        "pno": 17.130808000000002,
+        "iced": 9.544126
+      },
+      "ratio": 1.8016003105860392,
+      "round_ratio_range": [
+        1.7740672059734084,
+        1.819466146528673
+      ],
+      "samples": [
+        {
+          "pno": 17.30347,
+          "iced": 9.544126
+        },
+        {
+          "pno": 17.1340125,
+          "iced": 9.611879
+        },
+        {
+          "pno": 17.29107,
+          "iced": 9.5033755
+        },
+        {
+          "pno": 17.130808000000002,
+          "iced": 9.6055195
+        },
+        {
+          "pno": 17.09567,
+          "iced": 9.489158
+        },
+        {
+          "pno": 17.1300195,
+          "iced": 9.451532
+        },
+        {
+          "pno": 16.9433965,
+          "iced": 9.550594499999999
+        }
+      ]
+    },
+    "x87_mem": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/x87_mem.bin",
+      "count": 4078,
+      "sha256": "eb8b1bae151162610f105cc537f34c25176c4b5fb8eefbbc46b8d83b7712463a",
+      "kind": "group",
+      "cpu": 7,
+      "ns": {
+        "pno": 15.910287499999999,
+        "iced": 8.2819205
+      },
+      "ratio": 1.93245684747256,
+      "round_ratio_range": [
+        1.9149545631813634,
+        1.9569925512527222
+      ],
+      "samples": [
+        {
+          "pno": 15.910287499999999,
+          "iced": 8.299353
+        },
+        {
+          "pno": 16.371616500000002,
+          "iced": 8.365702
+        },
+        {
+          "pno": 16.07938,
+          "iced": 8.2360165
+        },
+        {
+          "pno": 15.888880499999999,
+          "iced": 8.222114
+        },
+        {
+          "pno": 15.877345,
+          "iced": 8.291238499999999
+        },
+        {
+          "pno": 16.0177885,
+          "iced": 8.2819205
+        },
+        {
+          "pno": 15.835502,
+          "iced": 8.2561245
+        }
+      ]
+    },
+    "legacy_sse": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/legacy_sse.bin",
+      "count": 42245,
+      "sha256": "a9b56582928d8019e32c43b9011f34f3ad64643eef9377e7c55d7a8c33548c62",
+      "kind": "group",
+      "cpu": 7,
+      "ns": {
+        "pno": 16.742342999999998,
+        "iced": 14.212546499999998
+      },
+      "ratio": 1.174183816246452,
+      "round_ratio_range": [
+        1.1494280663292793,
+        1.1844538204325314
+      ],
+      "samples": [
+        {
+          "pno": 16.763104,
+          "iced": 14.20927
+        },
+        {
+          "pno": 16.1096355,
+          "iced": 14.015349
+        },
+        {
+          "pno": 16.5250305,
+          "iced": 14.2717165
+        },
+        {
+          "pno": 16.705168,
+          "iced": 14.186588
+        },
+        {
+          "pno": 16.7473765,
+          "iced": 14.2884905
+        },
+        {
+          "pno": 16.742342999999998,
+          "iced": 14.258707000000001
+        },
+        {
+          "pno": 16.834105,
+          "iced": 14.212546499999998
+        }
+      ]
+    },
+    "legacy_sse_reg": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/legacy_sse_reg.bin",
+      "count": 19857,
+      "sha256": "41ac0cbb61997c61e80d49b48bcee22bcb00cab23e52a6b3a775edc7379c720e",
+      "kind": "group",
+      "cpu": 7,
+      "ns": {
+        "pno": 12.940599500000001,
+        "iced": 11.2023405
+      },
+      "ratio": 1.1586245302934686,
+      "round_ratio_range": [
+        1.1309959757574903,
+        1.181425858494984
+      ],
+      "samples": [
+        {
+          "pno": 12.911332999999999,
+          "iced": 10.928602
+        },
+        {
+          "pno": 12.979921000000001,
+          "iced": 11.363747499999999
+        },
+        {
+          "pno": 12.940599500000001,
+          "iced": 11.137181
+        },
+        {
+          "pno": 12.9793065,
+          "iced": 11.2023405
+        },
+        {
+          "pno": 13.014699499999999,
+          "iced": 11.1682165
+        },
+        {
+          "pno": 12.8184935,
+          "iced": 11.33381
+        },
+        {
+          "pno": 12.8622825,
+          "iced": 11.285954499999999
+        }
+      ]
+    },
+    "legacy_sse_mem": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/legacy_sse_mem.bin",
+      "count": 22388,
+      "sha256": "8ea88f95eb7a5324321a67c5bf8532d9a6c6164c496535c7fb54c189de6913f1",
+      "kind": "group",
+      "cpu": 7,
+      "ns": {
+        "pno": 16.497502500000003,
+        "iced": 13.505929
+      },
+      "ratio": 1.2183190453697383,
+      "round_ratio_range": [
+        1.1910982576615057,
+        1.3081437186155156
+      ],
+      "samples": [
+        {
+          "pno": 16.504744,
+          "iced": 13.69493
+        },
+        {
+          "pno": 17.752424,
+          "iced": 13.5706985
+        },
+        {
+          "pno": 16.0868885,
+          "iced": 13.505929
+        },
+        {
+          "pno": 16.5104665,
+          "iced": 13.5902465
+        },
+        {
+          "pno": 16.269876,
+          "iced": 13.354364
+        },
+        {
+          "pno": 16.497502500000003,
+          "iced": 13.439839
+        },
+        {
+          "pno": 16.440289999999997,
+          "iced": 13.2181775
+        }
+      ]
+    },
+    "vex": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/vex.bin",
+      "count": 7604,
+      "sha256": "62bfc6562723dff8378c15bf5ffd7828538d72f1988b5fa1b4b9b4477cebad8d",
+      "kind": "group",
+      "cpu": 7,
+      "ns": {
+        "pno": 16.5804695,
+        "iced": 14.427108
+      },
+      "ratio": 1.1579738155172967,
+      "round_ratio_range": [
+        1.1453019953029786,
+        1.1944118322258348
+      ],
+      "samples": [
+        {
+          "pno": 16.5123165,
+          "iced": 14.417434499999999
+        },
+        {
+          "pno": 16.5415875,
+          "iced": 14.125630999999998
+        },
+        {
+          "pno": 16.5804695,
+          "iced": 14.3185185
+        },
+        {
+          "pno": 17.2319085,
+          "iced": 14.427108
+        },
+        {
+          "pno": 16.8828225,
+          "iced": 14.444765
+        },
+        {
+          "pno": 16.657318,
+          "iced": 14.477466
+        },
+        {
+          "pno": 16.5501675,
+          "iced": 14.447876
+        }
+      ]
+    },
+    "vex_mem": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/vex_mem.bin",
+      "count": 3050,
+      "sha256": "dde32fe65f0de6cabcc30c7872f21e211a8740974c8c7f869a164a13a8d67af1",
+      "kind": "group",
+      "cpu": 7,
+      "ns": {
+        "pno": 15.6222365,
+        "iced": 14.673288
+      },
+      "ratio": 1.0661389594479438,
+      "round_ratio_range": [
+        1.0508295879784084,
+        1.0986939931773978
+      ],
+      "samples": [
+        {
+          "pno": 15.4692755,
+          "iced": 14.7210125
+        },
+        {
+          "pno": 15.6634215,
+          "iced": 14.63203
+        },
+        {
+          "pno": 15.6222365,
+          "iced": 14.218914999999999
+        },
+        {
+          "pno": 15.643764000000001,
+          "iced": 14.673288
+        },
+        {
+          "pno": 15.5847525,
+          "iced": 14.6721775
+        },
+        {
+          "pno": 16.0884185,
+          "iced": 14.8212005
+        },
+        {
+          "pno": 15.506682000000001,
+          "iced": 14.7253805
+        }
+      ]
+    },
+    "vex_reg": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/vex_reg.bin",
+      "count": 4554,
+      "sha256": "6315e408f0d9a0c10004e361ee004f3d7e6e7166f402562f1add8fab5df1578a",
+      "kind": "group",
+      "cpu": 7,
+      "ns": {
+        "pno": 13.663694,
+        "iced": 12.091703500000001
+      },
+      "ratio": 1.1263661706395314,
+      "round_ratio_range": [
+        1.100612581336197,
+        1.1380276830261908
+      ],
+      "samples": [
+        {
+          "pno": 13.4771445,
+          "iced": 12.025579
+        },
+        {
+          "pno": 13.595813,
+          "iced": 12.070509
+        },
+        {
+          "pno": 13.687010999999998,
+          "iced": 12.194424000000001
+        },
+        {
+          "pno": 13.743347499999999,
+          "iced": 12.0764615
+        },
+        {
+          "pno": 13.6892105,
+          "iced": 12.102934000000001
+        },
+        {
+          "pno": 13.3835585,
+          "iced": 12.1600995
+        },
+        {
+          "pno": 13.663694,
+          "iced": 12.091703500000001
+        }
+      ]
+    },
+    "x87_reg": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/x87_reg.bin",
+      "count": 9377,
+      "sha256": "9c96c7785a075da3cfec465908dff07c0eca49ac51abb1b2f1fc12434f437fbe",
+      "kind": "group",
+      "cpu": 7,
+      "ns": {
+        "pno": 16.658318,
+        "iced": 9.473953999999999
+      },
+      "ratio": 1.7596831798001131,
+      "round_ratio_range": [
+        1.732668423230646,
+        1.7729089853075617
+      ],
+      "samples": [
+        {
+          "pno": 16.6711575,
+          "iced": 9.473953999999999
+        },
+        {
+          "pno": 16.5391065,
+          "iced": 9.490579
+        },
+        {
+          "pno": 16.700336999999998,
+          "iced": 9.467125
+        },
+        {
+          "pno": 16.53858,
+          "iced": 9.54515
+        },
+        {
+          "pno": 16.609732,
+          "iced": 9.425315
+        },
+        {
+          "pno": 16.768826500000003,
+          "iced": 9.458368499999999
+        },
+        {
+          "pno": 16.658318,
+          "iced": 9.551314999999999
+        }
+      ]
+    },
+    "whole": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/whole.bin",
+      "count": 143370,
+      "sha256": "c0a50a18892c9730834b123ec523a4d9670a50984541e53ec4e1c9cfcc8ebfda",
+      "kind": "group",
+      "cpu": 7,
+      "ns": {
+        "pno": 16.253493,
+        "iced": 13.9209485
+      },
+      "ratio": 1.1680829739784868,
+      "round_ratio_range": [
+        1.1648851636023452,
+        1.175121066906061
+      ],
+      "samples": [
+        {
+          "pno": 16.253493,
+          "iced": 13.9528715
+        },
+        {
+          "pno": 16.2326035,
+          "iced": 13.9267825
+        },
+        {
+          "pno": 16.2567965,
+          "iced": 13.907174999999999
+        },
+        {
+          "pno": 16.2239425,
+          "iced": 13.925853
+        },
+        {
+          "pno": 16.298693,
+          "iced": 13.9209485
+        },
+        {
+          "pno": 16.238686,
+          "iced": 13.901997
+        },
+        {
+          "pno": 16.357187,
+          "iced": 13.919576
+        }
+      ]
+    },
+    "Movaps_xmmm128_xmm": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Movaps_xmmm128_xmm.bin",
+      "count": 2557,
+      "sha256": "8ac45e7a489984b8fa959377416183b5acf013441ad6db847c2ebf082b9904a3",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 8.7200995,
+        "iced": 8.490062
+      },
+      "ratio": 1.023091115235672,
+      "round_ratio_range": [
+        1.0100185281846683,
+        1.0442190533574347
+      ],
+      "samples": [
+        {
+          "pno": 8.7331795,
+          "iced": 8.6436745
+        },
+        {
+          "pno": 8.7263065,
+          "iced": 8.463409
+        },
+        {
+          "pno": 8.722428,
+          "iced": 8.5624955
+        },
+        {
+          "pno": 8.686107,
+          "iced": 8.490062
+        },
+        {
+          "pno": 8.625417500000001,
+          "iced": 8.260161
+        },
+        {
+          "pno": 8.7200995,
+          "iced": 8.6336035
+        },
+        {
+          "pno": 8.552127500000001,
+          "iced": 8.236879
+        }
+      ]
+    },
+    "Fld_m80fp": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Fld_m80fp.bin",
+      "count": 2287,
+      "sha256": "56510ea28fd57070004ce79192f9fdfa90801076033952f703992d7ef46932b1",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 14.417141,
+        "iced": 7.597473
+      },
+      "ratio": 1.9126433689285143,
+      "round_ratio_range": [
+        1.4488190472967035,
+        2.012729758960644
+      ],
+      "samples": [
+        {
+          "pno": 13.954565,
+          "iced": 7.2212445
+        },
+        {
+          "pno": 14.335297,
+          "iced": 7.423057
+        },
+        {
+          "pno": 14.254417,
+          "iced": 9.8386455
+        },
+        {
+          "pno": 14.460412999999999,
+          "iced": 7.5604335
+        },
+        {
+          "pno": 14.4914395,
+          "iced": 7.614769
+        },
+        {
+          "pno": 14.417141,
+          "iced": 7.6373365
+        },
+        {
+          "pno": 15.29166,
+          "iced": 7.597473
+        }
+      ]
+    },
+    "Mov_r64_rm64": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Mov_r64_rm64.bin",
+      "count": 3872,
+      "sha256": "3d8efbec711182de4a6241026557739d75d79a549d5dd926b4d4118672ff87b3",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 13.6140775,
+        "iced": 8.247364000000001
+      },
+      "ratio": 1.6509482908720894,
+      "round_ratio_range": [
+        1.6230369355510466,
+        1.6895281373585755
+      ],
+      "samples": [
+        {
+          "pno": 13.822538,
+          "iced": 8.2931885
+        },
+        {
+          "pno": 13.5399395,
+          "iced": 8.2611215
+        },
+        {
+          "pno": 13.6159715,
+          "iced": 8.247364000000001
+        },
+        {
+          "pno": 13.6140775,
+          "iced": 8.057917
+        },
+        {
+          "pno": 13.310088499999999,
+          "iced": 8.200730499999999
+        },
+        {
+          "pno": 13.4904945,
+          "iced": 8.160378000000001
+        },
+        {
+          "pno": 13.64912,
+          "iced": 8.273989
+        }
+      ]
+    },
+    "Lea_r64_m": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Lea_r64_m.bin",
+      "count": 2504,
+      "sha256": "441ce39087c79ca0a6cfc6cc26bcaae032a555ea98ca9f1129f004d432053a97",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 15.7797755,
+        "iced": 8.47712
+      },
+      "ratio": 1.8520892609395567,
+      "round_ratio_range": [
+        1.7715630745539734,
+        1.9366342151523621
+      ],
+      "samples": [
+        {
+          "pno": 15.207891,
+          "iced": 8.47712
+        },
+        {
+          "pno": 15.7797755,
+          "iced": 8.5199865
+        },
+        {
+          "pno": 16.4079495,
+          "iced": 8.530306
+        },
+        {
+          "pno": 15.798883,
+          "iced": 8.464687000000001
+        },
+        {
+          "pno": 16.283877,
+          "iced": 8.408339000000002
+        },
+        {
+          "pno": 15.02228,
+          "iced": 8.479675499999999
+        },
+        {
+          "pno": 15.2101825,
+          "iced": 8.426272999999998
+        }
+      ]
+    },
+    "Movdqa_xmm_xmmm128": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Movdqa_xmm_xmmm128.bin",
+      "count": 8916,
+      "sha256": "ed8ce793f1bf79ae2c9de74ac8b21ce454c23407b4975b033a30e96fa434f959",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 12.339961,
+        "iced": 10.6143
+      },
+      "ratio": 1.1694095746338333,
+      "round_ratio_range": [
+        1.1496971770363607,
+        1.1811022411649488
+      ],
+      "samples": [
+        {
+          "pno": 12.339961,
+          "iced": 10.6143
+        },
+        {
+          "pno": 12.4609655,
+          "iced": 10.617172
+        },
+        {
+          "pno": 12.369942,
+          "iced": 10.6496405
+        },
+        {
+          "pno": 12.2477315,
+          "iced": 10.6530065
+        },
+        {
+          "pno": 12.524006,
+          "iced": 10.6036595
+        },
+        {
+          "pno": 12.159198,
+          "iced": 10.397724
+        },
+        {
+          "pno": 12.063855499999999,
+          "iced": 10.238799
+        }
+      ]
+    },
+    "Movss_xmm_xmmm32": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Movss_xmm_xmmm32.bin",
+      "count": 1329,
+      "sha256": "8f09c25abb25099823b4f6fa41070d1b1694d26e3b181f26afd8961a011be2bf",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 21.576631,
+        "iced": 10.986333
+      },
+      "ratio": 1.966456656296134,
+      "round_ratio_range": [
+        1.9162894151850378,
+        1.9876906451962373
+      ],
+      "samples": [
+        {
+          "pno": 21.6862845,
+          "iced": 11.094073
+        },
+        {
+          "pno": 21.569052,
+          "iced": 10.986333
+        },
+        {
+          "pno": 21.833609000000003,
+          "iced": 10.98441
+        },
+        {
+          "pno": 21.4363665,
+          "iced": 11.186392999999999
+        },
+        {
+          "pno": 21.576631,
+          "iced": 10.8913105
+        },
+        {
+          "pno": 21.6207475,
+          "iced": 10.9947745
+        },
+        {
+          "pno": 21.387189499999998,
+          "iced": 10.808068500000001
+        }
+      ]
+    },
+    "Fstp_sti": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Fstp_sti.bin",
+      "count": 2285,
+      "sha256": "83add45aab69a9468425fc9468c00dd41826061e0c060960a0cfe076ea03b833",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 10.9420675,
+        "iced": 5.151569
+      },
+      "ratio": 2.104661975495559,
+      "round_ratio_range": [
+        1.404859654855242,
+        2.295036865829664
+      ],
+      "samples": [
+        {
+          "pno": 11.062639,
+          "iced": 7.874551
+        },
+        {
+          "pno": 11.1494945,
+          "iced": 4.8580895
+        },
+        {
+          "pno": 10.8203575,
+          "iced": 4.772367
+        },
+        {
+          "pno": 10.775954,
+          "iced": 5.151569
+        },
+        {
+          "pno": 10.994874,
+          "iced": 5.250488000000001
+        },
+        {
+          "pno": 10.9420675,
+          "iced": 4.7787365
+        },
+        {
+          "pno": 10.908161,
+          "iced": 5.1828565
+        }
+      ]
+    },
+    "Movsd_xmm_xmmm64": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Movsd_xmm_xmmm64.bin",
+      "count": 4288,
+      "sha256": "08eb8ea10d2bc7260b2ecb455cdf93b1db13ea88f2c6a621971520a910074f15",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 14.7888655,
+        "iced": 11.70167
+      },
+      "ratio": 1.2686544598014755,
+      "round_ratio_range": [
+        1.2405777084146514,
+        1.5139043240058285
+      ],
+      "samples": [
+        {
+          "pno": 17.287967000000002,
+          "iced": 11.543668
+        },
+        {
+          "pno": 14.6026265,
+          "iced": 11.70167
+        },
+        {
+          "pno": 17.675842,
+          "iced": 11.6756665
+        },
+        {
+          "pno": 14.7888655,
+          "iced": 11.374215
+        },
+        {
+          "pno": 14.6976245,
+          "iced": 11.8190735
+        },
+        {
+          "pno": 14.6504145,
+          "iced": 11.809348499999999
+        },
+        {
+          "pno": 14.872947499999999,
+          "iced": 11.723403000000001
+        }
+      ]
+    },
+    "Nop_rm32": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Nop_rm32.bin",
+      "count": 3727,
+      "sha256": "f9a6735e2be5cedc44b26e6e3ff8c5d398d6cc1e533848db5ba41c4b390508a1",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 14.426639,
+        "iced": 11.1720895
+      },
+      "ratio": 1.2959878215239884,
+      "round_ratio_range": [
+        1.2715778388857837,
+        1.3061417696214048
+      ],
+      "samples": [
+        {
+          "pno": 14.447177,
+          "iced": 11.113013500000001
+        },
+        {
+          "pno": 14.449889500000001,
+          "iced": 11.063033
+        },
+        {
+          "pno": 14.298116499999999,
+          "iced": 11.2443895
+        },
+        {
+          "pno": 14.2721415,
+          "iced": 11.1720895
+        },
+        {
+          "pno": 14.2319235,
+          "iced": 11.1807675
+        },
+        {
+          "pno": 14.509888499999999,
+          "iced": 11.185955499999999
+        },
+        {
+          "pno": 14.426639,
+          "iced": 11.1317705
+        }
+      ]
+    },
+    "Fstp_m80fp": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Fstp_m80fp.bin",
+      "count": 1094,
+      "sha256": "49af07548dee8d7f68e2ed6fdca7fbabda914ce31b62fe34ba68b988e9fbc3b1",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 14.356182,
+        "iced": 7.292694
+      },
+      "ratio": 1.9631666036126378,
+      "round_ratio_range": [
+        1.9212955608941327,
+        2.008814781114567
+      ],
+      "samples": [
+        {
+          "pno": 14.212619,
+          "iced": 7.2331995
+        },
+        {
+          "pno": 14.2596805,
+          "iced": 7.263612
+        },
+        {
+          "pno": 14.356182,
+          "iced": 7.265288
+        },
+        {
+          "pno": 14.280009,
+          "iced": 7.292694
+        },
+        {
+          "pno": 14.6658515,
+          "iced": 7.300748499999999
+        },
+        {
+          "pno": 14.4659415,
+          "iced": 7.5292639999999995
+        },
+        {
+          "pno": 14.4051195,
+          "iced": 7.4450614999999996
+        }
+      ]
+    },
+    "Call_rel32_64": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Call_rel32_64.bin",
+      "count": 6042,
+      "sha256": "d592b01cf523efb0244e66bb4dc41077ff9fe83993e59142885531a883cfa29b",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 8.3556635,
+        "iced": 6.192366
+      },
+      "ratio": 1.3435368469346236,
+      "round_ratio_range": [
+        1.3098744071078594,
+        1.3679681131125154
+      ],
+      "samples": [
+        {
+          "pno": 8.006904,
+          "iced": 6.1127265
+        },
+        {
+          "pno": 8.3171705,
+          "iced": 6.1612645
+        },
+        {
+          "pno": 8.430492000000001,
+          "iced": 6.162784
+        },
+        {
+          "pno": 8.3556635,
+          "iced": 6.237985500000001
+        },
+        {
+          "pno": 8.322627,
+          "iced": 6.1945655
+        },
+        {
+          "pno": 8.371352,
+          "iced": 6.2556115000000005
+        },
+        {
+          "pno": 8.3894705,
+          "iced": 6.192366
+        }
+      ]
+    },
+    "Subsd_xmm_xmmm64": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Subsd_xmm_xmmm64.bin",
+      "count": 1865,
+      "sha256": "318010b904d60637396c43132a1264213f1799a9bc7b9130bbb0d4bdf024e947",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 14.6775165,
+        "iced": 10.236193
+      },
+      "ratio": 1.458440554999305,
+      "round_ratio_range": [
+        1.4186089780184237,
+        1.4999797834613062
+      ],
+      "samples": [
+        {
+          "pno": 14.928879,
+          "iced": 10.236193
+        },
+        {
+          "pno": 14.389676,
+          "iced": 10.007488
+        },
+        {
+          "pno": 14.3754125,
+          "iced": 9.5837375
+        },
+        {
+          "pno": 14.552635,
+          "iced": 9.9919785
+        },
+        {
+          "pno": 15.043860500000001,
+          "iced": 10.2807785
+        },
+        {
+          "pno": 15.2524775,
+          "iced": 10.339115499999998
+        },
+        {
+          "pno": 14.6775165,
+          "iced": 10.3464145
+        }
+      ]
+    },
+    "Fxch_st0_sti": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Fxch_st0_sti.bin",
+      "count": 1454,
+      "sha256": "ac699453375b8c0a2e017caaed0c14aae9c3b6b83710d2e7b0e492b07a112386",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 10.610768,
+        "iced": 4.892037
+      },
+      "ratio": 2.1635272417499616,
+      "round_ratio_range": [
+        2.080471566310778,
+        2.2876442063037734
+      ],
+      "samples": [
+        {
+          "pno": 10.610768,
+          "iced": 4.892037
+        },
+        {
+          "pno": 10.215627,
+          "iced": 4.8624745
+        },
+        {
+          "pno": 10.472118,
+          "iced": 4.5776865
+        },
+        {
+          "pno": 10.390765,
+          "iced": 4.7713855
+        },
+        {
+          "pno": 10.7976225,
+          "iced": 4.9907495
+        },
+        {
+          "pno": 10.855755,
+          "iced": 5.217930000000001
+        },
+        {
+          "pno": 11.097105500000001,
+          "iced": 5.284098999999999
+        }
+      ]
+    },
+    "Lea_r32_m": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Lea_r32_m.bin",
+      "count": 990,
+      "sha256": "752700f038a05a41f24e8b443e1101251d0c5c829e886d0fd76a87f225cfe81d",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 15.4036625,
+        "iced": 6.612171
+      },
+      "ratio": 2.350121543321752,
+      "round_ratio_range": [
+        2.2727279956321387,
+        2.400728465858769
+      ],
+      "samples": [
+        {
+          "pno": 15.621990499999999,
+          "iced": 6.631167
+        },
+        {
+          "pno": 15.685055000000002,
+          "iced": 6.5334565
+        },
+        {
+          "pno": 15.4036625,
+          "iced": 6.612171
+        },
+        {
+          "pno": 15.347854,
+          "iced": 6.6926245
+        },
+        {
+          "pno": 14.7190865,
+          "iced": 6.476395999999999
+        },
+        {
+          "pno": 15.756116500000001,
+          "iced": 6.6485734999999995
+        },
+        {
+          "pno": 14.876380999999999,
+          "iced": 6.3300475
+        }
+      ]
+    },
+    "Addsd_xmm_xmmm64": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Addsd_xmm_xmmm64.bin",
+      "count": 3074,
+      "sha256": "f45073e46042ed20ea3ff553ab80edaa47a1d364f6725f51553e4f8671542585",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 12.884135,
+        "iced": 10.682985
+      },
+      "ratio": 1.2114022307274548,
+      "round_ratio_range": [
+        1.1692723522498627,
+        1.3131905972729296
+      ],
+      "samples": [
+        {
+          "pno": 12.884135,
+          "iced": 10.617199
+        },
+        {
+          "pno": 12.895,
+          "iced": 10.644689
+        },
+        {
+          "pno": 14.194853,
+          "iced": 10.809438499999999
+        },
+        {
+          "pno": 13.0803955,
+          "iced": 10.742889
+        },
+        {
+          "pno": 12.7480545,
+          "iced": 10.577745
+        },
+        {
+          "pno": 12.491319,
+          "iced": 10.682985
+        },
+        {
+          "pno": 12.665402,
+          "iced": 10.732725
+        }
+      ]
+    },
+    "Mulsd_xmm_xmmm64": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Mulsd_xmm_xmmm64.bin",
+      "count": 3338,
+      "sha256": "a345058622d414d850555f414585076ec3e1f2c78246eb6db2805e2aa41a5e9f",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 12.287168999999999,
+        "iced": 10.295069
+      },
+      "ratio": 1.1935004029599023,
+      "round_ratio_range": [
+        1.1735572916548536,
+        1.2409925439109062
+      ],
+      "samples": [
+        {
+          "pno": 12.20788,
+          "iced": 10.291249
+        },
+        {
+          "pno": 12.673668,
+          "iced": 10.2125255
+        },
+        {
+          "pno": 12.596702,
+          "iced": 10.3469365
+        },
+        {
+          "pno": 12.271155499999999,
+          "iced": 10.3644785
+        },
+        {
+          "pno": 12.572343499999999,
+          "iced": 10.2798895
+        },
+        {
+          "pno": 12.287168999999999,
+          "iced": 10.295069
+        },
+        {
+          "pno": 12.159338,
+          "iced": 10.3610945
+        }
+      ]
+    },
+    "Fld_sti": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Fld_sti.bin",
+      "count": 863,
+      "sha256": "a8f92205aae21a29824b6c39bc51b7698339ef5e2c5c2107e865a0587533dbe5",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 13.059019,
+        "iced": 4.9567255
+      },
+      "ratio": 2.5975348905702944,
+      "round_ratio_range": [
+        2.4653922878208685,
+        2.6790806434918824
+      ],
+      "samples": [
+        {
+          "pno": 13.0067155,
+          "iced": 4.8549175
+        },
+        {
+          "pno": 13.2203915,
+          "iced": 5.0895915
+        },
+        {
+          "pno": 13.465930499999999,
+          "iced": 5.317301
+        },
+        {
+          "pno": 13.059019,
+          "iced": 5.2969335
+        },
+        {
+          "pno": 12.318475,
+          "iced": 4.9567255
+        },
+        {
+          "pno": 12.615283999999999,
+          "iced": 4.7677084999999995
+        },
+        {
+          "pno": 13.1697575,
+          "iced": 4.955185999999999
+        }
+      ]
+    },
+    "Je_rel32_64": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Je_rel32_64.bin",
+      "count": 1653,
+      "sha256": "d050510ab1d683aa0525c30211dd43a19939cd848d0d8220441170e9a4500470",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 8.872247,
+        "iced": 5.3984784999999995
+      },
+      "ratio": 1.6682600477152962,
+      "round_ratio_range": [
+        1.6126398492433835,
+        1.6889159390386081
+      ],
+      "samples": [
+        {
+          "pno": 8.8597355,
+          "iced": 5.245812
+        },
+        {
+          "pno": 8.916756,
+          "iced": 5.4363125
+        },
+        {
+          "pno": 8.775604999999999,
+          "iced": 5.239783
+        },
+        {
+          "pno": 9.006066,
+          "iced": 5.3984784999999995
+        },
+        {
+          "pno": 8.872247,
+          "iced": 5.308635499999999
+        },
+        {
+          "pno": 8.822865499999999,
+          "iced": 5.47107
+        },
+        {
+          "pno": 8.939524,
+          "iced": 5.4850295
+        }
+      ]
+    },
+    "Jne_rel32_64": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Jne_rel32_64.bin",
+      "count": 1658,
+      "sha256": "7cf8816cd96466b49f8035cbacc170b9f0b6e48e4a3d90c66720814b897e8161",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 8.925206,
+        "iced": 5.473183000000001
+      },
+      "ratio": 1.6307158010247416,
+      "round_ratio_range": [
+        1.596287644080926,
+        1.6504522016675964
+      ],
+      "samples": [
+        {
+          "pno": 8.846191000000001,
+          "iced": 5.4693325
+        },
+        {
+          "pno": 8.907788,
+          "iced": 5.4490490000000005
+        },
+        {
+          "pno": 8.925206,
+          "iced": 5.473183000000001
+        },
+        {
+          "pno": 8.966955500000001,
+          "iced": 5.4330295
+        },
+        {
+          "pno": 9.028310000000001,
+          "iced": 5.552300499999999
+        },
+        {
+          "pno": 8.923734,
+          "iced": 5.5903045
+        },
+        {
+          "pno": 8.9954735,
+          "iced": 5.4810525000000005
+        }
+      ]
+    },
+    "Mov_rm32_imm32": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Mov_rm32_imm32.bin",
+      "count": 608,
+      "sha256": "9a025b73448f87a3ebe4d3402b76248e5e6d79df5ad1a9aea098ef1d08d240a6",
+      "kind": "form",
+      "cpu": 7,
+      "ns": {
+        "pno": 18.4983245,
+        "iced": 8.893423
+      },
+      "ratio": 2.0986820945123132,
+      "round_ratio_range": [
+        2.0274591684214283,
+        2.14855936055123
+      ],
+      "samples": [
+        {
+          "pno": 18.4983245,
+          "iced": 8.948868000000001
+        },
+        {
+          "pno": 18.492021,
+          "iced": 8.811254000000002
+        },
+        {
+          "pno": 18.788937,
+          "iced": 8.9188885
+        },
+        {
+          "pno": 19.0484795,
+          "iced": 8.8656985
+        },
+        {
+          "pno": 18.031052000000003,
+          "iced": 8.893423
+        },
+        {
+          "pno": 19.0050115,
+          "iced": 8.905696
+        },
+        {
+          "pno": 18.1863635,
+          "iced": 8.8350195
+        }
+      ]
+    },
+    "Movdqa_xmm_xmmm128_mem": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Movdqa_xmm_xmmm128_mem.bin",
+      "count": 7367,
+      "sha256": "e00af118c5dd87e27b423e2f977700fa32bb07b29fafbe98187d93e243937ea4",
+      "kind": "shape",
+      "cpu": 7,
+      "ns": {
+        "pno": 13.950608500000001,
+        "iced": 10.5324785
+      },
+      "ratio": 1.3256310943335892,
+      "round_ratio_range": [
+        1.2955137386648627,
+        1.3439342812439183
+      ],
+      "samples": [
+        {
+          "pno": 13.9885185,
+          "iced": 10.526282
+        },
+        {
+          "pno": 13.938103,
+          "iced": 10.515623999999999
+        },
+        {
+          "pno": 14.0582115,
+          "iced": 10.534332
+        },
+        {
+          "pno": 13.890474000000001,
+          "iced": 10.3356795
+        },
+        {
+          "pno": 13.962181,
+          "iced": 10.5324785
+        },
+        {
+          "pno": 13.894745,
+          "iced": 10.725278
+        },
+        {
+          "pno": 13.950608500000001,
+          "iced": 10.710913000000001
+        }
+      ]
+    },
+    "Movdqa_xmm_xmmm128_reg": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Movdqa_xmm_xmmm128_reg.bin",
+      "count": 1549,
+      "sha256": "6cb09a28fd95843a9e966a4cb005089e8cf151205d88ab09bb0a267d7568ad51",
+      "kind": "shape",
+      "cpu": 7,
+      "ns": {
+        "pno": 6.3436354999999995,
+        "iced": 9.4257525
+      },
+      "ratio": 0.6590386284808561,
+      "round_ratio_range": [
+        0.6540817443257835,
+        0.7380597798615306
+      ],
+      "samples": [
+        {
+          "pno": 6.7048775,
+          "iced": 9.084464
+        },
+        {
+          "pno": 6.3464825000000005,
+          "iced": 9.672785999999999
+        },
+        {
+          "pno": 6.245614,
+          "iced": 9.548675
+        },
+        {
+          "pno": 6.4772110000000005,
+          "iced": 9.0195675
+        },
+        {
+          "pno": 6.211935,
+          "iced": 9.4257525
+        },
+        {
+          "pno": 6.3436354999999995,
+          "iced": 9.6888965
+        },
+        {
+          "pno": 6.286363,
+          "iced": 9.305770500000001
+        }
+      ]
+    },
+    "Movsd_xmm_xmmm64_mem": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Movsd_xmm_xmmm64_mem.bin",
+      "count": 4288,
+      "sha256": "08eb8ea10d2bc7260b2ecb455cdf93b1db13ea88f2c6a621971520a910074f15",
+      "kind": "shape",
+      "cpu": 7,
+      "ns": {
+        "pno": 14.905308000000002,
+        "iced": 11.900282
+      },
+      "ratio": 1.241804655286028,
+      "round_ratio_range": [
+        1.2154895518958035,
+        1.2741162769479666
+      ],
+      "samples": [
+        {
+          "pno": 14.946372,
+          "iced": 11.733180999999998
+        },
+        {
+          "pno": 14.905308000000002,
+          "iced": 11.900282
+        },
+        {
+          "pno": 14.715589999999999,
+          "iced": 11.967427
+        },
+        {
+          "pno": 15.1169405,
+          "iced": 11.8646475
+        },
+        {
+          "pno": 14.775421,
+          "iced": 12.0911025
+        },
+        {
+          "pno": 14.4497325,
+          "iced": 11.887993999999999
+        },
+        {
+          "pno": 14.9213335,
+          "iced": 12.015846
+        }
+      ]
+    },
+    "Addsd_xmm_xmmm64_mem": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Addsd_xmm_xmmm64_mem.bin",
+      "count": 892,
+      "sha256": "7a5ac681aad0cc5ce16b07ebec96d8017ec526faccedc19445057e7a7b58ca4f",
+      "kind": "shape",
+      "cpu": 7,
+      "ns": {
+        "pno": 14.218552,
+        "iced": 10.982613
+      },
+      "ratio": 1.2927029556509677,
+      "round_ratio_range": [
+        1.2615931136465386,
+        1.321686241698583
+      ],
+      "samples": [
+        {
+          "pno": 13.950739500000001,
+          "iced": 10.854894
+        },
+        {
+          "pno": 14.218552,
+          "iced": 11.1961835
+        },
+        {
+          "pno": 14.235760500000001,
+          "iced": 10.7909665
+        },
+        {
+          "pno": 13.8698595,
+          "iced": 10.728686
+        },
+        {
+          "pno": 13.9489935,
+          "iced": 11.05665
+        },
+        {
+          "pno": 14.5155685,
+          "iced": 10.982613
+        },
+        {
+          "pno": 14.3606255,
+          "iced": 11.108991
+        }
+      ]
+    },
+    "Mulsd_xmm_xmmm64_mem": {
+      "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/Mulsd_xmm_xmmm64_mem.bin",
+      "count": 484,
+      "sha256": "0a23d5d0b77f53e6b5aff441eedea6bcf1e1dbc76aeb8ec36c2ea29527b5bac7",
+      "kind": "shape",
+      "cpu": 7,
+      "ns": {
+        "pno": 14.3159445,
+        "iced": 11.069488
+      },
+      "ratio": 1.2964392979400554,
+      "round_ratio_range": [
+        1.2860002186666009,
+        1.3156475258837625
+      ],
+      "samples": [
+        {
+          "pno": 14.420458,
+          "iced": 11.213418
+        },
+        {
+          "pno": 14.2668935,
+          "iced": 11.0163925
+        },
+        {
+          "pno": 14.563544499999999,
+          "iced": 11.069488
+        },
+        {
+          "pno": 14.4761115,
+          "iced": 11.160165
+        },
+        {
+          "pno": 14.3159445,
+          "iced": 11.094794
+        },
+        {
+          "pno": 14.2373485,
+          "iced": 10.9029055
+        },
+        {
+          "pno": 14.2678875,
+          "iced": 11.005442
+        }
+      ]
+    },
+    "guard_alu": {
+      "path": "/home/javion/share/research/dbt/.work/libm-final3-20261104/corpora/alu.bin",
+      "kind": "guard",
+      "sha256": "e78cdb591b48c230a5c75530f1b26be47f62339a72370fbd3dac52f1b93d080b",
+      "count": 2097152,
+      "cpu": 7,
+      "ns": {
+        "pno": 4.5012025,
+        "iced": 5.275862
+      },
+      "ratio": 0.852496520947667,
+      "round_ratio_range": [
+        0.8377718825217714,
+        0.8998708203289613
+      ],
+      "samples": [
+        {
+          "pno": 4.497918500000001,
+          "iced": 5.2765629999999994
+        },
+        {
+          "pno": 4.4863775,
+          "iced": 5.211437
+        },
+        {
+          "pno": 4.5063425,
+          "iced": 5.30259
+        },
+        {
+          "pno": 4.729941500000001,
+          "iced": 5.256245
+        },
+        {
+          "pno": 4.5012025,
+          "iced": 5.2256025
+        },
+        {
+          "pno": 4.497654000000001,
+          "iced": 5.275862
+        },
+        {
+          "pno": 4.517661,
+          "iced": 5.3924715
+        }
+      ]
+    },
+    "guard_scalar_mix": {
+      "path": "/home/javion/share/research/dbt/.work/libm-final3-20261104/corpora/scalar_mix.bin",
+      "kind": "guard",
+      "sha256": "af9c171a5043cdc2b02eb5924479581b6547a67774e4f9fcea6f1a27041c8f0a",
+      "count": 1553440,
+      "cpu": 7,
+      "ns": {
+        "pno": 5.58402,
+        "iced": 5.890943
+      },
+      "ratio": 0.954788780347495,
+      "round_ratio_range": [
+        0.9228754171896513,
+        0.9700827441112266
+      ],
+      "samples": [
+        {
+          "pno": 5.674599499999999,
+          "iced": 5.943303500000001
+        },
+        {
+          "pno": 5.7381815,
+          "iced": 5.949904500000001
+        },
+        {
+          "pno": 5.6041360000000005,
+          "iced": 5.776967
+        },
+        {
+          "pno": 5.574918,
+          "iced": 5.830201499999999
+        },
+        {
+          "pno": 5.58402,
+          "iced": 5.8704305
+        },
+        {
+          "pno": 5.5203565,
+          "iced": 5.981692000000001
+        },
+        {
+          "pno": 5.5422709999999995,
+          "iced": 5.890943
+        }
+      ]
+    },
+    "guard_sse_reg": {
+      "path": "/home/javion/share/research/dbt/.work/libm-final3-20261104/corpora/sse_reg.bin",
+      "kind": "guard",
+      "sha256": "78979d3991290e621c105fed7f9dd287f6efa274e36b097990f2e7ba3bbf76e4",
+      "count": 967914,
+      "cpu": 7,
+      "ns": {
+        "pno": 6.1042555,
+        "iced": 9.377834
+      },
+      "ratio": 0.6484339913277893,
+      "round_ratio_range": [
+        0.6274024269760405,
+        0.6767984923214008
+      ],
+      "samples": [
+        {
+          "pno": 6.0427225,
+          "iced": 9.209581499999999
+        },
+        {
+          "pno": 6.1042555,
+          "iced": 9.415375000000001
+        },
+        {
+          "pno": 6.106774,
+          "iced": 9.377834
+        },
+        {
+          "pno": 6.035385,
+          "iced": 9.30952
+        },
+        {
+          "pno": 6.0627785,
+          "iced": 9.663301
+        },
+        {
+          "pno": 6.1268495000000005,
+          "iced": 9.4486865
+        },
+        {
+          "pno": 6.1075680000000006,
+          "iced": 9.0242045
+        }
+      ]
+    },
+    "guard_vex_c5_mem": {
+      "path": "/home/javion/share/research/dbt/.work/libm-final3-20261104/corpora/vex_c5_mem.bin",
+      "kind": "guard",
+      "sha256": "551e83d38b00b16cdde1b2d0c73e5b0519090c38317731820a71db4fc69ac9ea",
+      "count": 349525,
+      "cpu": 7,
+      "ns": {
+        "pno": 13.4292435,
+        "iced": 9.807989
+      },
+      "ratio": 1.3683254112973624,
+      "round_ratio_range": [
+        1.3523376198729424,
+        1.4085938876877804
+      ],
+      "samples": [
+        {
+          "pno": 13.390717500000001,
+          "iced": 9.671514
+        },
+        {
+          "pno": 13.721767,
+          "iced": 10.028146
+        },
+        {
+          "pno": 13.381505,
+          "iced": 9.778721
+        },
+        {
+          "pno": 13.4292435,
+          "iced": 9.872918
+        },
+        {
+          "pno": 13.679094,
+          "iced": 9.7111695
+        },
+        {
+          "pno": 13.4534155,
+          "iced": 9.940253
+        },
+        {
+          "pno": 13.2637125,
+          "iced": 9.807989
+        }
+      ]
+    },
+    "guard_vex_rip_imm": {
+      "path": "/home/javion/share/research/dbt/.work/libm-final3-20261104/corpora/vex_rip_imm.bin",
+      "kind": "guard",
+      "sha256": "d53b4680fc82438c9285d165b1f6f9fbcc7dbd13bf189c102f9d2a929528afa7",
+      "count": 209715,
+      "cpu": 7,
+      "ns": {
+        "pno": 9.720911,
+        "iced": 11.114779500000001
+      },
+      "ratio": 0.8768295173923341,
+      "round_ratio_range": [
+        0.8399603342832362,
+        0.9083559981573925
+      ],
+      "samples": [
+        {
+          "pno": 9.962002,
+          "iced": 10.967068000000001
+        },
+        {
+          "pno": 9.7360635,
+          "iced": 10.757157
+        },
+        {
+          "pno": 9.464815,
+          "iced": 11.268169
+        },
+        {
+          "pno": 9.6820585,
+          "iced": 11.020107
+        },
+        {
+          "pno": 9.662561499999999,
+          "iced": 11.114779500000001
+        },
+        {
+          "pno": 9.8280835,
+          "iced": 11.2086595
+        },
+        {
+          "pno": 9.720911,
+          "iced": 11.132279
+        }
+      ]
+    },
+    "guard_vex_sib_disp32": {
+      "path": "/home/javion/share/research/dbt/.work/libm-final3-20261104/corpora/vex_sib_disp32.bin",
+      "kind": "guard",
+      "sha256": "7905fe1ae9eaee0f01c1a5446625f82baf9aa4231c14b16ad15a4bcbf53ca893",
+      "count": 190650,
+      "cpu": 7,
+      "ns": {
+        "pno": 12.773774,
+        "iced": 11.278658
+      },
+      "ratio": 1.1302967030309794,
+      "round_ratio_range": [
+        1.1191113986937111,
+        1.1412476647643883
+      ],
+      "samples": [
+        {
+          "pno": 12.906245,
+          "iced": 11.3693575
+        },
+        {
+          "pno": 12.6948125,
+          "iced": 11.236573499999999
+        },
+        {
+          "pno": 12.522869,
+          "iced": 11.1589585
+        },
+        {
+          "pno": 12.6376785,
+          "iced": 11.292601
+        },
+        {
+          "pno": 12.773774,
+          "iced": 11.278658
+        },
+        {
+          "pno": 12.7843175,
+          "iced": 11.310585499999998
+        },
+        {
+          "pno": 12.855456499999999,
+          "iced": 11.264388
+        }
+      ]
+    },
+    "guard_evex_mem": {
+      "path": "/home/javion/share/research/dbt/.work/libm-final3-20261104/corpora/evex_mem.bin",
+      "kind": "guard",
+      "sha256": "91703f1f8376c686b709ab2168b44f0922abf5ed3c2a51d9424e372c3c4fef4c",
+      "count": 233016,
+      "cpu": 7,
+      "ns": {
+        "pno": 14.3281455,
+        "iced": 13.5776225
+      },
+      "ratio": 1.057147805629089,
+      "round_ratio_range": [
+        1.044115185134928,
+        1.0846885748959363
+      ],
+      "samples": [
+        {
+          "pno": 14.48507,
+          "iced": 13.8730575
+        },
+        {
+          "pno": 14.727492,
+          "iced": 13.5776225
+        },
+        {
+          "pno": 14.3281455,
+          "iced": 13.5656025
+        },
+        {
+          "pno": 14.221690500000001,
+          "iced": 13.4528875
+        },
+        {
+          "pno": 14.216254,
+          "iced": 13.3216945
+        },
+        {
+          "pno": 14.306132000000002,
+          "iced": 13.6370775
+        },
+        {
+          "pno": 14.565866499999998,
+          "iced": 13.717560500000001
+        }
+      ]
+    },
+    "guard_integer_sse_vec_mem_mix": {
+      "path": "/home/javion/share/research/dbt/.work/libm-final3-20261104/corpora/integer_sse_vec_mem_mix.bin",
+      "kind": "guard",
+      "sha256": "98f36686c72aaabd1e4161c7707607313e6749f7a22d5173b1a35895e4fdd4bf",
+      "count": 442719,
+      "cpu": 7,
+      "ns": {
+        "pno": 8.151907,
+        "iced": 8.324494
+      },
+      "ratio": 0.9867784756647071,
+      "round_ratio_range": [
+        0.7088829973469666,
+        1.026827506519714
+      ],
+      "samples": [
+        {
+          "pno": 8.345229,
+          "iced": 8.2465015
+        },
+        {
+          "pno": 8.3281805,
+          "iced": 8.1105935
+        },
+        {
+          "pno": 8.151907,
+          "iced": 8.5251935
+        },
+        {
+          "pno": 8.0926005,
+          "iced": 11.415989
+        },
+        {
+          "pno": 8.0289095,
+          "iced": 8.069139499999999
+        },
+        {
+          "pno": 8.1042895,
+          "iced": 8.3858285
+        },
+        {
+          "pno": 8.2144315,
+          "iced": 8.324494
+        }
+      ]
+    },
+    "guard_bmi": {
+      "path": "/home/javion/share/research/dbt/.work/libm-final3-20261104/corpora/bmi.bin",
+      "kind": "guard",
+      "sha256": "c8e0d90015ebaab350e80c2e644171ec0e567e6c6024fdfe89a9e1a8ba91790a",
+      "count": 419430,
+      "cpu": 7,
+      "ns": {
+        "pno": 25.747180999999998,
+        "iced": 9.7465945
+      },
+      "ratio": 2.6406888635501296,
+      "round_ratio_range": [
+        2.4941909582057322,
+        2.705386464159857
+      ],
+      "samples": [
+        {
+          "pno": 25.771825,
+          "iced": 10.023747
+        },
+        {
+          "pno": 25.745421999999998,
+          "iced": 10.0301315
+        },
+        {
+          "pno": 25.6844635,
+          "iced": 9.7264255
+        },
+        {
+          "pno": 25.933889,
+          "iced": 9.7465945
+        },
+        {
+          "pno": 25.88633,
+          "iced": 10.378647999999998
+        },
+        {
+          "pno": 25.5183955,
+          "iced": 9.43244
+        },
+        {
+          "pno": 25.747180999999998,
+          "iced": 9.731449
+        }
+      ]
+    },
+    "guard_integer_slow_mix": {
+      "path": "/home/javion/share/research/dbt/.work/libm-final3-20261104/corpora/integer_slow_mix.bin",
+      "kind": "guard",
+      "sha256": "c10497745aaa80fb1edefc2fb183b2387678a3e4c59c0847ad5e076d67d072aa",
+      "count": 645276,
+      "cpu": 7,
+      "ns": {
+        "pno": 18.952644499999998,
+        "iced": 7.9342025
+      },
+      "ratio": 2.48330954209248,
+      "round_ratio_range": [
+        2.345424701097697,
+        2.503244544057854
+      ],
+      "samples": [
+        {
+          "pno": 18.7753295,
+          "iced": 7.690526
+        },
+        {
+          "pno": 18.644607999999998,
+          "iced": 7.471503
+        },
+        {
+          "pno": 18.626915,
+          "iced": 7.941809
+        },
+        {
+          "pno": 18.952644499999998,
+          "iced": 7.6320105
+        },
+        {
+          "pno": 20.425334,
+          "iced": 8.159544
+        },
+        {
+          "pno": 19.717739,
+          "iced": 7.9342025
+        },
+        {
+          "pno": 19.290471,
+          "iced": 7.94948
+        }
+      ]
+    }
+  },
+  "counter_samples": [
+    {
+      "stream": "whole",
+      "engine": "pno",
+      "round": 0,
+      "timing": {
+        "count": 143370,
+        "total": 5017950,
+        "reps": 35,
+        "warm": 3,
+        "ns": 86890664,
+        "ns_per_insn": 17.315968,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 73.51244958803025,
+        "cpu_core/instructions/u": 207.16974441243116,
+        "cpu_core/branches/u": 37.086490754601236,
+        "cpu_core/branch-misses/u": 1.1554228524724444,
+        "cpu_core/ld_blocks.store_forward/u": 1.9463217817266782
+      },
+      "perf": "411039716;;cpu_core/cycles/u;97459950;100.00;;\n1158375124;;cpu_core/instructions/u;97459950;100.00;;\n207366517;;cpu_core/branches/u;97459950;100.00;;\n6460466;;cpu_core/branch-misses/u;97459950;100.00;;\n10882722;;cpu_core/ld_blocks.store_forward/u;97459950;100.00;;\n"
+    },
+    {
+      "stream": "whole",
+      "engine": "iced",
+      "round": 0,
+      "timing": {
+        "count": 143370,
+        "total": 5017950,
+        "reps": 35,
+        "warm": 3,
+        "ns": 74093265,
+        "ns_per_insn": 14.765644,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 62.835087088633856,
+        "cpu_core/instructions/u": 143.35405754878448,
+        "cpu_core/branches/u": 21.303336713506205,
+        "cpu_core/branch-misses/u": 1.0715140849478577,
+        "cpu_core/ld_blocks.store_forward/u": 0.3332961335472321
+      },
+      "perf": "351337991;;cpu_core/cycles/u;83577712;100.00;;\n801554178;;cpu_core/instructions/u;83577712;100.00;;\n119116116;;cpu_core/branches/u;83577712;100.00;;\n5991296;;cpu_core/branch-misses/u;83577712;100.00;;\n1863602;;cpu_core/ld_blocks.store_forward/u;83577712;100.00;;\n"
+    },
+    {
+      "stream": "whole",
+      "engine": "iced",
+      "round": 1,
+      "timing": {
+        "count": 143370,
+        "total": 5017950,
+        "reps": 35,
+        "warm": 3,
+        "ns": 73484505,
+        "ns_per_insn": 14.644328,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 62.755043521961284,
+        "cpu_core/instructions/u": 143.35407704290316,
+        "cpu_core/branches/u": 21.303341900014843,
+        "cpu_core/branch-misses/u": 1.0717503393586256,
+        "cpu_core/ld_blocks.store_forward/u": 0.33620916295115916
+      },
+      "perf": "350890433;;cpu_core/cycles/u;82969717;100.00;;\n801554287;;cpu_core/instructions/u;82969717;100.00;;\n119116145;;cpu_core/branches/u;82969717;100.00;;\n5992617;;cpu_core/branch-misses/u;82969717;100.00;;\n1879890;;cpu_core/ld_blocks.store_forward/u;82969717;100.00;;\n"
+    },
+    {
+      "stream": "whole",
+      "engine": "pno",
+      "round": 1,
+      "timing": {
+        "count": 143370,
+        "total": 5017950,
+        "reps": 35,
+        "warm": 3,
+        "ns": 82600876,
+        "ns_per_insn": 16.46108,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 73.19153508136559,
+        "cpu_core/instructions/u": 207.16975085085568,
+        "cpu_core/branches/u": 37.086494868039125,
+        "cpu_core/branch-misses/u": 1.1561103331348153,
+        "cpu_core/ld_blocks.store_forward/u": 1.9558626326360162
+      },
+      "perf": "409245345;;cpu_core/cycles/u;92882164;100.00;;\n1158375160;;cpu_core/instructions/u;92882164;100.00;;\n207366540;;cpu_core/branches/u;92882164;100.00;;\n6464310;;cpu_core/branch-misses/u;92882164;100.00;;\n10936069;;cpu_core/ld_blocks.store_forward/u;92882164;100.00;;\n"
+    },
+    {
+      "stream": "whole",
+      "engine": "pno",
+      "round": 2,
+      "timing": {
+        "count": 143370,
+        "total": 5017950,
+        "reps": 35,
+        "warm": 3,
+        "ns": 82674565,
+        "ns_per_insn": 16.475765,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 72.86794666122978,
+        "cpu_core/instructions/u": 207.1697419085994,
+        "cpu_core/branches/u": 37.08648807192436,
+        "cpu_core/branch-misses/u": 1.154541503694046,
+        "cpu_core/ld_blocks.store_forward/u": 1.9303498389499645
+      },
+      "perf": "407436023;;cpu_core/cycles/u;92811629;100.00;;\n1158375110;;cpu_core/instructions/u;92811629;100.00;;\n207366502;;cpu_core/branches/u;92811629;100.00;;\n6455538;;cpu_core/branch-misses/u;92811629;100.00;;\n10793416;;cpu_core/ld_blocks.store_forward/u;92811629;100.00;;\n"
+    },
+    {
+      "stream": "whole",
+      "engine": "iced",
+      "round": 2,
+      "timing": {
+        "count": 143370,
+        "total": 5017950,
+        "reps": 35,
+        "warm": 3,
+        "ns": 73946806,
+        "ns_per_insn": 14.736457,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 63.433637191201534,
+        "cpu_core/instructions/u": 143.35407632752265,
+        "cpu_core/branches/u": 21.30334046925384,
+        "cpu_core/branch-misses/u": 1.074681789810478,
+        "cpu_core/ld_blocks.store_forward/u": 0.3286905138756991
+      },
+      "perf": "354684742;;cpu_core/cycles/u;83161296;100.00;;\n801554283;;cpu_core/instructions/u;83161296;100.00;;\n119116137;;cpu_core/branches/u;83161296;100.00;;\n6009008;;cpu_core/branch-misses/u;83161296;100.00;;\n1837850;;cpu_core/ld_blocks.store_forward/u;83161296;100.00;;\n"
+    },
+    {
+      "stream": "whole",
+      "engine": "iced",
+      "round": 3,
+      "timing": {
+        "count": 143370,
+        "total": 5017950,
+        "reps": 35,
+        "warm": 3,
+        "ns": 72965430,
+        "ns_per_insn": 14.540884,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 62.658143086831096,
+        "cpu_core/instructions/u": 143.3540836601728,
+        "cpu_core/branches/u": 21.303343509620973,
+        "cpu_core/branch-misses/u": 1.0730374877267532,
+        "cpu_core/ld_blocks.store_forward/u": 0.33195264896457616
+      },
+      "perf": "350348621;;cpu_core/cycles/u;82376878;100.00;;\n801554324;;cpu_core/instructions/u;82376878;100.00;;\n119116154;;cpu_core/branches/u;82376878;100.00;;\n5999814;;cpu_core/branch-misses/u;82376878;100.00;;\n1856090;;cpu_core/ld_blocks.store_forward/u;82376878;100.00;;\n"
+    },
+    {
+      "stream": "whole",
+      "engine": "pno",
+      "round": 3,
+      "timing": {
+        "count": 143370,
+        "total": 5017950,
+        "reps": 35,
+        "warm": 3,
+        "ns": 83458421,
+        "ns_per_insn": 16.631975,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 72.8320012948387,
+        "cpu_core/instructions/u": 207.1697453066568,
+        "cpu_core/branches/u": 37.08648968153049,
+        "cpu_core/branch-misses/u": 1.1552211151708955,
+        "cpu_core/ld_blocks.store_forward/u": 1.9374031330089083
+      },
+      "perf": "407235037;;cpu_core/cycles/u;93609493;100.00;;\n1158375129;;cpu_core/instructions/u;93609493;100.00;;\n207366511;;cpu_core/branches/u;93609493;100.00;;\n6459338;;cpu_core/branch-misses/u;93609493;100.00;;\n10832854;;cpu_core/ld_blocks.store_forward/u;93609493;100.00;;\n"
+    },
+    {
+      "stream": "whole",
+      "engine": "pno",
+      "round": 4,
+      "timing": {
+        "count": 143370,
+        "total": 5017950,
+        "reps": 35,
+        "warm": 3,
+        "ns": 83315062,
+        "ns_per_insn": 16.603406,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 72.83677163087081,
+        "cpu_core/instructions/u": 207.16974012014816,
+        "cpu_core/branches/u": 37.086488966149986,
+        "cpu_core/branch-misses/u": 1.1559406091107285,
+        "cpu_core/ld_blocks.store_forward/u": 1.9423943427709907
+      },
+      "perf": "407261710;;cpu_core/cycles/u;93526110;100.00;;\n1158375100;;cpu_core/instructions/u;93526110;100.00;;\n207366507;;cpu_core/branches/u;93526110;100.00;;\n6463361;;cpu_core/branch-misses/u;93526110;100.00;;\n10860762;;cpu_core/ld_blocks.store_forward/u;93526110;100.00;;\n"
+    },
+    {
+      "stream": "whole",
+      "engine": "iced",
+      "round": 4,
+      "timing": {
+        "count": 143370,
+        "total": 5017950,
+        "reps": 35,
+        "warm": 3,
+        "ns": 72709739,
+        "ns_per_insn": 14.489929,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 62.96793575167712,
+        "cpu_core/instructions/u": 143.35409045628757,
+        "cpu_core/branches/u": 21.303345298072227,
+        "cpu_core/branch-misses/u": 1.0732342173647886,
+        "cpu_core/ld_blocks.store_forward/u": 0.33250492271207904
+      },
+      "perf": "352080805;;cpu_core/cycles/u;81975668;100.00;;\n801554362;;cpu_core/instructions/u;81975668;100.00;;\n119116164;;cpu_core/branches/u;81975668;100.00;;\n6000914;;cpu_core/branch-misses/u;81975668;100.00;;\n1859178;;cpu_core/ld_blocks.store_forward/u;81975668;100.00;;\n"
+    },
+    {
+      "stream": "x87",
+      "engine": "pno",
+      "round": 0,
+      "timing": {
+        "count": 13455,
+        "total": 5005260,
+        "reps": 372,
+        "warm": 3,
+        "ns": 90947832,
+        "ns_per_insn": 18.170451,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 76.52831265763736,
+        "cpu_core/instructions/u": 308.1829605382797,
+        "cpu_core/branches/u": 46.733534160361174,
+        "cpu_core/branch-misses/u": 0.6091289325331879,
+        "cpu_core/ld_blocks.store_forward/u": 4.488175715742783
+      },
+      "perf": "387162856;;cpu_core/cycles/u;92417558;100.00;;\n1559122252;;cpu_core/instructions/u;92417558;100.00;;\n236428688;;cpu_core/branches/u;92417558;100.00;;\n3081632;;cpu_core/branch-misses/u;92417558;100.00;;\n22706040;;cpu_core/ld_blocks.store_forward/u;92417558;100.00;;\n"
+    },
+    {
+      "stream": "x87",
+      "engine": "iced",
+      "round": 0,
+      "timing": {
+        "count": 13455,
+        "total": 5005260,
+        "reps": 372,
+        "warm": 3,
+        "ns": 49774919,
+        "ns_per_insn": 9.944522,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 42.56793310246132,
+        "cpu_core/instructions/u": 119.82745143385753,
+        "cpu_core/branches/u": 17.305533812471833,
+        "cpu_core/branch-misses/u": 0.5533838168204496,
+        "cpu_core/ld_blocks.store_forward/u": 0.0024225748555073254
+      },
+      "perf": "215354579;;cpu_core/cycles/u;51176801;100.00;;\n606216663;;cpu_core/instructions/u;51176801;100.00;;\n87550080;;cpu_core/branches/u;51176801;100.00;;\n2799613;;cpu_core/branch-misses/u;51176801;100.00;;\n12256;;cpu_core/ld_blocks.store_forward/u;51176801;100.00;;\n"
+    },
+    {
+      "stream": "x87",
+      "engine": "iced",
+      "round": 1,
+      "timing": {
+        "count": 13455,
+        "total": 5005260,
+        "reps": 372,
+        "warm": 3,
+        "ns": 49507105,
+        "ns_per_insn": 9.891016,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 42.38755208456874,
+        "cpu_core/instructions/u": 119.82741624959479,
+        "cpu_core/branches/u": 17.30552155727919,
+        "cpu_core/branch-misses/u": 0.5520353503008452,
+        "cpu_core/ld_blocks.store_forward/u": 0.002459933426630929
+      },
+      "perf": "214442017;;cpu_core/cycles/u;50920251;100.00;;\n606216485;;cpu_core/instructions/u;50920251;100.00;;\n87550018;;cpu_core/branches/u;50920251;100.00;;\n2792791;;cpu_core/branch-misses/u;50920251;100.00;;\n12445;;cpu_core/ld_blocks.store_forward/u;50920251;100.00;;\n"
+    },
+    {
+      "stream": "x87",
+      "engine": "pno",
+      "round": 1,
+      "timing": {
+        "count": 13455,
+        "total": 5005260,
+        "reps": 372,
+        "warm": 3,
+        "ns": 89998489,
+        "ns_per_insn": 17.980782,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 76.42031337713577,
+        "cpu_core/instructions/u": 308.18296370091,
+        "cpu_core/branches/u": 46.733534160361174,
+        "cpu_core/branch-misses/u": 0.6092190674984385,
+        "cpu_core/ld_blocks.store_forward/u": 4.419388703084355
+      },
+      "perf": "386616479;;cpu_core/cycles/u;91353853;100.00;;\n1559122268;;cpu_core/instructions/u;91353853;100.00;;\n236428688;;cpu_core/branches/u;91353853;100.00;;\n3082088;;cpu_core/branch-misses/u;91353853;100.00;;\n22358041;;cpu_core/ld_blocks.store_forward/u;91353853;100.00;;\n"
+    },
+    {
+      "stream": "x87",
+      "engine": "pno",
+      "round": 2,
+      "timing": {
+        "count": 13455,
+        "total": 5005260,
+        "reps": 372,
+        "warm": 3,
+        "ns": 89739883,
+        "ns_per_insn": 17.929115,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 76.30207863880389,
+        "cpu_core/instructions/u": 308.1829599452865,
+        "cpu_core/branches/u": 46.73353139305961,
+        "cpu_core/branch-misses/u": 0.608830063964199,
+        "cpu_core/ld_blocks.store_forward/u": 4.516034140594733
+      },
+      "perf": "386018320;;cpu_core/cycles/u;91074044;100.00;;\n1559122249;;cpu_core/instructions/u;91074044;100.00;;\n236428674;;cpu_core/branches/u;91074044;100.00;;\n3080120;;cpu_core/branch-misses/u;91074044;100.00;;\n22846978;;cpu_core/ld_blocks.store_forward/u;91074044;100.00;;\n"
+    },
+    {
+      "stream": "x87",
+      "engine": "iced",
+      "round": 2,
+      "timing": {
+        "count": 13455,
+        "total": 5005260,
+        "reps": 372,
+        "warm": 3,
+        "ns": 50857267,
+        "ns_per_insn": 10.160764,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 43.150485068431415,
+        "cpu_core/instructions/u": 119.82739885512781,
+        "cpu_core/branches/u": 17.305514639025276,
+        "cpu_core/branch-misses/u": 0.5576703669441875,
+        "cpu_core/ld_blocks.store_forward/u": 0.002371379776560165
+      },
+      "perf": "218301756;;cpu_core/cycles/u;52291164;100.00;;\n606216397;;cpu_core/instructions/u;52291164;100.00;;\n87549983;;cpu_core/branches/u;52291164;100.00;;\n2821299;;cpu_core/branch-misses/u;52291164;100.00;;\n11997;;cpu_core/ld_blocks.store_forward/u;52291164;100.00;;\n"
+    },
+    {
+      "stream": "x87",
+      "engine": "iced",
+      "round": 3,
+      "timing": {
+        "count": 13455,
+        "total": 5005260,
+        "reps": 372,
+        "warm": 3,
+        "ns": 49665670,
+        "ns_per_insn": 9.922695,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 42.446287862615335,
+        "cpu_core/instructions/u": 119.82744846889157,
+        "cpu_core/branches/u": 17.30553321947864,
+        "cpu_core/branch-misses/u": 0.5517817468788792,
+        "cpu_core/ld_blocks.store_forward/u": 0.0024876064422780426
+      },
+      "perf": "214739166;;cpu_core/cycles/u;51071275;100.00;;\n606216648;;cpu_core/instructions/u;51071275;100.00;;\n87550077;;cpu_core/branches/u;51071275;100.00;;\n2791508;;cpu_core/branch-misses/u;51071275;100.00;;\n12585;;cpu_core/ld_blocks.store_forward/u;51071275;100.00;;\n"
+    },
+    {
+      "stream": "x87",
+      "engine": "pno",
+      "round": 3,
+      "timing": {
+        "count": 13455,
+        "total": 5005260,
+        "reps": 372,
+        "warm": 3,
+        "ns": 89072652,
+        "ns_per_insn": 17.795809,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 75.85244273662406,
+        "cpu_core/instructions/u": 308.1829603406153,
+        "cpu_core/branches/u": 46.733529416415635,
+        "cpu_core/branch-misses/u": 0.6084801979806606,
+        "cpu_core/ld_blocks.store_forward/u": 4.499008120053449
+      },
+      "perf": "383743576;;cpu_core/cycles/u;90429921;100.00;;\n1559122251;;cpu_core/instructions/u;90429921;100.00;;\n236428664;;cpu_core/branches/u;90429921;100.00;;\n3078350;;cpu_core/branch-misses/u;90429921;100.00;;\n22760842;;cpu_core/ld_blocks.store_forward/u;90429921;100.00;;\n"
+    },
+    {
+      "stream": "x87",
+      "engine": "pno",
+      "round": 4,
+      "timing": {
+        "count": 13455,
+        "total": 5005260,
+        "reps": 372,
+        "warm": 3,
+        "ns": 90131657,
+        "ns_per_insn": 18.007388,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 76.64032076978422,
+        "cpu_core/instructions/u": 308.1829635032457,
+        "cpu_core/branches/u": 46.73353020707322,
+        "cpu_core/branch-misses/u": 0.6131628675569472,
+        "cpu_core/ld_blocks.store_forward/u": 4.489076867730891
+      },
+      "perf": "387729514;;cpu_core/cycles/u;91538929;100.00;;\n1559122267;;cpu_core/instructions/u;91538929;100.00;;\n236428668;;cpu_core/branches/u;91538929;100.00;;\n3102040;;cpu_core/branch-misses/u;91538929;100.00;;\n22710599;;cpu_core/ld_blocks.store_forward/u;91538929;100.00;;\n"
+    },
+    {
+      "stream": "x87",
+      "engine": "iced",
+      "round": 4,
+      "timing": {
+        "count": 13455,
+        "total": 5005260,
+        "reps": 372,
+        "warm": 3,
+        "ns": 50076230,
+        "ns_per_insn": 10.004721,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 42.6996157404113,
+        "cpu_core/instructions/u": 119.82732018469761,
+        "cpu_core/branches/u": 17.305490523968786,
+        "cpu_core/branch-misses/u": 0.5519809925915384,
+        "cpu_core/ld_blocks.store_forward/u": 0.0025463127683294194
+      },
+      "perf": "216020772;;cpu_core/cycles/u;51442555;100.00;;\n606215999;;cpu_core/instructions/u;51442555;100.00;;\n87549861;;cpu_core/branches/u;51442555;100.00;;\n2792516;;cpu_core/branch-misses/u;51442555;100.00;;\n12882;;cpu_core/ld_blocks.store_forward/u;51442555;100.00;;\n"
+    },
+    {
+      "stream": "Fld_m80fp",
+      "engine": "pno",
+      "round": 0,
+      "timing": {
+        "count": 2287,
+        "total": 5001669,
+        "reps": 2187,
+        "warm": 3,
+        "ns": 75976892,
+        "ns_per_insn": 15.190308,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 64.44221251743977,
+        "cpu_core/instructions/u": 352.8395161906731,
+        "cpu_core/branches/u": 54.400845411037764,
+        "cpu_core/branch-misses/u": 0.21281399819630212,
+        "cpu_core/ld_blocks.store_forward/u": 2.011844176308973
+      },
+      "perf": "322908134;;cpu_core/cycles/u;76620874;100.00;;\n1768014246;;cpu_core/instructions/u;76620874;100.00;;\n272592681;;cpu_core/branches/u;76620874;100.00;;\n1066372;;cpu_core/branch-misses/u;76620874;100.00;;\n10080983;;cpu_core/ld_blocks.store_forward/u;76620874;100.00;;\n"
+    },
+    {
+      "stream": "Fld_m80fp",
+      "engine": "iced",
+      "round": 0,
+      "timing": {
+        "count": 2287,
+        "total": 5001669,
+        "reps": 2187,
+        "warm": 3,
+        "ns": 39569605,
+        "ns_per_insn": 7.91128,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 34.26993901393725,
+        "cpu_core/instructions/u": 136.98546544405832,
+        "cpu_core/branches/u": 20.56901000375787,
+        "cpu_core/branch-misses/u": 0.19831137317527261,
+        "cpu_core/ld_blocks.store_forward/u": 0.0063105477609739094
+      },
+      "perf": "171720393;;cpu_core/cycles/u;40460202;100.00;;\n686409099;;cpu_core/instructions/u;40460202;100.00;;\n103067545;;cpu_core/branches/u;40460202;100.00;;\n993702;;cpu_core/branch-misses/u;40460202;100.00;;\n31621;;cpu_core/ld_blocks.store_forward/u;40460202;100.00;;\n"
+    },
+    {
+      "stream": "Fld_m80fp",
+      "engine": "iced",
+      "round": 1,
+      "timing": {
+        "count": 2287,
+        "total": 5001669,
+        "reps": 2187,
+        "warm": 3,
+        "ns": 64995687,
+        "ns_per_insn": 12.9948,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 58.47931724507201,
+        "cpu_core/instructions/u": 136.9854907892266,
+        "cpu_core/branches/u": 20.569019982170573,
+        "cpu_core/branch-misses/u": 0.20897290801080942,
+        "cpu_core/ld_blocks.store_forward/u": 1.1379475642395243
+      },
+      "perf": "293029157;;cpu_core/cycles/u;65982115;100.00;;\n686409226;;cpu_core/instructions/u;65982115;100.00;;\n103067595;;cpu_core/branches/u;65982115;100.00;;\n1047125;;cpu_core/branch-misses/u;65982115;100.00;;\n5702047;;cpu_core/ld_blocks.store_forward/u;65982115;100.00;;\n"
+    },
+    {
+      "stream": "Fld_m80fp",
+      "engine": "pno",
+      "round": 1,
+      "timing": {
+        "count": 2287,
+        "total": 5001669,
+        "reps": 2187,
+        "warm": 3,
+        "ns": 77103016,
+        "ns_per_insn": 15.415458,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 65.470484952853,
+        "cpu_core/instructions/u": 352.83952117987945,
+        "cpu_core/branches/u": 54.40084680801554,
+        "cpu_core/branch-misses/u": 0.21626373503562393,
+        "cpu_core/ld_blocks.store_forward/u": 2.00868241646023
+      },
+      "perf": "328060619;;cpu_core/cycles/u;77638388;100.00;;\n1768014271;;cpu_core/instructions/u;77638388;100.00;;\n272592688;;cpu_core/branches/u;77638388;100.00;;\n1083658;;cpu_core/branch-misses/u;77638388;100.00;;\n10065140;;cpu_core/ld_blocks.store_forward/u;77638388;100.00;;\n"
+    },
+    {
+      "stream": "Fld_m80fp",
+      "engine": "pno",
+      "round": 2,
+      "timing": {
+        "count": 2287,
+        "total": 5001669,
+        "reps": 2187,
+        "warm": 3,
+        "ns": 77542979,
+        "ns_per_insn": 15.503421,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 65.41228326638151,
+        "cpu_core/instructions/u": 352.83951639024133,
+        "cpu_core/branches/u": 54.400845411037764,
+        "cpu_core/branch-misses/u": 0.2157927539560914,
+        "cpu_core/ld_blocks.store_forward/u": 2.008783397996774
+      },
+      "perf": "327768981;;cpu_core/cycles/u;78025037;100.00;;\n1768014247;;cpu_core/instructions/u;78025037;100.00;;\n272592681;;cpu_core/branches/u;78025037;100.00;;\n1081298;;cpu_core/branch-misses/u;78025037;100.00;;\n10065646;;cpu_core/ld_blocks.store_forward/u;78025037;100.00;;\n"
+    },
+    {
+      "stream": "Fld_m80fp",
+      "engine": "iced",
+      "round": 2,
+      "timing": {
+        "count": 2287,
+        "total": 5001669,
+        "reps": 2187,
+        "warm": 3,
+        "ns": 40242864,
+        "ns_per_insn": 8.045887,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 34.15744458438614,
+        "cpu_core/instructions/u": 136.98553090244565,
+        "cpu_core/branches/u": 20.569033951948356,
+        "cpu_core/branch-misses/u": 0.2048629993871259,
+        "cpu_core/ld_blocks.store_forward/u": 0.007246123735909733
+      },
+      "perf": "171156704;;cpu_core/cycles/u;41127455;100.00;;\n686409427;;cpu_core/instructions/u;41127455;100.00;;\n103067665;;cpu_core/branches/u;41127455;100.00;;\n1026531;;cpu_core/branch-misses/u;41127455;100.00;;\n36309;;cpu_core/ld_blocks.store_forward/u;41127455;100.00;;\n"
+    },
+    {
+      "stream": "Fld_m80fp",
+      "engine": "iced",
+      "round": 3,
+      "timing": {
+        "count": 2287,
+        "total": 5001669,
+        "reps": 2187,
+        "warm": 3,
+        "ns": 39954568,
+        "ns_per_insn": 7.988247,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 33.95253109423074,
+        "cpu_core/instructions/u": 136.98547103196944,
+        "cpu_core/branches/u": 20.56901399512295,
+        "cpu_core/branch-misses/u": 0.1989525859755006,
+        "cpu_core/ld_blocks.store_forward/u": 0.00810746032034297
+      },
+      "perf": "170129920;;cpu_core/cycles/u;40839102;100.00;;\n686409127;;cpu_core/instructions/u;40839102;100.00;;\n103067565;;cpu_core/branches/u;40839102;100.00;;\n996915;;cpu_core/branch-misses/u;40839102;100.00;;\n40625;;cpu_core/ld_blocks.store_forward/u;40839102;100.00;;\n"
+    },
+    {
+      "stream": "Fld_m80fp",
+      "engine": "pno",
+      "round": 3,
+      "timing": {
+        "count": 2287,
+        "total": 5001669,
+        "reps": 2187,
+        "warm": 3,
+        "ns": 76417725,
+        "ns_per_insn": 15.278445,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 64.3049590515878,
+        "cpu_core/instructions/u": 352.8395110018985,
+        "cpu_core/branches/u": 54.40084102053617,
+        "cpu_core/branch-misses/u": 0.21707398214702314,
+        "cpu_core/ld_blocks.store_forward/u": 2.0117709347597406
+      },
+      "perf": "322220382;;cpu_core/cycles/u;76947026;100.00;;\n1768014220;;cpu_core/instructions/u;76947026;100.00;;\n272592659;;cpu_core/branches/u;76947026;100.00;;\n1087718;;cpu_core/branch-misses/u;76947026;100.00;;\n10080616;;cpu_core/ld_blocks.store_forward/u;76947026;100.00;;\n"
+    },
+    {
+      "stream": "Fld_m80fp",
+      "engine": "pno",
+      "round": 4,
+      "timing": {
+        "count": 2287,
+        "total": 5001669,
+        "reps": 2187,
+        "warm": 3,
+        "ns": 76225021,
+        "ns_per_insn": 15.239917,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 64.46412910309836,
+        "cpu_core/instructions/u": 352.839510602762,
+        "cpu_core/branches/u": 54.40084241751395,
+        "cpu_core/branch-misses/u": 0.21377571761251707,
+        "cpu_core/ld_blocks.store_forward/u": 2.010505672029132
+      },
+      "perf": "323017954;;cpu_core/cycles/u;76750302;100.00;;\n1768014218;;cpu_core/instructions/u;76750302;100.00;;\n272592666;;cpu_core/branches/u;76750302;100.00;;\n1071191;;cpu_core/branch-misses/u;76750302;100.00;;\n10074276;;cpu_core/ld_blocks.store_forward/u;76750302;100.00;;\n"
+    },
+    {
+      "stream": "Fld_m80fp",
+      "engine": "iced",
+      "round": 4,
+      "timing": {
+        "count": 2287,
+        "total": 5001669,
+        "reps": 2187,
+        "warm": 3,
+        "ns": 39965274,
+        "ns_per_insn": 7.990388,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 33.93541751774212,
+        "cpu_core/instructions/u": 136.9854590578742,
+        "cpu_core/branches/u": 20.56901000375787,
+        "cpu_core/branch-misses/u": 0.20083790727140904,
+        "cpu_core/ld_blocks.store_forward/u": 0.007245125894639537
+      },
+      "perf": "170044167;;cpu_core/cycles/u;40864734;100.00;;\n686409067;;cpu_core/instructions/u;40864734;100.00;;\n103067545;;cpu_core/branches/u;40864734;100.00;;\n1006362;;cpu_core/branch-misses/u;40864734;100.00;;\n36304;;cpu_core/ld_blocks.store_forward/u;40864734;100.00;;\n"
+    },
+    {
+      "stream": "Fstp_m80fp",
+      "engine": "pno",
+      "round": 0,
+      "timing": {
+        "count": 1094,
+        "total": 5000674,
+        "reps": 4571,
+        "warm": 3,
+        "ns": 74295712,
+        "ns_per_insn": 14.85714,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 63.833666796535496,
+        "cpu_core/instructions/u": 354.50992717355473,
+        "cpu_core/branches/u": 53.95842798773239,
+        "cpu_core/branch-misses/u": 0.14998111906973957,
+        "cpu_core/ld_blocks.store_forward/u": 2.0120010789103007
+      },
+      "perf": "319490694;;cpu_core/cycles/u;74787311;100.00;;\n1774339911;;cpu_core/instructions/u;74787311;100.00;;\n270064630;;cpu_core/branches/u;74787311;100.00;;\n750663;;cpu_core/branch-misses/u;74787311;100.00;;\n10070166;;cpu_core/ld_blocks.store_forward/u;74787311;100.00;;\n"
+    },
+    {
+      "stream": "Fstp_m80fp",
+      "engine": "iced",
+      "round": 0,
+      "timing": {
+        "count": 1094,
+        "total": 5000674,
+        "reps": 4571,
+        "warm": 3,
+        "ns": 37615664,
+        "ns_per_insn": 7.522119,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 32.96338657955465,
+        "cpu_core/instructions/u": 138.45497987033096,
+        "cpu_core/branches/u": 20.457886934196463,
+        "cpu_core/branch-misses/u": 0.15006723209558345,
+        "cpu_core/ld_blocks.store_forward/u": 0.012432043635927714
+      },
+      "perf": "164983398;;cpu_core/cycles/u;38429120;100.00;;\n692974097;;cpu_core/instructions/u;38429120;100.00;;\n102392747;;cpu_core/branches/u;38429120;100.00;;\n751094;;cpu_core/branch-misses/u;38429120;100.00;;\n62223;;cpu_core/ld_blocks.store_forward/u;38429120;100.00;;\n"
+    },
+    {
+      "stream": "Fstp_m80fp",
+      "engine": "iced",
+      "round": 1,
+      "timing": {
+        "count": 1094,
+        "total": 5000674,
+        "reps": 4571,
+        "warm": 3,
+        "ns": 37679425,
+        "ns_per_insn": 7.534869,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 32.482775996243795,
+        "cpu_core/instructions/u": 138.4548494021039,
+        "cpu_core/branches/u": 20.4578419796006,
+        "cpu_core/branch-misses/u": 0.14628705007941978,
+        "cpu_core/ld_blocks.store_forward/u": 0.015544100458536879
+      },
+      "perf": "162577918;;cpu_core/cycles/u;38653013;100.00;;\n692973444;;cpu_core/instructions/u;38653013;100.00;;\n102392522;;cpu_core/branches/u;38653013;100.00;;\n732174;;cpu_core/branch-misses/u;38653013;100.00;;\n77799;;cpu_core/ld_blocks.store_forward/u;38653013;100.00;;\n"
+    },
+    {
+      "stream": "Fstp_m80fp",
+      "engine": "pno",
+      "round": 1,
+      "timing": {
+        "count": 1094,
+        "total": 5000674,
+        "reps": 4571,
+        "warm": 3,
+        "ns": 76193631,
+        "ns_per_insn": 15.236672,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 64.07195592451623,
+        "cpu_core/instructions/u": 354.5099173834427,
+        "cpu_core/branches/u": 53.95842059519885,
+        "cpu_core/branch-misses/u": 0.15008561353033437,
+        "cpu_core/ld_blocks.store_forward/u": 2.013074594659394
+      },
+      "perf": "320683343;;cpu_core/cycles/u;76544149;100.00;;\n1774339862;;cpu_core/instructions/u;76544149;100.00;;\n270064593;;cpu_core/branches/u;76544149;100.00;;\n751186;;cpu_core/branch-misses/u;76544149;100.00;;\n10075539;;cpu_core/ld_blocks.store_forward/u;76544149;100.00;;\n"
+    },
+    {
+      "stream": "Fstp_m80fp",
+      "engine": "pno",
+      "round": 2,
+      "timing": {
+        "count": 1094,
+        "total": 5000674,
+        "reps": 4571,
+        "warm": 3,
+        "ns": 76759132,
+        "ns_per_insn": 15.349757,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 64.10799712290587,
+        "cpu_core/instructions/u": 354.5099219788014,
+        "cpu_core/branches/u": 53.958425190557534,
+        "cpu_core/branch-misses/u": 0.1497541483102067,
+        "cpu_core/ld_blocks.store_forward/u": 2.0131806875056193
+      },
+      "perf": "320863731;;cpu_core/cycles/u;77218609;100.00;;\n1774339885;;cpu_core/instructions/u;77218609;100.00;;\n270064616;;cpu_core/branches/u;77218609;100.00;;\n749527;;cpu_core/branch-misses/u;77218609;100.00;;\n10076070;;cpu_core/ld_blocks.store_forward/u;77218609;100.00;;\n"
+    },
+    {
+      "stream": "Fstp_m80fp",
+      "engine": "iced",
+      "round": 2,
+      "timing": {
+        "count": 1094,
+        "total": 5000674,
+        "reps": 4571,
+        "warm": 3,
+        "ns": 38771386,
+        "ns_per_insn": 7.753232,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 32.7897435590054,
+        "cpu_core/instructions/u": 138.45496928102617,
+        "cpu_core/branches/u": 20.457884336819813,
+        "cpu_core/branch-misses/u": 0.14733019650153345,
+        "cpu_core/ld_blocks.store_forward/u": 0.013265002347628894
+      },
+      "perf": "164114306;;cpu_core/cycles/u;39604774;100.00;;\n692974044;;cpu_core/instructions/u;39604774;100.00;;\n102392734;;cpu_core/branches/u;39604774;100.00;;\n737395;;cpu_core/branch-misses/u;39604774;100.00;;\n66392;;cpu_core/ld_blocks.store_forward/u;39604774;100.00;;\n"
+    },
+    {
+      "stream": "Fstp_m80fp",
+      "engine": "iced",
+      "round": 3,
+      "timing": {
+        "count": 1094,
+        "total": 5000674,
+        "reps": 4571,
+        "warm": 3,
+        "ns": 40232370,
+        "ns_per_insn": 8.045389,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 33.39888472642631,
+        "cpu_core/instructions/u": 138.45495729313393,
+        "cpu_core/branches/u": 20.45787954166292,
+        "cpu_core/branch-misses/u": 0.14742470105193756,
+        "cpu_core/ld_blocks.store_forward/u": 0.012572501773209059
+      },
+      "perf": "167163088;;cpu_core/cycles/u;41101691;100.00;;\n692973984;;cpu_core/instructions/u;41101691;100.00;;\n102392710;;cpu_core/branches/u;41101691;100.00;;\n737868;;cpu_core/branch-misses/u;41101691;100.00;;\n62926;;cpu_core/ld_blocks.store_forward/u;41101691;100.00;;\n"
+    },
+    {
+      "stream": "Fstp_m80fp",
+      "engine": "pno",
+      "round": 3,
+      "timing": {
+        "count": 1094,
+        "total": 5000674,
+        "reps": 4571,
+        "warm": 3,
+        "ns": 77789066,
+        "ns_per_insn": 15.555716,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 65.16678434780871,
+        "cpu_core/instructions/u": 354.5099155852589,
+        "cpu_core/branches/u": 53.95841899681322,
+        "cpu_core/branch-misses/u": 0.15059649753748713,
+        "cpu_core/ld_blocks.store_forward/u": 2.0097901119868933
+      },
+      "perf": "326163014;;cpu_core/cycles/u;78286820;100.00;;\n1774339853;;cpu_core/instructions/u;78286820;100.00;;\n270064585;;cpu_core/branches/u;78286820;100.00;;\n753743;;cpu_core/branch-misses/u;78286820;100.00;;\n10059100;;cpu_core/ld_blocks.store_forward/u;78286820;100.00;;\n"
+    },
+    {
+      "stream": "Fstp_m80fp",
+      "engine": "pno",
+      "round": 4,
+      "timing": {
+        "count": 1094,
+        "total": 5000674,
+        "reps": 4571,
+        "warm": 3,
+        "ns": 78353800,
+        "ns_per_insn": 15.668648,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 65.47998361654729,
+        "cpu_core/instructions/u": 354.5099233773888,
+        "cpu_core/branches/u": 53.95842219358448,
+        "cpu_core/branch-misses/u": 0.14750282214962887,
+        "cpu_core/ld_blocks.store_forward/u": 2.0082540633959702
+      },
+      "perf": "327730592;;cpu_core/cycles/u;78875873;100.00;;\n1774339892;;cpu_core/instructions/u;78875873;100.00;;\n270064601;;cpu_core/branches/u;78875873;100.00;;\n738259;;cpu_core/branch-misses/u;78875873;100.00;;\n10051412;;cpu_core/ld_blocks.store_forward/u;78875873;100.00;;\n"
+    },
+    {
+      "stream": "Fstp_m80fp",
+      "engine": "iced",
+      "round": 4,
+      "timing": {
+        "count": 1094,
+        "total": 5000674,
+        "reps": 4571,
+        "warm": 3,
+        "ns": 39703311,
+        "ns_per_insn": 7.939592,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 33.36676157081348,
+        "cpu_core/instructions/u": 138.4550236261376,
+        "cpu_core/branches/u": 20.457900320676117,
+        "cpu_core/branch-misses/u": 0.17295611432453223,
+        "cpu_core/ld_blocks.store_forward/u": 0.012791880200996994
+      },
+      "perf": "167002310;;cpu_core/cycles/u;40576581;100.00;;\n692974316;;cpu_core/instructions/u;40576581;100.00;;\n102392814;;cpu_core/branches/u;40576581;100.00;;\n865654;;cpu_core/branch-misses/u;40576581;100.00;;\n64024;;cpu_core/ld_blocks.store_forward/u;40576581;100.00;;\n"
+    },
+    {
+      "stream": "Movdqa_xmm_xmmm128_mem",
+      "engine": "pno",
+      "round": 0,
+      "timing": {
+        "count": 7367,
+        "total": 5002193,
+        "reps": 679,
+        "warm": 3,
+        "ns": 69927196,
+        "ns_per_insn": 13.979308,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 62.65571110613374,
+        "cpu_core/instructions/u": 204.27064700900954,
+        "cpu_core/branches/u": 41.43849118611131,
+        "cpu_core/branch-misses/u": 0.2340237150316764,
+        "cpu_core/ld_blocks.store_forward/u": 2.0145953791402085
+      },
+      "perf": "315262298;;cpu_core/cycles/u;70784943;100.00;;\n1027820648;;cpu_core/instructions/u;70784943;100.00;;\n208504440;;cpu_core/branches/u;70784943;100.00;;\n1177528;;cpu_core/branch-misses/u;70784943;100.00;;\n10136761;;cpu_core/ld_blocks.store_forward/u;70784943;100.00;;\n"
+    },
+    {
+      "stream": "Movdqa_xmm_xmmm128_mem",
+      "engine": "iced",
+      "round": 0,
+      "timing": {
+        "count": 7367,
+        "total": 5002193,
+        "reps": 679,
+        "warm": 3,
+        "ns": 55151761,
+        "ns_per_insn": 11.025516,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 48.067045454771296,
+        "cpu_core/instructions/u": 174.22150279997004,
+        "cpu_core/branches/u": 27.47533667311848,
+        "cpu_core/branch-misses/u": 0.3240979469801324,
+        "cpu_core/ld_blocks.store_forward/u": 1.2539934625961486
+      },
+      "perf": "241857078;;cpu_core/cycles/u;56305222;100.00;;\n876623541;;cpu_core/instructions/u;56305222;100.00;;\n138246580;;cpu_core/branches/u;56305222;100.00;;\n1630751;;cpu_core/branch-misses/u;56305222;100.00;;\n6309670;;cpu_core/ld_blocks.store_forward/u;56305222;100.00;;\n"
+    },
+    {
+      "stream": "Movdqa_xmm_xmmm128_mem",
+      "engine": "iced",
+      "round": 1,
+      "timing": {
+        "count": 7367,
+        "total": 5002193,
+        "reps": 679,
+        "warm": 3,
+        "ns": 55150503,
+        "ns_per_insn": 11.025265,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 47.44505045153082,
+        "cpu_core/instructions/u": 174.22149008051218,
+        "cpu_core/branches/u": 27.475327928491208,
+        "cpu_core/branch-misses/u": 0.3246576031254888,
+        "cpu_core/ld_blocks.store_forward/u": 1.2715278314655936
+      },
+      "perf": "238727410;;cpu_core/cycles/u;56361500;100.00;;\n876623477;;cpu_core/instructions/u;56361500;100.00;;\n138246536;;cpu_core/branches/u;56361500;100.00;;\n1633567;;cpu_core/branch-misses/u;56361500;100.00;;\n6397897;;cpu_core/ld_blocks.store_forward/u;56361500;100.00;;\n"
+    },
+    {
+      "stream": "Movdqa_xmm_xmmm128_mem",
+      "engine": "pno",
+      "round": 1,
+      "timing": {
+        "count": 7367,
+        "total": 5002193,
+        "reps": 679,
+        "warm": 3,
+        "ns": 71508100,
+        "ns_per_insn": 14.29535,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 64.07126831477717,
+        "cpu_core/instructions/u": 204.27064164298827,
+        "cpu_core/branches/u": 41.43849257730201,
+        "cpu_core/branch-misses/u": 0.23200191745827073,
+        "cpu_core/ld_blocks.store_forward/u": 2.015993327054426
+      },
+      "perf": "322384902;;cpu_core/cycles/u;72340582;100.00;;\n1027820621;;cpu_core/instructions/u;72340582;100.00;;\n208504447;;cpu_core/branches/u;72340582;100.00;;\n1167355;;cpu_core/branch-misses/u;72340582;100.00;;\n10143795;;cpu_core/ld_blocks.store_forward/u;72340582;100.00;;\n"
+    },
+    {
+      "stream": "Movdqa_xmm_xmmm128_mem",
+      "engine": "pno",
+      "round": 2,
+      "timing": {
+        "count": 7367,
+        "total": 5002193,
+        "reps": 679,
+        "warm": 3,
+        "ns": 69392912,
+        "ns_per_insn": 13.872498,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 62.20398234300761,
+        "cpu_core/instructions/u": 204.27065058635708,
+        "cpu_core/branches/u": 41.438491782335895,
+        "cpu_core/branch-misses/u": 0.2262547099258078,
+        "cpu_core/ld_blocks.store_forward/u": 2.0139407245440424
+      },
+      "perf": "312989352;;cpu_core/cycles/u;70230692;100.00;;\n1027820666;;cpu_core/instructions/u;70230692;100.00;;\n208504443;;cpu_core/branches/u;70230692;100.00;;\n1138437;;cpu_core/branch-misses/u;70230692;100.00;;\n10133467;;cpu_core/ld_blocks.store_forward/u;70230692;100.00;;\n"
+    },
+    {
+      "stream": "Movdqa_xmm_xmmm128_mem",
+      "engine": "iced",
+      "round": 2,
+      "timing": {
+        "count": 7367,
+        "total": 5002193,
+        "reps": 679,
+        "warm": 3,
+        "ns": 55522294,
+        "ns_per_insn": 11.099591,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 47.18568858275627,
+        "cpu_core/instructions/u": 174.2216278083917,
+        "cpu_core/branches/u": 27.475374235267438,
+        "cpu_core/branch-misses/u": 0.3247011275203159,
+        "cpu_core/ld_blocks.store_forward/u": 1.2658738337101805
+      },
+      "perf": "237422389;;cpu_core/cycles/u;56764420;100.00;;\n876624170;;cpu_core/instructions/u;56764420;100.00;;\n138246769;;cpu_core/branches/u;56764420;100.00;;\n1633786;;cpu_core/branch-misses/u;56764420;100.00;;\n6369448;;cpu_core/ld_blocks.store_forward/u;56764420;100.00;;\n"
+    },
+    {
+      "stream": "Movdqa_xmm_xmmm128_mem",
+      "engine": "iced",
+      "round": 3,
+      "timing": {
+        "count": 7367,
+        "total": 5002193,
+        "reps": 679,
+        "warm": 3,
+        "ns": 55637122,
+        "ns_per_insn": 11.122546,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 47.17181562907358,
+        "cpu_core/instructions/u": 174.22147139880846,
+        "cpu_core/branches/u": 27.47532355617757,
+        "cpu_core/branch-misses/u": 0.32113510826742897,
+        "cpu_core/ld_blocks.store_forward/u": 1.269794805333666
+      },
+      "perf": "237352585;;cpu_core/cycles/u;56776292;100.00;;\n876623383;;cpu_core/instructions/u;56776292;100.00;;\n138246514;;cpu_core/branches/u;56776292;100.00;;\n1615843;;cpu_core/branch-misses/u;56776292;100.00;;\n6389177;;cpu_core/ld_blocks.store_forward/u;56776292;100.00;;\n"
+    },
+    {
+      "stream": "Movdqa_xmm_xmmm128_mem",
+      "engine": "pno",
+      "round": 3,
+      "timing": {
+        "count": 7367,
+        "total": 5002193,
+        "reps": 679,
+        "warm": 3,
+        "ns": 69759327,
+        "ns_per_insn": 13.945749,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 62.570411241933826,
+        "cpu_core/instructions/u": 204.2706493939079,
+        "cpu_core/branches/u": 41.43849039114519,
+        "cpu_core/branch-misses/u": 0.22421482687327307,
+        "cpu_core/ld_blocks.store_forward/u": 2.0148917027597846
+      },
+      "perf": "314833098;;cpu_core/cycles/u;70651156;100.00;;\n1027820660;;cpu_core/instructions/u;70651156;100.00;;\n208504436;;cpu_core/branches/u;70651156;100.00;;\n1128173;;cpu_core/branch-misses/u;70651156;100.00;;\n10138252;;cpu_core/ld_blocks.store_forward/u;70651156;100.00;;\n"
+    },
+    {
+      "stream": "Movdqa_xmm_xmmm128_mem",
+      "engine": "pno",
+      "round": 4,
+      "timing": {
+        "count": 7367,
+        "total": 5002193,
+        "reps": 679,
+        "warm": 3,
+        "ns": 69688427,
+        "ns_per_insn": 13.931575,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 62.451800310076536,
+        "cpu_core/instructions/u": 204.27063886060685,
+        "cpu_core/branches/u": 41.43849058988672,
+        "cpu_core/branch-misses/u": 0.22345126191927478,
+        "cpu_core/ld_blocks.store_forward/u": 2.0205294037098285
+      },
+      "perf": "314236288;;cpu_core/cycles/u;70505862;100.00;;\n1027820607;;cpu_core/instructions/u;70505862;100.00;;\n208504437;;cpu_core/branches/u;70505862;100.00;;\n1124331;;cpu_core/branch-misses/u;70505862;100.00;;\n10166619;;cpu_core/ld_blocks.store_forward/u;70505862;100.00;;\n"
+    },
+    {
+      "stream": "Movdqa_xmm_xmmm128_mem",
+      "engine": "iced",
+      "round": 4,
+      "timing": {
+        "count": 7367,
+        "total": 5002193,
+        "reps": 679,
+        "warm": 3,
+        "ns": 56046104,
+        "ns_per_insn": 11.204307,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 47.57594957211943,
+        "cpu_core/instructions/u": 174.22157514188655,
+        "cpu_core/branches/u": 27.475356547271367,
+        "cpu_core/branch-misses/u": 0.32330914185196497,
+        "cpu_core/ld_blocks.store_forward/u": 1.2694404491876539
+      },
+      "perf": "239386050;;cpu_core/cycles/u;57169231;100.00;;\n876623905;;cpu_core/instructions/u;57169231;100.00;;\n138246680;;cpu_core/branches/u;57169231;100.00;;\n1626782;;cpu_core/branch-misses/u;57169231;100.00;;\n6387394;;cpu_core/ld_blocks.store_forward/u;57169231;100.00;;\n"
+    },
+    {
+      "stream": "Movss_xmm_xmmm32",
+      "engine": "pno",
+      "round": 0,
+      "timing": {
+        "count": 1329,
+        "total": 5001027,
+        "reps": 3763,
+        "warm": 3,
+        "ns": 116207473,
+        "ns_per_insn": 23.236722,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 97.10839269302963,
+        "cpu_core/instructions/u": 500.548130241975,
+        "cpu_core/branches/u": 93.9512182844843,
+        "cpu_core/branch-misses/u": 0.3315735657744585,
+        "cpu_core/ld_blocks.store_forward/u": 7.080138935746112
+      },
+      "perf": "486157922;;cpu_core/cycles/u;116805827;100.00;;\n2505915628;;cpu_core/instructions/u;116805827;100.00;;\n470352024;;cpu_core/branches/u;116805827;100.00;;\n1659971;;cpu_core/branch-misses/u;116805827;100.00;;\n35445604;;cpu_core/ld_blocks.store_forward/u;116805827;100.00;;\n"
+    },
+    {
+      "stream": "Movss_xmm_xmmm32",
+      "engine": "iced",
+      "round": 0,
+      "timing": {
+        "count": 1329,
+        "total": 5001027,
+        "reps": 3763,
+        "warm": 3,
+        "ns": 58585709,
+        "ns_per_insn": 11.714736,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 50.12276026632614,
+        "cpu_core/instructions/u": 194.14193813727906,
+        "cpu_core/branches/u": 30.732856897739527,
+        "cpu_core/branch-misses/u": 0.24905245205931756,
+        "cpu_core/ld_blocks.store_forward/u": 1.177989003150603
+      },
+      "perf": "250931730;;cpu_core/cycles/u;59384926;100.00;;\n971941133;;cpu_core/instructions/u;59384926;100.00;;\n153859223;;cpu_core/branches/u;59384926;100.00;;\n1246842;;cpu_core/branch-misses/u;59384926;100.00;;\n5897417;;cpu_core/ld_blocks.store_forward/u;59384926;100.00;;\n"
+    },
+    {
+      "stream": "Movss_xmm_xmmm32",
+      "engine": "iced",
+      "round": 1,
+      "timing": {
+        "count": 1329,
+        "total": 5001027,
+        "reps": 3763,
+        "warm": 3,
+        "ns": 58958284,
+        "ns_per_insn": 11.789235,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 50.371327134397305,
+        "cpu_core/instructions/u": 194.14194033449166,
+        "cpu_core/branches/u": 30.732856697992926,
+        "cpu_core/branch-misses/u": 0.24699126687883752,
+        "cpu_core/ld_blocks.store_forward/u": 1.1758543112207853
+      },
+      "perf": "252176141;;cpu_core/cycles/u;59783722;100.00;;\n971941144;;cpu_core/instructions/u;59783722;100.00;;\n153859222;;cpu_core/branches/u;59783722;100.00;;\n1236523;;cpu_core/branch-misses/u;59783722;100.00;;\n5886730;;cpu_core/ld_blocks.store_forward/u;59783722;100.00;;\n"
+    },
+    {
+      "stream": "Movss_xmm_xmmm32",
+      "engine": "pno",
+      "round": 1,
+      "timing": {
+        "count": 1329,
+        "total": 5001027,
+        "reps": 3763,
+        "warm": 3,
+        "ns": 113217177,
+        "ns_per_insn": 22.638785,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 96.70088645544263,
+        "cpu_core/instructions/u": 500.54811705869935,
+        "cpu_core/branches/u": 93.95120949563383,
+        "cpu_core/branch-misses/u": 0.32988710521832004,
+        "cpu_core/ld_blocks.store_forward/u": 7.069639854880099
+      },
+      "perf": "484117806;;cpu_core/cycles/u;113746308;100.00;;\n2505915562;;cpu_core/instructions/u;113746308;100.00;;\n470351980;;cpu_core/branches/u;113746308;100.00;;\n1651528;;cpu_core/branch-misses/u;113746308;100.00;;\n35393042;;cpu_core/ld_blocks.store_forward/u;113746308;100.00;;\n"
+    },
+    {
+      "stream": "Movss_xmm_xmmm32",
+      "engine": "pno",
+      "round": 2,
+      "timing": {
+        "count": 1329,
+        "total": 5001027,
+        "reps": 3763,
+        "warm": 3,
+        "ns": 115450929,
+        "ns_per_insn": 23.085444,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 98.97084079137207,
+        "cpu_core/instructions/u": 500.5481110663013,
+        "cpu_core/branches/u": 93.95120889639404,
+        "cpu_core/branch-misses/u": 0.3322269369078387,
+        "cpu_core/ld_blocks.store_forward/u": 7.0665623589913835
+      },
+      "perf": "495481976;;cpu_core/cycles/u;115946206;100.00;;\n2505915532;;cpu_core/instructions/u;115946206;100.00;;\n470351977;;cpu_core/branches/u;115946206;100.00;;\n1663242;;cpu_core/branch-misses/u;115946206;100.00;;\n35377635;;cpu_core/ld_blocks.store_forward/u;115946206;100.00;;\n"
+    },
+    {
+      "stream": "Movss_xmm_xmmm32",
+      "engine": "iced",
+      "round": 2,
+      "timing": {
+        "count": 1329,
+        "total": 5001027,
+        "reps": 3763,
+        "warm": 3,
+        "ns": 57403089,
+        "ns_per_insn": 11.47826,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 49.962487987738754,
+        "cpu_core/instructions/u": 194.14199706252649,
+        "cpu_core/branches/u": 30.73287747163948,
+        "cpu_core/branch-misses/u": 0.24555169312210529,
+        "cpu_core/ld_blocks.store_forward/u": 1.172209734730521
+      },
+      "perf": "250129352;;cpu_core/cycles/u;58447894;100.00;;\n971941428;;cpu_core/instructions/u;58447894;100.00;;\n153859326;;cpu_core/branches/u;58447894;100.00;;\n1229316;;cpu_core/branch-misses/u;58447894;100.00;;\n5868484;;cpu_core/ld_blocks.store_forward/u;58447894;100.00;;\n"
+    },
+    {
+      "stream": "Movss_xmm_xmmm32",
+      "engine": "iced",
+      "round": 3,
+      "timing": {
+        "count": 1329,
+        "total": 5001027,
+        "reps": 3763,
+        "warm": 3,
+        "ns": 57404748,
+        "ns_per_insn": 11.478592,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 49.88092865390965,
+        "cpu_core/instructions/u": 194.1418782132986,
+        "cpu_core/branches/u": 30.732834526120165,
+        "cpu_core/branch-misses/u": 0.24742251979139263,
+        "cpu_core/ld_blocks.store_forward/u": 1.1634073014973205
+      },
+      "perf": "249721038;;cpu_core/cycles/u;58448531;100.00;;\n971940833;;cpu_core/instructions/u;58448531;100.00;;\n153859111;;cpu_core/branches/u;58448531;100.00;;\n1238682;;cpu_core/branch-misses/u;58448531;100.00;;\n5824416;;cpu_core/ld_blocks.store_forward/u;58448531;100.00;;\n"
+    },
+    {
+      "stream": "Movss_xmm_xmmm32",
+      "engine": "pno",
+      "round": 3,
+      "timing": {
+        "count": 1329,
+        "total": 5001027,
+        "reps": 3763,
+        "warm": 3,
+        "ns": 113109290,
+        "ns_per_insn": 22.617212,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 95.90695843253249,
+        "cpu_core/instructions/u": 500.5481218526178,
+        "cpu_core/branches/u": 93.95121748549789,
+        "cpu_core/branch-misses/u": 0.32946184470380874,
+        "cpu_core/ld_blocks.store_forward/u": 7.0845109893589
+      },
+      "perf": "480143130;;cpu_core/cycles/u;113581876;100.00;;\n2505915586;;cpu_core/instructions/u;113581876;100.00;;\n470352020;;cpu_core/branches/u;113581876;100.00;;\n1649399;;cpu_core/branch-misses/u;113581876;100.00;;\n35467492;;cpu_core/ld_blocks.store_forward/u;113581876;100.00;;\n"
+    },
+    {
+      "stream": "Movss_xmm_xmmm32",
+      "engine": "pno",
+      "round": 4,
+      "timing": {
+        "count": 1329,
+        "total": 5001027,
+        "reps": 3763,
+        "warm": 3,
+        "ns": 112099727,
+        "ns_per_insn": 22.415341,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 97.11151553139688,
+        "cpu_core/instructions/u": 500.5481162597129,
+        "cpu_core/branches/u": 93.95121508853867,
+        "cpu_core/branch-misses/u": 0.33409856256353193,
+        "cpu_core/ld_blocks.store_forward/u": 7.088027528277627
+      },
+      "perf": "486173556;;cpu_core/cycles/u;112567255;100.00;;\n2505915558;;cpu_core/instructions/u;112567255;100.00;;\n470352008;;cpu_core/branches/u;112567255;100.00;;\n1672612;;cpu_core/branch-misses/u;112567255;100.00;;\n35485097;;cpu_core/ld_blocks.store_forward/u;112567255;100.00;;\n"
+    },
+    {
+      "stream": "Movss_xmm_xmmm32",
+      "engine": "iced",
+      "round": 4,
+      "timing": {
+        "count": 1329,
+        "total": 5001027,
+        "reps": 3763,
+        "warm": 3,
+        "ns": 56506821,
+        "ns_per_insn": 11.299043,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 49.96647952407576,
+        "cpu_core/instructions/u": 194.14203541387397,
+        "cpu_core/branches/u": 30.732887858462753,
+        "cpu_core/branch-misses/u": 0.24253312248082082,
+        "cpu_core/ld_blocks.store_forward/u": 1.176507882100767
+      },
+      "perf": "250149335;;cpu_core/cycles/u;57367566;100.00;;\n971941620;;cpu_core/instructions/u;57367566;100.00;;\n153859378;;cpu_core/branches/u;57367566;100.00;;\n1214204;;cpu_core/branch-misses/u;57367566;100.00;;\n5890002;;cpu_core/ld_blocks.store_forward/u;57367566;100.00;;\n"
+    },
+    {
+      "stream": "guard_alu",
+      "engine": "pno",
+      "round": 0,
+      "timing": {
+        "count": 2097152,
+        "total": 6291456,
+        "reps": 3,
+        "warm": 3,
+        "ns": 29555819,
+        "ns_per_insn": 4.697771,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 20.28262104306902,
+        "cpu_core/instructions/u": 133.01081112452917,
+        "cpu_core/branches/u": 22.002330984388077,
+        "cpu_core/branch-misses/u": 0.0002962521144321987,
+        "cpu_core/ld_blocks.store_forward/u": 8.855547223772322e-07
+      },
+      "perf": "297750175;;cpu_core/cycles/u;71111500;100.00;;\n1952607220;;cpu_core/instructions/u;71111500;100.00;;\n322995627;;cpu_core/branches/u;71111500;100.00;;\n4349;;cpu_core/branch-misses/u;71111500;100.00;;\n13;;cpu_core/ld_blocks.store_forward/u;71111500;100.00;;\n"
+    },
+    {
+      "stream": "guard_alu",
+      "engine": "iced",
+      "round": 0,
+      "timing": {
+        "count": 2097152,
+        "total": 6291456,
+        "reps": 3,
+        "warm": 3,
+        "ns": 32960416,
+        "ns_per_insn": 5.238917,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 21.5505405153547,
+        "cpu_core/instructions/u": 106.22098997661045,
+        "cpu_core/branches/u": 14.040812969207764,
+        "cpu_core/branch-misses/u": 0.00064849853515625,
+        "cpu_core/ld_blocks.store_forward/u": 0.0004600797380719866
+      },
+      "perf": "316363314;;cpu_core/cycles/u;78975791;100.00;;\n1559330931;;cpu_core/instructions/u;78975791;100.00;;\n206120033;;cpu_core/branches/u;78975791;100.00;;\n9520;;cpu_core/branch-misses/u;78975791;100.00;;\n6754;;cpu_core/ld_blocks.store_forward/u;78975791;100.00;;\n"
+    },
+    {
+      "stream": "guard_alu",
+      "engine": "iced",
+      "round": 1,
+      "timing": {
+        "count": 2097152,
+        "total": 6291456,
+        "reps": 3,
+        "warm": 3,
+        "ns": 34626354,
+        "ns_per_insn": 5.503711,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 23.441630159105575,
+        "cpu_core/instructions/u": 106.221017905644,
+        "cpu_core/branches/u": 14.040821552276611,
+        "cpu_core/branch-misses/u": 0.0006709780011858259,
+        "cpu_core/ld_blocks.store_forward/u": 0.0004647799900599888
+      },
+      "perf": "344124631;;cpu_core/cycles/u;82999316;100.00;;\n1559331341;;cpu_core/instructions/u;82999316;100.00;;\n206120159;;cpu_core/branches/u;82999316;100.00;;\n9850;;cpu_core/branch-misses/u;82999316;100.00;;\n6823;;cpu_core/ld_blocks.store_forward/u;82999316;100.00;;\n"
+    },
+    {
+      "stream": "guard_alu",
+      "engine": "pno",
+      "round": 1,
+      "timing": {
+        "count": 2097152,
+        "total": 6291456,
+        "reps": 3,
+        "warm": 3,
+        "ns": 32230388,
+        "ns_per_insn": 5.122882,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 22.17621762411935,
+        "cpu_core/instructions/u": 133.01080989837646,
+        "cpu_core/branches/u": 22.002331393105642,
+        "cpu_core/branch-misses/u": 0.00022956303187779019,
+        "cpu_core/ld_blocks.store_forward/u": 7.493155343191964e-07
+      },
+      "perf": "325548294;;cpu_core/cycles/u;77278805;100.00;;\n1952607202;;cpu_core/instructions/u;77278805;100.00;;\n322995633;;cpu_core/branches/u;77278805;100.00;;\n3370;;cpu_core/branch-misses/u;77278805;100.00;;\n11;;cpu_core/ld_blocks.store_forward/u;77278805;100.00;;\n"
+    },
+    {
+      "stream": "guard_alu",
+      "engine": "pno",
+      "round": 2,
+      "timing": {
+        "count": 2097152,
+        "total": 6291456,
+        "reps": 3,
+        "warm": 3,
+        "ns": 31874750,
+        "ns_per_insn": 5.066355,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 22.177401065826416,
+        "cpu_core/instructions/u": 133.0108096940177,
+        "cpu_core/branches/u": 22.002330575670516,
+        "cpu_core/branch-misses/u": 0.00023058482578822544,
+        "cpu_core/ld_blocks.store_forward/u": 5.449567522321428e-07
+      },
+      "perf": "325565667;;cpu_core/cycles/u;76854483;100.00;;\n1952607199;;cpu_core/instructions/u;76854483;100.00;;\n322995621;;cpu_core/branches/u;76854483;100.00;;\n3385;;cpu_core/branch-misses/u;76854483;100.00;;\n8;;cpu_core/ld_blocks.store_forward/u;76854483;100.00;;\n"
+    },
+    {
+      "stream": "guard_alu",
+      "engine": "iced",
+      "round": 2,
+      "timing": {
+        "count": 2097152,
+        "total": 6291456,
+        "reps": 3,
+        "warm": 3,
+        "ns": 35160078,
+        "ns_per_insn": 5.588544,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 23.486172403608048,
+        "cpu_core/instructions/u": 106.22104753766742,
+        "cpu_core/branches/u": 14.040831293378558,
+        "cpu_core/branch-misses/u": 0.0006663458687918526,
+        "cpu_core/ld_blocks.store_forward/u": 0.0004527909415108817
+      },
+      "perf": "344778514;;cpu_core/cycles/u;84434219;100.00;;\n1559331776;;cpu_core/instructions/u;84434219;100.00;;\n206120302;;cpu_core/branches/u;84434219;100.00;;\n9782;;cpu_core/branch-misses/u;84434219;100.00;;\n6647;;cpu_core/ld_blocks.store_forward/u;84434219;100.00;;\n"
+    },
+    {
+      "stream": "guard_alu",
+      "engine": "iced",
+      "round": 3,
+      "timing": {
+        "count": 2097152,
+        "total": 6291456,
+        "reps": 3,
+        "warm": 3,
+        "ns": 34405385,
+        "ns_per_insn": 5.468589,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 23.305618354252406,
+        "cpu_core/instructions/u": 106.2210453578404,
+        "cpu_core/branches/u": 14.040831020900182,
+        "cpu_core/branch-misses/u": 0.0006533350263323103,
+        "cpu_core/ld_blocks.store_forward/u": 0.00041253226143973213
+      },
+      "perf": "342127969;;cpu_core/cycles/u;81900968;100.00;;\n1559331744;;cpu_core/instructions/u;81900968;100.00;;\n206120298;;cpu_core/branches/u;81900968;100.00;;\n9591;;cpu_core/branch-misses/u;81900968;100.00;;\n6056;;cpu_core/ld_blocks.store_forward/u;81900968;100.00;;\n"
+    },
+    {
+      "stream": "guard_alu",
+      "engine": "pno",
+      "round": 3,
+      "timing": {
+        "count": 2097152,
+        "total": 6291456,
+        "reps": 3,
+        "warm": 3,
+        "ns": 30550753,
+        "ns_per_insn": 4.855911,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 20.452145167759486,
+        "cpu_core/instructions/u": 133.01080976213728,
+        "cpu_core/branches/u": 22.002331256866455,
+        "cpu_core/branch-misses/u": 0.0002689361572265625,
+        "cpu_core/ld_blocks.store_forward/u": 8.174351283482142e-07
+      },
+      "perf": "300238800;;cpu_core/cycles/u;72001405;100.00;;\n1952607200;;cpu_core/instructions/u;72001405;100.00;;\n322995631;;cpu_core/branches/u;72001405;100.00;;\n3948;;cpu_core/branch-misses/u;72001405;100.00;;\n12;;cpu_core/ld_blocks.store_forward/u;72001405;100.00;;\n"
+    },
+    {
+      "stream": "guard_alu",
+      "engine": "pno",
+      "round": 4,
+      "timing": {
+        "count": 2097152,
+        "total": 6291456,
+        "reps": 3,
+        "warm": 3,
+        "ns": 29434945,
+        "ns_per_insn": 4.678559,
+        "ins_size": 152,
+        "view_size": 24
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 20.122800009591238,
+        "cpu_core/instructions/u": 133.01081398555212,
+        "cpu_core/branches/u": 22.002333164215088,
+        "cpu_core/branch-misses/u": 0.0002676418849400112,
+        "cpu_core/ld_blocks.store_forward/u": 6.811959402901786e-07
+      },
+      "perf": "295403992;;cpu_core/cycles/u;70350553;100.00;;\n1952607262;;cpu_core/instructions/u;70350553;100.00;;\n322995659;;cpu_core/branches/u;70350553;100.00;;\n3929;;cpu_core/branch-misses/u;70350553;100.00;;\n10;;cpu_core/ld_blocks.store_forward/u;70350553;100.00;;\n"
+    },
+    {
+      "stream": "guard_alu",
+      "engine": "iced",
+      "round": 4,
+      "timing": {
+        "count": 2097152,
+        "total": 6291456,
+        "reps": 3,
+        "warm": 3,
+        "ns": 34602477,
+        "ns_per_insn": 5.499916,
+        "ins_size": 40
+      },
+      "counts_per_decode": {
+        "cpu_core/cycles/u": 23.332650116511754,
+        "cpu_core/instructions/u": 106.22102560315814,
+        "cpu_core/branches/u": 14.040825707571846,
+        "cpu_core/branch-misses/u": 0.0006411416190011161,
+        "cpu_core/ld_blocks.store_forward/u": 0.0004660061427525112
+      },
+      "perf": "342524797;;cpu_core/cycles/u;82641308;100.00;;\n1559331454;;cpu_core/instructions/u;82641308;100.00;;\n206120220;;cpu_core/branches/u;82641308;100.00;;\n9412;;cpu_core/branch-misses/u;82641308;100.00;;\n6841;;cpu_core/ld_blocks.store_forward/u;82641308;100.00;;\n"
+    }
+  ],
+  "counter_summary": {
+    "whole": {
+      "pno": {
+        "cpu_core/cycles/u": 72.86794666122978,
+        "cpu_core/instructions/u": 207.16974441243116,
+        "cpu_core/branches/u": 37.08648968153049,
+        "cpu_core/branch-misses/u": 1.1554228524724444,
+        "cpu_core/ld_blocks.store_forward/u": 1.9423943427709907
+      },
+      "iced": {
+        "cpu_core/cycles/u": 62.835087088633856,
+        "cpu_core/instructions/u": 143.35407704290316,
+        "cpu_core/branches/u": 21.303341900014843,
+        "cpu_core/branch-misses/u": 1.0730374877267532,
+        "cpu_core/ld_blocks.store_forward/u": 0.33250492271207904
+      }
+    },
+    "x87": {
+      "pno": {
+        "cpu_core/cycles/u": 76.42031337713577,
+        "cpu_core/instructions/u": 308.1829605382797,
+        "cpu_core/branches/u": 46.73353139305961,
+        "cpu_core/branch-misses/u": 0.6091289325331879,
+        "cpu_core/ld_blocks.store_forward/u": 4.489076867730891
+      },
+      "iced": {
+        "cpu_core/cycles/u": 42.56793310246132,
+        "cpu_core/instructions/u": 119.82741624959479,
+        "cpu_core/branches/u": 17.30552155727919,
+        "cpu_core/branch-misses/u": 0.5520353503008452,
+        "cpu_core/ld_blocks.store_forward/u": 0.002459933426630929
+      }
+    },
+    "Fld_m80fp": {
+      "pno": {
+        "cpu_core/cycles/u": 64.46412910309836,
+        "cpu_core/instructions/u": 352.8395161906731,
+        "cpu_core/branches/u": 54.400845411037764,
+        "cpu_core/branch-misses/u": 0.2157927539560914,
+        "cpu_core/ld_blocks.store_forward/u": 2.010505672029132
+      },
+      "iced": {
+        "cpu_core/cycles/u": 34.15744458438614,
+        "cpu_core/instructions/u": 136.98547103196944,
+        "cpu_core/branches/u": 20.56901399512295,
+        "cpu_core/branch-misses/u": 0.20083790727140904,
+        "cpu_core/ld_blocks.store_forward/u": 0.007246123735909733
+      }
+    },
+    "Fstp_m80fp": {
+      "pno": {
+        "cpu_core/cycles/u": 64.10799712290587,
+        "cpu_core/instructions/u": 354.5099219788014,
+        "cpu_core/branches/u": 53.95842219358448,
+        "cpu_core/branch-misses/u": 0.14998111906973957,
+        "cpu_core/ld_blocks.store_forward/u": 2.0120010789103007
+      },
+      "iced": {
+        "cpu_core/cycles/u": 32.96338657955465,
+        "cpu_core/instructions/u": 138.45496928102617,
+        "cpu_core/branches/u": 20.457884336819813,
+        "cpu_core/branch-misses/u": 0.14742470105193756,
+        "cpu_core/ld_blocks.store_forward/u": 0.012791880200996994
+      }
+    },
+    "Movdqa_xmm_xmmm128_mem": {
+      "pno": {
+        "cpu_core/cycles/u": 62.570411241933826,
+        "cpu_core/instructions/u": 204.27064700900954,
+        "cpu_core/branches/u": 41.43849118611131,
+        "cpu_core/branch-misses/u": 0.2262547099258078,
+        "cpu_core/ld_blocks.store_forward/u": 2.0148917027597846
+      },
+      "iced": {
+        "cpu_core/cycles/u": 47.44505045153082,
+        "cpu_core/instructions/u": 174.22150279997004,
+        "cpu_core/branches/u": 27.47533667311848,
+        "cpu_core/branch-misses/u": 0.3240979469801324,
+        "cpu_core/ld_blocks.store_forward/u": 1.2694404491876539
+      }
+    },
+    "Movss_xmm_xmmm32": {
+      "pno": {
+        "cpu_core/cycles/u": 97.10839269302963,
+        "cpu_core/instructions/u": 500.54811705869935,
+        "cpu_core/branches/u": 93.95121508853867,
+        "cpu_core/branch-misses/u": 0.3315735657744585,
+        "cpu_core/ld_blocks.store_forward/u": 7.080138935746112
+      },
+      "iced": {
+        "cpu_core/cycles/u": 49.96647952407576,
+        "cpu_core/instructions/u": 194.14194033449166,
+        "cpu_core/branches/u": 30.732856897739527,
+        "cpu_core/branch-misses/u": 0.24699126687883752,
+        "cpu_core/ld_blocks.store_forward/u": 1.1758543112207853
+      }
+    },
+    "guard_alu": {
+      "pno": {
+        "cpu_core/cycles/u": 20.452145167759486,
+        "cpu_core/instructions/u": 133.01080989837646,
+        "cpu_core/branches/u": 22.002331256866455,
+        "cpu_core/branch-misses/u": 0.0002676418849400112,
+        "cpu_core/ld_blocks.store_forward/u": 7.493155343191964e-07
+      },
+      "iced": {
+        "cpu_core/cycles/u": 23.332650116511754,
+        "cpu_core/instructions/u": 106.22102560315814,
+        "cpu_core/branches/u": 14.040825707571846,
+        "cpu_core/branch-misses/u": 0.0006533350263323103,
+        "cpu_core/ld_blocks.store_forward/u": 0.0004600797380719866
+      }
+    }
+  },
+  "script": "from pathlib import Path\nimport json,subprocess,statistics,time,hashlib,math\nw=Path(__file__).resolve().parent\nprior=json.loads(Path('proj/research/decoder/bench/libm-remaining-gap-analysis-2026-11-05.json').read_text())\naccepted=json.loads(Path('proj/research/decoder/bench/x87-m80-optimization-2026-11-05.json').read_text())\npno=Path('.work/x87-m80-20261105/verified_perf').resolve();iced=Path('.work/full-isolation-20261023/iced/target/release/decoder_perf_snapshot').resolve()\ndef sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()\nassert all(sha(p)==h for p,h in accepted['final_source_sha256'].items())\nassert sha(pno)==accepted['artifacts']['verified_perf']\ndef run(*a):return subprocess.check_output(list(map(str,a)),text=True)\ndef utilization():\n d={}\n for l in Path('/proc/stat').read_text().splitlines():\n  a=l.split()\n  if a[0].startswith('cpu') and a[0][3:].isdigit():\n   z=list(map(int,a[1:9]));d[int(a[0][3:])]=(sum(z),z[3]+z[4])\n return d\nx=utilization();time.sleep(2);y=utilization();load={i:1-(v[1]-x[i][1])/max(1,v[0]-x[i][0]) for i,v in y.items()}\npairs=[(0,5),(1,2),(3,4),(6,7),(8,9),(10,11)];pair=min(pairs,key=lambda p:sum(load[i] for i in p));cpu=min(pair,key=load.get)\nstreams={k:v for k,v in prior['corpora'].items() if k in ['whole','x87','x87_mem','x87_reg','legacy_sse','legacy_sse_mem','legacy_sse_reg','vex','vex_mem','vex_reg','other']}\nfor k in [z['stream'] for z in prior['ranked_forms'][:20]]+['Movdqa_xmm_xmmm128_mem','Movdqa_xmm_xmmm128_reg','Movss_xmm_xmmm32_mem','Movss_xmm_xmmm32_reg','Movsd_xmm_xmmm64_mem','Movsd_xmm_xmmm64_reg','Addsd_xmm_xmmm64_mem','Mulsd_xmm_xmmm64_mem']:\n if k in prior['corpora']:streams[k]=prior['corpora'][k]\nfor k in ['alu','scalar_mix','sse_reg','vex_c5_mem','vex_rip_imm','vex_sib_disp32','evex_mem','integer_sse_vec_mem_mix','bmi','integer_slow_mix']:\n p=Path('.work/libm-final3-20261104/corpora')/(k+'.bin');streams['guard_'+k]={'path':str(p.resolve()),'kind':'guard','sha256':sha(p)}\nreport={'date':'2026-11-05','source_matches_accepted':True,'source_sha256':accepted['final_source_sha256'],'binary_sha256':{'pno':sha(pno),'iced':sha(iced)},'iced_version':'1.21.0','cpu':cpu,'siblings':pair,'selection_load':load,'method':'Serial pinned full decode; 7 rotated ABBA rounds, 2M decoded instructions per timed process, 3 warm sweeps. Median same-round PNO/iced ratio. Full libm corroborated on a second P-core. No production edits; reuses source/hash-verified accepted binary. Both harnesses require valid decodes and retain output. PNO output152B versus iced40B; static linear corpus, not runtime libm execution frequency. Extracted-stream ratios do not add up to whole-stream time.','streams':{},'counter_samples':[],'counter_summary':{}}\ndef measure(engine,p,reps,core,perf=False):\n cmd=[str(pno),'full'] if engine=='pno' else [str(iced)]\n cmd=['taskset','-c',str(core)]+(['perf','stat','-x',';','-e','cpu_core/cycles/u,cpu_core/instructions/u,cpu_core/branches/u,cpu_core/branch-misses/u,cpu_core/ld_blocks.store_forward/u','--'] if perf else [])+cmd+[str(p),str(reps),'3']\n z=subprocess.run(cmd,capture_output=True,text=True,check=True);return json.loads(z.stdout),z.stderr\nout=Path('proj/research/decoder/bench/iced-current-comparison-2026-11-05.json')\ndef save():\n report['script']=Path(__file__).read_text();out.write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\\n')\ndef bench(k,meta,core,rounds=7,work=2000000):\n p=Path(meta['path']);assert sha(p)==meta['sha256'];pre,_=measure('pno',p,1,core);n=pre['count'];assert n==meta.get('count',n)\n reps=max(2,math.ceil(work/n));rows=[]\n for i in range(rounds):\n  seq=['pno','iced','iced','pno'] if i%2==0 else ['iced','pno','pno','iced'];z={'pno':[],'iced':[]}\n  for e in seq:\n   v,_=measure(e,p,reps,core);assert v['count']==n;z[e].append(v['ns_per_insn'])\n  rows.append({e:statistics.mean(v) for e,v in z.items()})\n ratio=statistics.median(v['pno']/v['iced'] for v in rows)\n z={**meta,'count':n,'cpu':core,'ns':{e:statistics.median(v[e] for v in rows) for e in ['pno','iced']},'ratio':ratio,'round_ratio_range':[min(v['pno']/v['iced'] for v in rows),max(v['pno']/v['iced'] for v in rows)],'samples':rows}\n print(k,core,{e:round(v,3) for e,v in z['ns'].items()},'ratio',round(ratio,3),flush=True);return z\nprint('CPU',cpu,'siblings',pair,'streams',len(streams),flush=True)\nfor k,meta in streams.items():report['streams'][k]=bench(k,meta,cpu);save()\n# Fixed set chosen before counter results; same physical core as timings.\nfor k in ['whole','x87','Fld_m80fp','Fstp_m80fp','Movdqa_xmm_xmmm128_mem','Movss_xmm_xmmm32','guard_alu']:\n if k not in report['streams']:continue\n z=report['streams'][k];n=z['count'];reps=max(2,math.ceil(5000000/n));samples=[]\n for i in range(5):\n  for e in (['pno','iced'] if i%2==0 else ['iced','pno']):\n   v,raw=measure(e,z['path'],reps,cpu,True);assert v['count']==n;counts={}\n   for line in raw.splitlines():\n    a=line.split(';')\n    if len(a)>2 and a[0].replace('.','',1).isdigit():counts[a[2]]=float(a[0])/(n*(reps+4))\n   samples.append({'stream':k,'engine':e,'round':i,'timing':v,'counts_per_decode':counts,'perf':raw})\n report['counter_samples'].extend(samples)\n report['counter_summary'][k]={e:{event:statistics.median(v['counts_per_decode'][event] for v in samples if v['engine']==e) for event in samples[0]['counts_per_decode']} for e in ['pno','iced']};save()\n print('PMU',k,flush=True)\nx=utilization();time.sleep(2);y=utilization();load={i:1-(v[1]-x[i][1])/max(1,v[0]-x[i][0]) for i,v in y.items()};alt=min([p for p in pairs if p!=pair],key=lambda p:sum(load[i] for i in p));other=min(alt,key=load.get)\nreport['alternate_cpu_selection']={'load':load,'siblings':alt,'cpu':other};report['alternate_whole']=bench('whole_alternate',streams['whole'],other,11,5000000);save()\nprint('Saved',out,flush=True)\n",
+  "alternate_cpu_selection": {
+    "load": {
+      "0": 0.11917098445595853,
+      "1": 0.355,
+      "2": 0.6,
+      "3": 0.28,
+      "4": 0.5024875621890548,
+      "5": 0.18000000000000005,
+      "6": 0.11499999999999999,
+      "7": 0.020000000000000018,
+      "8": 0.13300492610837433,
+      "9": 0.020000000000000018,
+      "10": 0.11499999999999999,
+      "11": 0.04975124378109452,
+      "12": 0.07462686567164178,
+      "13": 0.07425742574257421,
+      "14": 0.04975124378109452,
+      "15": 0.030000000000000027,
+      "16": 0.0640394088669951,
+      "17": 0.049261083743842415,
+      "18": 0.04950495049504955,
+      "19": 0.05392156862745101,
+      "20": 0.0,
+      "21": 0.0
+    },
+    "siblings": [
+      8,
+      9
+    ],
+    "cpu": 9
+  },
+  "alternate_whole": {
+    "path": "/home/javion/share/research/dbt/.work/libm-gap-20261105/corpora/whole.bin",
+    "count": 143370,
+    "sha256": "c0a50a18892c9730834b123ec523a4d9670a50984541e53ec4e1c9cfcc8ebfda",
+    "kind": "group",
+    "cpu": 9,
+    "ns": {
+      "pno": 18.1542545,
+      "iced": 15.796387500000002
+    },
+    "ratio": 1.1514668740231078,
+    "round_ratio_range": [
+      1.1385349973213812,
+      1.164595167401954
+    ],
+    "samples": [
+      {
+        "pno": 18.117620000000002,
+        "iced": 15.771401000000001
+      },
+      {
+        "pno": 18.140583499999998,
+        "iced": 15.757961
+      },
+      {
+        "pno": 18.325163500000002,
+        "iced": 15.914625000000001
+      },
+      {
+        "pno": 18.191937,
+        "iced": 15.8610015
+      },
+      {
+        "pno": 18.0741105,
+        "iced": 15.651926
+      },
+      {
+        "pno": 17.984740000000002,
+        "iced": 15.796387500000002
+      },
+      {
+        "pno": 18.1542545,
+        "iced": 15.588467999999999
+      },
+      {
+        "pno": 18.04961,
+        "iced": 15.765157
+      },
+      {
+        "pno": 18.275292,
+        "iced": 15.8400265
+      },
+      {
+        "pno": 18.291482000000002,
+        "iced": 15.813
+      },
+      {
+        "pno": 18.303973499999998,
+        "iced": 15.839908000000001
+      }
+    ]
+  },
+  "summary": {
+    "primary_whole_ratio": 1.1680829739784868,
+    "alternate_whole_ratio": 1.1514668740231078,
+    "whole_pmu": {
+      "pno": {
+        "cpu_core/cycles/u": 72.86794666122978,
+        "cpu_core/instructions/u": 207.16974441243116,
+        "cpu_core/branches/u": 37.08648968153049,
+        "cpu_core/branch-misses/u": 1.1554228524724444,
+        "cpu_core/ld_blocks.store_forward/u": 1.9423943427709907
+      },
+      "iced": {
+        "cpu_core/cycles/u": 62.835087088633856,
+        "cpu_core/instructions/u": 143.35407704290316,
+        "cpu_core/branches/u": 21.303341900014843,
+        "cpu_core/branch-misses/u": 1.0730374877267532,
+        "cpu_core/ld_blocks.store_forward/u": 0.33250492271207904
+      }
+    },
+    "selected_paths": {
+      "guard_alu": 0.852496520947667,
+      "guard_sse_reg": 0.6484339913277893,
+      "Movaps_xmmm128_xmm": 1.023091115235672,
+      "guard_vex_c5_mem": 1.3683254112973624,
+      "guard_vex_rip_imm": 0.8768295173923341,
+      "guard_vex_sib_disp32": 1.1302967030309794,
+      "guard_evex_mem": 1.057147805629089,
+      "Fld_m80fp": 1.9126433689285143,
+      "Fstp_m80fp": 1.9631666036126378,
+      "guard_bmi": 2.6406888635501296,
+      "guard_integer_slow_mix": 2.48330954209248,
+      "Movss_xmm_xmmm32": 1.966456656296134,
+      "Movdqa_xmm_xmmm128_mem": 1.3256310943335892
+    },
+    "next_libm_candidates": [
+      "MOVDQA memory load (7367 static instances)",
+      "MOV r64,rm64 and LEA addressing",
+      "F3 MOVSS fallback"
+    ],
+    "interpretation": "Whole libm is15-17% slower on the two measured P-cores. Fast integer/SSE and RIP-immediate guard streams are ahead; MOVAPS store is close. BMI/slow-integer guard streams and x87/MOVSS are large remaining gaps. Priorities use static frequency and measured extracted-stream gap, not additive attribution to whole-stream time."
+  },
+  "harnesses": {
+    ".work/full-isolation-20261023/pno_perf.c": {
+      "sha256": "b59c8e228b7ecd8332b6e9753a4db104e0b2dedc5974bb1bc27f56fe9250a124",
+      "source": "#define _POSIX_C_SOURCE 200809L\n#include <pno/dec.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n#include <string.h>\n#include <time.h>\nstatic uint64_t ns(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000000000+t.tv_nsec;}\nstatic __attribute__((noinline)) uint64_t full(const uint8_t*b,size_t n){\n pno_dec_t d;pno_ins_t ins;uint64_t c=0;pno_dec_init(&d,b,n,0,PNO_DEC_MODE_64);\n while(d.p<d.end){int rc=pno_dec_decode(&d,&ins);__asm__ volatile(\"\" : : \"m\"(ins) : \"memory\");if(rc<=0){fprintf(stderr,\"decode rc=%d off=%zu\\n\",rc,(size_t)(d.p-b));return 0;}c++;}return c;\n}\nstatic __attribute__((noinline)) uint64_t probe(const uint8_t*b,size_t n){\n pno_dec_t d;pno_view_t v;uint64_t c=0;pno_dec_init(&d,b,n,0,PNO_DEC_MODE_64);\n while(d.p<d.end){int rc=pno_dec_probe(&d,&v);__asm__ volatile(\"\" : : \"m\"(v) : \"memory\");if(rc<=0){fprintf(stderr,\"probe rc=%d off=%zu\\n\",rc,(size_t)(d.p-b));return 0;}c++;}return c;\n}\nint main(int argc,char**argv){\n if(argc<4)return 2;FILE*f=fopen(argv[2],\"rb\");if(!f)return 2;fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);uint8_t*b=malloc((size_t)n);if(!b||fread(b,1,(size_t)n,f)!=(size_t)n)return 2;fclose(f);\n int reps=atoi(argv[3]);int warm=argc>4?atoi(argv[4]):3;uint64_t(*fn)(const uint8_t*,size_t)=!strcmp(argv[1],\"probe\")?probe:full;\n uint64_t c=fn(b,(size_t)n);if(!c)return 3;for(int i=0;i<warm;i++)if(fn(b,(size_t)n)!=c)return 4;\n uint64_t total=0,t=ns();for(int i=0;i<reps;i++)total+=fn(b,(size_t)n);t=ns()-t;\n printf(\"{\\\"count\\\":%llu,\\\"total\\\":%llu,\\\"reps\\\":%d,\\\"warm\\\":%d,\\\"ns\\\":%llu,\\\"ns_per_insn\\\":%.6f,\\\"ins_size\\\":%zu,\\\"view_size\\\":%zu}\\n\",(unsigned long long)c,(unsigned long long)total,reps,warm,(unsigned long long)t,(double)t/total,sizeof(pno_ins_t),sizeof(pno_view_t));free(b);return 0;\n}\n"
+    },
+    ".work/full-isolation-20261023/iced/src/main.rs": {
+      "sha256": "b2d97eb9232167a82224d1ea3cc5ca9d623a2dad72e4be430f5529a8eea0986e",
+      "source": "use iced_x86::{Decoder,DecoderOptions,Instruction};\nuse std::{fs,hint::black_box,time::Instant,env};\n#[inline(never)]\nfn sweep(b:&[u8])->u64{\n let mut d=Decoder::with_ip(64,b,0,DecoderOptions::NONE);let mut ins=Instruction::default();let mut c=0u64;\n while d.can_decode(){let off=d.position();d.decode_out(&mut ins);black_box(&ins);if ins.is_invalid(){eprintln!(\"invalid off={}\",off);return 0;}c+=1;}c\n}\nfn main(){let a:Vec<String>=env::args().collect();let b=fs::read(&a[1]).unwrap();let reps:usize=a[2].parse().unwrap();let warm:usize=a.get(3).map(|x|x.parse().unwrap()).unwrap_or(3);let c=sweep(&b);if c==0{std::process::exit(3)};for _ in 0..warm{assert_eq!(sweep(&b),c)};let t=Instant::now();let mut total=0;for _ in 0..reps{total+=sweep(&b)};let ns=t.elapsed().as_nanos();println!(\"{{\\\"count\\\":{},\\\"total\\\":{},\\\"reps\\\":{},\\\"warm\\\":{},\\\"ns\\\":{},\\\"ns_per_insn\\\":{:.6},\\\"ins_size\\\":{}}}\",c,total,reps,warm,ns,ns as f64/total as f64,std::mem::size_of::<Instruction>());}\n"
+    },
+    ".work/full-isolation-20261023/iced/Cargo.toml": {
+      "sha256": "a0c63939dee2fd0338b41bd223c33e9d92572b47784fb1749eb9b0738d4d3109",
+      "source": "[package]\nname=\"decoder_perf_snapshot\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[dependencies]\niced-x86={version=\"=1.21.0\",default-features=false,features=[\"std\",\"decoder\"]}\n[profile.release]\nopt-level=3\ndebug=1\n"
+    }
+  }
+}

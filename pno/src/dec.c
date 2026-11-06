@@ -432,6 +432,74 @@ void pno_fixup_ip_rel(pno_mem_t *mem, uint64_t start_ip, uint8_t len) {
     else if (mem->base == PNO_REG_EIP)
         mem->disp = pno_ip_rel_disp(start_ip, len, mem->disp, PNO_REG_EIP);
 }
+
+/* Keep the transactional copy, but produce whole blocks so its wide loads
+ * can forward. memcpy preserves the existing eight-byte output alignment. */
+_Static_assert(offsetof(pno_ins_t, ip) == 0 && offsetof(pno_ins_t, len) == 8
+               && offsetof(pno_ins_t, cc) == 9 && offsetof(pno_ins_t, lock) == 10
+               && offsetof(pno_ins_t, code_size) == 11 && offsetof(pno_ins_t, form) == 12
+               && offsetof(pno_ins_t, mask) == 14 && offsetof(pno_ins_t, zero) == 15
+               && offsetof(pno_ins_t, vec_width) == 16 && offsetof(pno_ins_t, evex_b) == 18,
+               "SSE block stores require the instruction header layout");
+_Static_assert(offsetof(pno_opd_t, kind) == 0 && PNO_OPD_NONE == 0,
+               "SSE block stores require a zero NONE operand tag");
+typedef uint64_t pno_sse_block_t __attribute__((vector_size(16)));
+static inline void pno_sse_write_block(pno_ins_t *out, size_t offset,
+                                         uint64_t lo, uint64_t hi) {
+    pno_sse_block_t block = { lo, hi };
+    memcpy((uint8_t *)out + offset, &block, sizeof(block));
+}
+static inline void pno_movaps_store_result(pno_ins_t *out, uint64_t ip,
+                                         uint8_t len, pno_reg_t reg,
+                                         const pno_mem_t *mem) {
+    _Static_assert(sizeof(pno_ins_t) == 152 && offsetof(pno_ins_t, opd) == 24,
+                   "SSE block stores require the instruction layout");
+    _Static_assert(sizeof(pno_opd_t) == 32 && offsetof(pno_opd_t, value) == 8
+                   && sizeof(pno_mem_t) == 24 && offsetof(pno_mem_t, disp) == 16,
+                   "SSE block stores require the operand layout");
+    uint64_t header = len | ((uint64_t)PNO_CC_NONE << 8)
+        | ((uint64_t)PNO_DEC_MODE_64 << 24) | ((uint64_t)PNO_FORM_VEC_MOVAPS_MV_RV << 32)
+        | ((uint64_t)PNO_MASK_NONE << 48);
+    pno_sse_write_block(out, 0, ip, header);
+    pno_sse_write_block(out, 16, 128, PNO_OPD_MEM);
+    _Static_assert(offsetof(pno_mem_t, base) == 0 && offsetof(pno_mem_t, index) == 2
+                   && offsetof(pno_mem_t, segment) == 4 && offsetof(pno_mem_t, addr_width) == 6
+                   && offsetof(pno_mem_t, scale) == 7 && offsetof(pno_mem_t, element_width) == 8
+                   && offsetof(pno_mem_t, broadcast) == 10,
+                   "SSE block stores require the address layout");
+    /* Named fields allow scalar replacement of rmopd; a wide read of its
+     * metadata would force a local memory temporary before the outer copy. */
+    uint64_t address = mem->base | ((uint64_t)mem->index << 16)
+        | ((uint64_t)mem->segment << 32) | ((uint64_t)mem->addr_width << 48)
+        | ((uint64_t)mem->scale << 56);
+    uint64_t attributes = mem->element_width | ((uint64_t)mem->broadcast << 16);
+    pno_sse_write_block(out, 32, address, attributes);
+    pno_sse_write_block(out, 48, (uint64_t)mem->disp, PNO_OPD_REG);
+    pno_sse_write_block(out, 64, reg, 0);
+    pno_sse_write_block(out, 80, 0, 0);
+    pno_sse_write_block(out, 112, 0, 0);
+}
+
+/* Register MOVAPS shares the staged copy with the memory form. Coalesce its
+ * payloads too, but retain ordinary vector metadata/tag stores: forcing that
+ * extra constant block perturbs allocation/layout of unrelated hot paths. */
+static inline void pno_movaps_reg_result(pno_ins_t *out, uint64_t ip,
+                                        uint8_t len, pno_form_t form,
+                                        pno_reg_t dst, pno_reg_t src) {
+    uint64_t header = len | ((uint64_t)PNO_CC_NONE << 8)
+        | ((uint64_t)PNO_DEC_MODE_64 << 24) | ((uint64_t)form << 32)
+        | ((uint64_t)PNO_MASK_NONE << 48);
+    pno_sse_write_block(out, 0, ip, header);
+    out->vec_width = 128;
+    out->evex_b = 0;
+    out->opd[0].kind = PNO_OPD_REG;
+    pno_sse_write_block(out, 32, dst, 0);
+    pno_sse_write_block(out, 48, 0, PNO_OPD_REG);
+    pno_sse_write_block(out, 64, src, 0);
+    pno_sse_write_block(out, 80, 0, 0);
+    pno_sse_write_block(out, 112, 0, 0);
+}
+
 static inline void pno_set_vec_attrs(void *dst, uint16_t width, uint8_t evex_b) {
     uint32_t attrs = (uint32_t)width | ((uint32_t)evex_b << 16);
 
@@ -443,6 +511,9 @@ _Static_assert(offsetof(pno_ins_t, vec_width) == offsetof(pno_view_t, vec_width)
 
 
 
+static int pno_decode_f3_0f64(pno_dec_tx_t *tx, uint64_t ip,
+    pno_ins_t *out, uint8_t rex, uint8_t opcode);
+
 /*
  * Fused path for the dominant instruction shapes: no legacy prefix or a single
  * REX byte, one-byte opcode map, and one of the forms pno_simple_tab marks
@@ -452,11 +523,11 @@ _Static_assert(offsetof(pno_ins_t, vec_width) == offsetof(pno_view_t, vec_width)
  * unchanged; returning a negative classified error means the instruction was
  * eligible but malformed, which the general path would report identically.
  *
- * Contract for the direct write: every failure point is a length check that
- * happens *before* the first store to `out`, so a failure leaves `*out`
- * untouched and the caller may hand this function the user's buffer. The
- * general path instead stages through a local and copies on success. Adding
- * an instruction form here means keeping that ordering.
+ * Direct-output paths complete every fallible check before the first store
+ * to `out`, so failure leaves the user's buffer untouched. Prefix-heavy
+ * paths, including F3, retain the caller's transaction buffer, as selected
+ * by pno_fast_needs_staging(). Adding a direct-output form here means
+ * preserving the parse-before-write ordering.
  *
  * The parts that must agree with the general path are shared, not copied:
  * pno_operand_width / pno_address_width for the widths, pno_reg8 / pno_gpr for
@@ -527,7 +598,7 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                             out->opd[reg_first ? 0 : 1] = (pno_opd_t){ .kind = PNO_OPD_REG, .value.reg = xmm_reg };
                             out->opd[reg_first ? 1 : 0] = (pno_opd_t){ .kind = PNO_OPD_REG, .value.reg = xmm_rm };
                         }
-                        goto commit_2;
+                        goto commit_sse_2;
                     } else {
                         if (is_probe) {
                             int rc = pno_probe_skip_mem(tx, mod2, rm2);
@@ -546,8 +617,12 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                             out->opd[reg_first ? 0 : 1] = (pno_opd_t){ .kind = PNO_OPD_REG, .value.reg = xmm_reg };
                             out->opd[reg_first ? 1 : 0] = rmopd;
                         }
-                        goto commit_2;
+                        goto commit_sse_2;
                     }
+                }
+                if (!is_probe) {
+                    tx->cur = sp + 2;
+                    return pno_decode_f3_0f64(tx, start_ip, out, s_rex, op2);
                 }
             }
         }
@@ -559,7 +634,7 @@ static inline __attribute__((always_inline)) int pno_decode_core(
         if (mode == PNO_DEC_MODE_64 && (size_t)(tx->end - p) >= 3 && p[1] == 0xFC && p[2] == 0x77) {
             form = PNO_FORM_VEC_VZEROALL;
             tx->cur = p + 3;
-            goto commit_0;
+            goto commit_vzero;
         }
         return 0;
     }
@@ -663,7 +738,7 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                         out->opd[0] = (pno_opd_t){ .kind = PNO_OPD_REG, .value.reg = pno_gpr(0, reg_idx) };
                         out->opd[1] = (pno_opd_t){ .kind = PNO_OPD_REG, .value.reg = (pno_reg_t)(PNO_REG_XMM0 + rm_idx) };
                     }
-                    goto commit_2;
+                    goto commit_sse_2;
                 }
                 if ((op2 == 0x6E || op2 == 0x7E) && mod2 == 3) {
                     /* MOVD/MOVQ xmm<->r32/r64; REX.W promotes to 64-bit. */
@@ -675,16 +750,19 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                     tx->cur = sp + 3;
                     if (!is_probe) {
                         /* Both opcodes: XMM from ModRM.reg, GPR from ModRM.rm;
-                         * only the operand order differs. */
+                         * only the operand order differs. Constant indices let
+                         * both stores be addressed directly. */
                         out->mask = PNO_MASK_NONE;
                         out->zero = 0;
-                        out->opd[xmm_first ? 0 : 1] = (pno_opd_t){ .kind = PNO_OPD_REG,
-                            .value.reg = (pno_reg_t)(PNO_REG_XMM0 + reg2
-                                + ((s_rex & PNO_REX_R) ? 8 : 0)) };
-                        out->opd[xmm_first ? 1 : 0] = (pno_opd_t){ .kind = PNO_OPD_REG,
-                            .value.reg = pno_gpr(s_rex & PNO_REX_B, rm2) };
+                        pno_opd_t *xo = &out->opd[xmm_first ? 0 : 1];
+                        pno_opd_t *go = &out->opd[xmm_first ? 1 : 0];
+                        xo->kind = PNO_OPD_REG;
+                        xo->value.reg = (pno_reg_t)(PNO_REG_XMM0 + reg2
+                                + ((s_rex & PNO_REX_R) ? 8 : 0));
+                        go->kind = PNO_OPD_REG;
+                        go->value.reg = pno_gpr(s_rex & PNO_REX_B, rm2);
                     }
-                    goto commit_2;
+                    goto commit_sse_2;
                 }
                 if (op2 == 0x70 && mod2 == 3) {
                     /* PSHUFD xmm, xmm, imm8 */
@@ -692,8 +770,7 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                         form = PNO_FORM_VEC_PSHUFD_RV_MV_II;
                         tx->cur = sp + 4;
                         if (!is_probe) {
-                            out->mask = PNO_MASK_NONE;
-                            out->zero = 0;
+                            /* The shared success header supplies mask and zero. */
                             out->opd[0] = (pno_opd_t){ .kind = PNO_OPD_REG,
                                 .value.reg = (pno_reg_t)(PNO_REG_XMM0 + reg2
                                     + ((s_rex & PNO_REX_R) ? 8 : 0)) };
@@ -703,7 +780,7 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                             out->opd[2] = (pno_opd_t){ .kind = PNO_OPD_IMM,
                                 .value.imm = sp[3] };
                         }
-                        goto commit_3;
+                        goto commit_sse_3;
                     }
                     return PNO_DEC_TRUNCATED;
                 }
@@ -727,7 +804,7 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                             out->opd[0].value.reg = reg_first ? xmm_reg : xmm_rm;
                             out->opd[1].value.reg = reg_first ? xmm_rm : xmm_reg;
                         }
-                        goto commit_2;
+                        goto commit_sse_2;
                     } else {
                         if (is_probe) {
                             int rc = pno_probe_skip_mem(tx, mod2, rm2);
@@ -744,9 +821,29 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                             out->mask = PNO_MASK_NONE;
                             out->zero = 0;
                             out->opd[reg_first ? 0 : 1] = (pno_opd_t){ .kind = PNO_OPD_REG, .value.reg = xmm_reg };
-                            out->opd[reg_first ? 1 : 0] = rmopd;
+                            const pno_mem_t *mem = &rmopd.value.mem;
+                            /* Read the temporary's narrow fields individually, then
+                             * combine stores for direct and staged output buffers. */
+                            uint64_t address = mem->base | ((uint64_t)mem->index << 16)
+                                | ((uint64_t)mem->segment << 32)
+                                | ((uint64_t)mem->addr_width << 48)
+                                | ((uint64_t)mem->scale << 56);
+                            _Static_assert(sizeof(pno_opd_t) == 32
+                                && offsetof(pno_opd_t, kind) == 0
+                                && offsetof(pno_opd_t, value) == 8
+                                && sizeof(pno_mem_t) == 24
+                                && offsetof(pno_mem_t, base) == 0 && offsetof(pno_mem_t, index) == 2
+                                && offsetof(pno_mem_t, segment) == 4 && offsetof(pno_mem_t, addr_width) == 6
+                                && offsetof(pno_mem_t, scale) == 7 && offsetof(pno_mem_t, element_width) == 8
+                                && offsetof(pno_mem_t, broadcast) == 10 && offsetof(pno_mem_t, disp) == 16,
+                                "packed SSE2 stores require the memory operand layout");
+                            pno_opd_t *memout = &out->opd[reg_first ? 1 : 0];
+                            memout->kind = PNO_OPD_MEM;
+                            memcpy(&memout->value.mem, &address, sizeof(address));
+                            pno_sse_block_t tail = { 0, (uint64_t)mem->disp };
+                            memcpy((uint8_t *)&memout->value.mem + sizeof(address), &tail, sizeof(tail));
                         }
-                        goto commit_2;
+                        goto commit_sse_2;
                     }
                 }
             }
@@ -888,12 +985,19 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                             uint8_t rm_idx = (uint8_t)(rm2 + ((rex & PNO_REX_B) ? 8 : 0));
                             pno_reg_t xmm_reg = (pno_reg_t)(PNO_REG_XMM0 + reg_idx);
                             pno_reg_t xmm_rm = (pno_reg_t)(PNO_REG_XMM0 + rm_idx);
+                            if (opcode2 == 0x28 || opcode2 == 0x29) {
+                                uint8_t len = (uint8_t)(tx->cur - tx->start);
+                                pno_movaps_reg_result(out, start_ip, len, form,
+                                    reg_first ? xmm_reg : xmm_rm,
+                                    reg_first ? xmm_rm : xmm_reg);
+                                return len;
+                            }
                             out->mask = PNO_MASK_NONE;
                             out->zero = 0;
                             out->opd[reg_first ? 0 : 1] = (pno_opd_t){ .kind = PNO_OPD_REG, .value.reg = xmm_reg };
                             out->opd[reg_first ? 1 : 0] = (pno_opd_t){ .kind = PNO_OPD_REG, .value.reg = xmm_rm };
                         }
-                        goto commit_2;
+                        goto commit_sse_2;
                     } else {
                         if (is_probe) {
                             int rc = pno_probe_skip_mem(tx, mod2, rm2);
@@ -908,10 +1012,24 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                             if (rc)
                                 return rc;
                             pno_fixup_ip_rel(&rmopd.value.mem, start_ip, (uint8_t)(tx->cur - tx->start));
+                            if (opcode2 == 0x29) {
+                                uint8_t len = (uint8_t)(tx->cur - tx->start);
+                                pno_movaps_store_result(out, start_ip, len, xmm_reg, &rmopd.value.mem);
+                                return len;
+                            }
                             out->opd[reg_first ? 0 : 1] = (pno_opd_t){ .kind = PNO_OPD_REG, .value.reg = xmm_reg };
-                            out->opd[reg_first ? 1 : 0] = rmopd;
+                            pno_opd_t *memout = &out->opd[reg_first ? 1 : 0];
+                            memout->kind = PNO_OPD_MEM;
+                            memout->value.mem.base = rmopd.value.mem.base;
+                            memout->value.mem.index = rmopd.value.mem.index;
+                            memout->value.mem.segment = rmopd.value.mem.segment;
+                            memout->value.mem.addr_width = rmopd.value.mem.addr_width;
+                            memout->value.mem.scale = rmopd.value.mem.scale;
+                            memout->value.mem.element_width = 0;
+                            memout->value.mem.broadcast = 0;
+                            memout->value.mem.disp = rmopd.value.mem.disp;
                         }
-                        goto commit_2;
+                        goto commit_sse_2;
                     }
                 }
             }
@@ -1661,6 +1779,30 @@ commit_2:
     }
 commit_3:
     if (!is_probe) out->opd[3].kind = PNO_OPD_NONE;
+    pno_set_vec_attrs(view, 0, 0);
+    goto commit_header;
+
+/* Keep vector-width selection off integer success paths, and do not carry
+ * a width temporary through prefix and operand parsing. */
+commit_vzero:
+    pno_set_vec_attrs(view, 256, 0);
+    if (!is_probe) {
+        out->opd[0].kind = PNO_OPD_NONE;
+        out->opd[1].kind = PNO_OPD_NONE;
+    }
+    goto commit_vector_2;
+commit_sse_2:
+    pno_set_vec_attrs(view, 128, 0);
+commit_vector_2:
+    if (!is_probe) {
+        out->opd[2].kind = PNO_OPD_NONE;
+        out->opd[3].kind = PNO_OPD_NONE;
+    }
+    goto commit_header;
+commit_sse_3:
+    pno_set_vec_attrs(view, 128, 0);
+    if (!is_probe) out->opd[3].kind = PNO_OPD_NONE;
+commit_header:
     {
     uint8_t len = (uint8_t)(tx->cur - start);
     uint64_t meta = (uint64_t)len
@@ -1670,7 +1812,7 @@ commit_3:
                   | ((uint64_t)(uint8_t)PNO_MASK_NONE << 48);
     view->ip = start_ip;
     memcpy((char *)view + 8, &meta, sizeof(meta));
-    pno_set_vec_attrs(view, form == PNO_FORM_VEC_VZEROALL ? 256 : 0, 0);
+
     return (int)len;
 }
 }
@@ -1683,6 +1825,25 @@ static inline __attribute__((always_inline)) int pno_decode_simple(
 static inline __attribute__((always_inline)) int pno_probe_simple(
     pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip, pno_view_t *PNO_RESTRICT out) {
     return pno_decode_core(tx, mode, start_ip, out, true);
+}
+
+/* Complete this small form outside the large slow-integer switch. */
+static __attribute__((noinline, section(".pno_decode_ext"))) int pno_decode_reg_imm8(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
+    pno_dec_mode_t mode, uint8_t opcode, pno_ins_t *out) {
+    uint8_t imm;
+    int rc = pno_tx_read_u8(tx, &imm);
+    if (rc)
+        return rc;
+    if (pfx->lock)
+        return PNO_DEC_INVALID;
+    out->form = PNO_FORM_MOV_R8_IMM8;
+    out->opd[0].kind = PNO_OPD_REG;
+    out->opd[0].value.reg = pno_reg8(pfx, opcode & 7, pfx->rex & PNO_REX_B);
+    out->opd[1].kind = PNO_OPD_IMM;
+    out->opd[1].value.imm = imm;
+    pno_finish_ins(tx, pfx, PNO_CC_NONE, start_ip, mode, out);
+    return (int)out->len;
 }
 
 static __attribute__((noinline)) int pno_decode_general(
@@ -1713,7 +1874,7 @@ static __attribute__((noinline)) int pno_decode_general(
     if (entry->kind == PNO_ENC_NONE) {
         /* x87, string ops and the remaining one-byte holes are table rows.
          * Success returns a fully committed instruction. */
-        return pno_decode_vec(tx, mode, &pfx, PNO_VEC_FAM_LEGACY,
+        return pno_decode_vec_onebyte(tx, mode, &pfx, PNO_VEC_FAM_LEGACY,
                               PNO_VEC_MAP_ONE, 0, (pfx.rex & PNO_REX_W) ? 1u : 0u,
                               opcode, start_ip, out);
     }
@@ -1727,6 +1888,9 @@ static __attribute__((noinline)) int pno_decode_general(
         && !(opcode == PNO_OPCODE_NOP && pfx.rep == 2)
         && opcode != PNO_OPCODE_RET && opcode != PNO_OPCODE_RET_IMM16)
         return PNO_DEC_UNSUPPORTED;
+
+    if (__builtin_expect(entry->kind == PNO_ENC_REG_IMM8, 0))
+        return pno_decode_reg_imm8(tx, &pfx, start_ip, mode, opcode, out);
 
     op_width = pno_operand_width(mode, &pfx);
     addr_width = pno_address_width(mode, &pfx);
@@ -2837,6 +3001,101 @@ static int pno_fast_needs_staging(const pno_dec_t *d) {
         return 1;
     return 0;
 }
+
+/* Full decode after a leading F2. The scalar double move, add and multiply
+ * emitters finish every fallible read before writing their operands. */
+static __attribute__((noinline, section(".pno_decode_ext"))) int pno_decode_f2_sd64(
+    pno_dec_tx_t *tx, uint64_t ip, pno_ins_t *out) {
+    const uint8_t *p = tx->start + 1;
+    pno_pfx_t pfx = { .seg = PNO_REG_NONE, .rep = 1 };
+    if (p < tx->end && *p >= PNO_PFX_REX_FIRST && *p <= PNO_PFX_REX_LAST)
+        pfx.rex = *p++;
+    if ((size_t)(tx->end - p) < 2 || p[0] != PNO_OPCODE_ESCAPE_0F)
+        return 0;
+    uint8_t opcode = p[1];
+    tx->cur = p + 2;
+    if ((opcode & 0xfeu) == 0x10 || opcode == 0x58 || opcode == 0x59)
+        return pno_decode_vec(tx, PNO_DEC_MODE_64, &pfx, PNO_VEC_FAM_LEGACY,
+                              PNO_VEC_MAP_0F, 3, (pfx.rex & PNO_REX_W) != 0,
+                              opcode, ip, out);
+
+    /* Other mandatory-F2 vector forms reuse the prefix, with staging.
+     * A scalar sibling or unknown row still goes through general decode. */
+    pno_ins_t staged;
+    int rc = pno_vec_try_legacy_0f(tx, PNO_DEC_MODE_64, &pfx, opcode, ip, &staged);
+    if (rc > 0)
+        *out = staged;
+    else if (rc == 0)
+        tx->cur = tx->start;
+    return rc;
+}
+
+/* Canonical F3 [REX] 0F reuses the existing vector selector, except MOVSS:
+ * its two forms need only addressing, followed by whole result block stores.
+ * All forms retain the caller's transaction buffer and shared error ordering. */
+static __attribute__((noinline, section(".pno_decode_ext"))) int pno_decode_f3_0f64(
+    pno_dec_tx_t *tx, uint64_t ip, pno_ins_t *out, uint8_t rex, uint8_t opcode) {
+    if ((opcode & 0xfeu) != 0x10) {
+        /* Reuse the canonical prefix for other vector forms. Scalar and
+         * unrecognized opcodes decline to the caller's general fallback. */
+        pno_pfx_t pfx = { .seg = PNO_REG_NONE, .rep = 2, .rex = rex };
+        return pno_vec_try_legacy_0f(tx, PNO_DEC_MODE_64, &pfx, opcode, ip, out);
+    }
+    uint8_t modrm;
+    int rc = pno_tx_read_u8(tx, &modrm);
+    if (rc)
+        return rc;
+    unsigned mod = modrm >> 6;
+    pno_reg_t reg = (pno_reg_t)(PNO_REG_XMM0 + ((modrm >> 3) & 7)
+        + ((rex & PNO_REX_R) ? 8 : 0));
+    pno_reg_t rm = (pno_reg_t)(PNO_REG_XMM0 + (modrm & 7)
+        + ((rex & PNO_REX_B) ? 8 : 0));
+    pno_opd_t memop;
+    if (mod != 3) {
+        pno_pfx_t pfx = { .seg = PNO_REG_NONE, .rex = rex };
+        rc = pno_modrm_mem(tx, &pfx, PNO_DEC_MODE_64, mod, modrm & 7, 64, &memop);
+        if (rc)
+            return rc;
+        pno_fixup_ip_rel(&memop.value.mem, ip, (uint8_t)(tx->cur - tx->start));
+    }
+
+    /* No input reads or classified failures remain. */
+    uint8_t len = (uint8_t)(tx->cur - tx->start);
+    int load = opcode == 0x10;
+    pno_form_t form = load ? PNO_FORM_VEC_MOVSS_RV_MV : PNO_FORM_VEC_MOVSS_MV_RV;
+    uint64_t header = len | ((uint64_t)PNO_CC_NONE << 8)
+        | ((uint64_t)PNO_DEC_MODE_64 << 24) | ((uint64_t)form << 32)
+        | ((uint64_t)PNO_MASK_NONE << 48);
+    pno_sse_write_block(out, 0, ip, header);
+    if (mod == 3) {
+        pno_sse_write_block(out, 16, 128, PNO_OPD_REG);
+        pno_sse_write_block(out, 32, load ? reg : rm, 0);
+        pno_sse_write_block(out, 48, 0, PNO_OPD_REG);
+        pno_sse_write_block(out, 64, load ? rm : reg, 0);
+        pno_sse_write_block(out, 80, 0, PNO_OPD_NONE);
+    } else {
+        const pno_mem_t *mem = &memop.value.mem;
+        uint64_t address = mem->base | ((uint64_t)mem->index << 16)
+            | ((uint64_t)mem->segment << 32) | ((uint64_t)mem->addr_width << 48)
+            | ((uint64_t)mem->scale << 56);
+        if (load) {
+            pno_sse_write_block(out, 16, 128, PNO_OPD_REG);
+            pno_sse_write_block(out, 32, reg, 0);
+            pno_sse_write_block(out, 48, 0, PNO_OPD_MEM);
+            pno_sse_write_block(out, 64, address, 0);
+            pno_sse_write_block(out, 80, (uint64_t)mem->disp, PNO_OPD_NONE);
+        } else {
+            pno_sse_write_block(out, 16, 128, PNO_OPD_MEM);
+            pno_sse_write_block(out, 32, address, 0);
+            pno_sse_write_block(out, 48, (uint64_t)mem->disp, PNO_OPD_REG);
+            pno_sse_write_block(out, 64, reg, 0);
+            pno_sse_write_block(out, 80, 0, PNO_OPD_NONE);
+        }
+    }
+    pno_sse_write_block(out, 112, 0, PNO_OPD_NONE);
+    return len;
+}
+
 int pno_dec_decode(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out) {
     if (__builtin_expect(!d || !out, 0))
         return PNO_DEC_ERROR;
@@ -2875,6 +3134,16 @@ int pno_dec_decode(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out) {
 
         /* The fast path may probe past a partial form before declining it. */
         tx.cur = fast_cur;
+        if (*fast_cur == PNO_PFX_REPNE) {
+            rc = pno_decode_f2_sd64(&tx, start_ip, out);
+            if (rc) {
+                if (rc > 0) {
+                    d->p = tx.cur;
+                    d->ip = start_ip + (uint64_t)rc;
+                }
+                return rc;
+            }
+        }
         /* Bare vectors finish every fallible read before the first result
          * store. Other encodings retain their local transaction buffer. */
         if (__builtin_expect(*fast_cur == 0xc4 || *fast_cur == 0xc5 || *fast_cur == 0x62, 0)) {

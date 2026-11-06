@@ -10,25 +10,11 @@
 #include "dec_internal.h"
 #include "dec_mem.h"
 #include "dec_prefix.h"
+#include "dec_vec_shared.h"
 
-/*
- * Register for a vector form operand. The vector, mask, MMX and x87 register
- * files each occupy a contiguous run of pno_reg_t; GPR operands go through
- * pno_gpr/pno_reg8 at the call site so the width-specific name is right.
- */
-static pno_reg_t pno_vec_reg(uint8_t cls, unsigned n) {
-    switch (cls) {
-    case PNO_RC_VEC:
-        return (pno_reg_t)(PNO_REG_XMM0 + (n & 31));
-    case PNO_RC_MASK:
-        return (pno_reg_t)(PNO_REG_K0 + (n & 7));
-    case PNO_RC_MMX:
-        return (pno_reg_t)(PNO_REG_MM0 + (n & 7));
-    case PNO_RC_X87:
-        return (pno_reg_t)(PNO_REG_ST0 + (n & 7));
-    default:
-        return PNO_REG_NONE;
-    }
+static inline uint32_t pno_vec_group_row(uint32_t group, unsigned modrm) {
+    unsigned slot = modrm >= 0xc0 ? 8 + (modrm & 63) : ((modrm >> 3) & 7);
+    return pno_vec_groups[(group >> 16) - 1][slot];
 }
 
 /* WIG fallback is baked into vec_keyid at generation time: one load. */
@@ -50,8 +36,7 @@ static int pno_vec_lookup(
     if (!dispatch)
         return PNO_DEC_UNSUPPORTED;
     unsigned modrm = *tx->cur;
-    unsigned slot = modrm >= 0xc0 ? 8 + (modrm & 63) : ((modrm >> 3) & 7);
-    dispatch = pno_vec_groups[(dispatch >> 16) - 1][slot];
+    dispatch = pno_vec_group_row(dispatch, modrm);
     if (!dispatch)
         return PNO_DEC_UNSUPPORTED;
     *out_dispatch = dispatch;
@@ -92,31 +77,6 @@ static pno_form_t pno_string_form(
     return width == 16 ? PNO_FORM_VEC_STOSW_NONEE_NONEG
          : (width == 64 ? PNO_FORM_VEC_STOSQ_NONEE_NONEG
                          : PNO_FORM_VEC_STOSD_NONEE_NONEG);
-}
-
-static void pno_vec_scale_disp(
-    const pno_pfx_t *pfx, uint8_t mod, uint8_t scale, uint8_t broadcast_width,
-    pno_opd_t *opd) {
-    if (opd->kind != PNO_OPD_MEM)
-        return;
-    if (pfx->evex && mod == 1 && scale > 1)
-        opd->value.mem.disp *= scale;
-    if (pfx->evex && pfx->evex_b) {
-        opd->value.mem.broadcast = 1;
-        opd->value.mem.element_width = broadcast_width
-            ? broadcast_width : (uint16_t)(scale * 8u);
-    }
-}
-/* Larger emitters share the legacy 16-bit address switch while keeping the
- * common 32/64-bit parser visible for inlining. Short two-operand vector
- * shapes use the full parser directly to avoid extra spills. Both paths use
- * the shared parser, including its original read/error ordering. */
-static inline int pno_vec_modrm_mem(
-    pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
-    uint8_t mod, uint8_t rm, uint8_t addr_width, pno_opd_t *opd) {
-    if (__builtin_expect(addr_width == 16, 0))
-        return pno_aux_modrm_mem(tx, pfx, mode, mod, rm, addr_width, opd);
-    return pno_modrm_mem(tx, pfx, mode, mod, rm, addr_width, opd);
 }
 
 /* Precondition: the checked two-byte span was rejected. Once the first
@@ -186,19 +146,6 @@ static inline int pno_vec_modrm_mem_sib(
     return pno_vec_addr32_sib(tx, pfx, mode, mod, rm, addr_width, mem);
 }
 
-/* ModRM field extractors and VEX/EVEX extensions, shared by the emitters. */
-static inline uint8_t pno_mod(uint8_t modrm) { return (uint8_t)(modrm >> 6); }
-static inline uint8_t pno_reg(uint8_t modrm) { return (uint8_t)((modrm >> 3) & 7); }
-static inline uint8_t pno_rm(uint8_t modrm) { return (uint8_t)(modrm & 7); }
-static inline unsigned pno_reg_ext(const pno_pfx_t *pfx) {
-    return ((pfx->rex & PNO_REX_R) ? 8u : 0u) + ((pfx->evex_hi & 1u) ? 16u : 0u);
-}
-static inline unsigned pno_rm_ext(const pno_pfx_t *pfx) {
-    return ((pfx->rex & PNO_REX_B) ? 8u : 0u) + ((pfx->evex_hi & 2u) ? 16u : 0u);
-}
-static inline unsigned pno_vvvv(const pno_pfx_t *pfx, pno_dec_mode_t mode) {
-    return mode == PNO_DEC_MODE_64 ? pfx->vex_vvvv : (unsigned)(pfx->vex_vvvv & 7);
-}
 
 /* Private h28 entry: modrm >= 0xc0. No addressing temporary or IP fixup. */
 static __attribute__((noinline)) int pno_vec_emit_reg_imm(
@@ -464,6 +411,9 @@ PNO_NOINLINE int pno_vec_try_legacy_0f(
     pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx, uint8_t opcode2,
     uint64_t start_ip, pno_ins_t *out) {
     unsigned vpp = pno_vec_pp(pfx);
+    /* Scalar conversions ignore 66 when F2/F3 selects 0F 2D. */
+    if (opcode2 == 0x2d && pfx->rep)
+        vpp = pfx->rep == 2 ? 2u : 3u;
     unsigned vw = (pfx->rex & PNO_REX_W) ? 1u : 0u;
     const uint8_t *save = tx->cur;
     uint8_t op3 = opcode2;
@@ -484,6 +434,19 @@ PNO_NOINLINE int pno_vec_try_legacy_0f(
         vmap = PNO_VEC_MAP_0F;
     } else if (pno_map_twobyte[opcode2].kind != PNO_ENC_NONE) {
         return 0; /* scalar two-byte opcode keeps priority */
+    }
+
+    /* F2/F3 override 66 for moves. Classify LOCK after the checked ModRM
+     * read and before addressing; keep this outside prefix preparation. */
+    if ((opcode2 & 0xfeu) == 0x10) {
+        if (pfx->rep)
+            vpp = pfx->rep == 2 ? 2u : 3u;
+        if (__builtin_expect(pfx->lock, 0)) {
+            uint8_t ignored;
+            rc = pno_tx_read_u8(tx, &ignored);
+            tx->cur = save;
+            return rc ? rc : PNO_DEC_INVALID;
+        }
     }
 
     rc = pno_decode_vec_core(tx, mode, pfx, PNO_VEC_FAM_LEGACY, vmap, vpp, vw, op3,
@@ -550,4 +513,106 @@ PNO_NOINLINE int pno_vec_decode_bare64(
     if (rc)
         return rc;
     return pno_vec_prefix_core(tx, PNO_DEC_MODE_64, &pfx, opcode, start_ip, out);
+}
+
+
+/* Match the wide loads in the caller's transactional copy. In particular,
+ * copying a block after writing only its operand-kind tag cannot forward the
+ * store. memcpy keeps these writes valid for an eight-byte-aligned result. */
+typedef uint64_t pno_x87_block_t __attribute__((vector_size(16)));
+
+static inline void pno_x87_store_block(pno_ins_t *out, size_t offset,
+                                     uint64_t lo, uint64_t hi) {
+    pno_x87_block_t block = { lo, hi };
+    memcpy((uint8_t *)out + offset, &block, sizeof(block));
+}
+
+static inline void pno_x87_commit_regs(pno_ins_t *out, uint64_t ip, uint8_t len,
+                                    pno_dec_mode_t mode, uint8_t lock,
+                                    pno_form_t form, unsigned rm, unsigned exchange) {
+    _Static_assert(sizeof(pno_ins_t) == 152 && offsetof(pno_ins_t, opd) == 24,
+                   "x87 block stores require the instruction layout");
+    _Static_assert(sizeof(pno_opd_t) == 32 && offsetof(pno_opd_t, value) == 8,
+                   "x87 block stores require the operand layout");
+    _Static_assert(offsetof(pno_ins_t, len) == 8 && offsetof(pno_ins_t, cc) == 9
+                   && offsetof(pno_ins_t, lock) == 10 && offsetof(pno_ins_t, code_size) == 11
+                   && offsetof(pno_ins_t, form) == 12 && offsetof(pno_ins_t, mask) == 14
+                   && offsetof(pno_ins_t, zero) == 15 && offsetof(pno_ins_t, vec_width) == 16
+                   && offsetof(pno_ins_t, evex_b) == 18 && PNO_OPD_NONE == 0,
+                   "x87 block stores require the header layout and zero NONE tag");
+    uint64_t header = len | ((uint64_t)PNO_CC_NONE << 8)
+        | ((uint64_t)lock << 16) | ((uint64_t)mode << 24)
+        | ((uint64_t)form << 32) | ((uint64_t)PNO_MASK_NONE << 48);
+    pno_x87_store_block(out, 0, ip, header);
+    pno_x87_store_block(out, 16, 0, PNO_OPD_REG);
+    uint64_t reg = PNO_REG_ST0 + rm;
+    pno_x87_store_block(out, 32, exchange ? PNO_REG_ST0 : reg, 0);
+    pno_x87_store_block(out, 48, 0, exchange ? PNO_OPD_REG : PNO_OPD_NONE);
+    /* FSTP's second value is inactive; writing the same block avoids a
+     * shape-dependent vector merge and its stack spill. */
+    pno_x87_store_block(out, 64, reg, 0);
+    pno_x87_store_block(out, 80, 0, 0);
+    pno_x87_store_block(out, 112, 0, 0);
+}
+
+/* The legacy one-byte map contains x87 selector groups and flat non-vector
+ * rows. Share its selector cells, emitter validation and string width rules.
+ * Keeping the vector ABI isolates the large scalar caller from this code.
+ * Suppress branch alignment padding here so the additional block stores do
+ * not push the shared lookup tables across the following page boundary. */
+__attribute__((noinline, section(".pno_decode_x87"),
+               optimize("align-jumps=1", "align-labels=1")))
+int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
+                   unsigned fam, unsigned map, unsigned pp, unsigned w,
+                   uint8_t opcode, uint64_t start_ip, pno_ins_t *out) {
+    uint8_t kid = pno_vec_keyid[pno_vec_key(fam, map, pp, w)];
+    if (kid == 0xff)
+        return PNO_DEC_UNSUPPORTED;
+    uint32_t row = pno_vec_tab[kid][opcode];
+    uint8_t modrm = 0;
+    int rc;
+    pno_form_t form = (pno_form_t)row;
+    if (!form) {
+        if (tx->cur >= tx->end)
+            return PNO_DEC_TRUNCATED;
+        if (!row)
+            return PNO_DEC_UNSUPPORTED;
+        modrm = *tx->cur;
+        row = pno_vec_group_row(row, modrm);
+        if (!row)
+            return PNO_DEC_UNSUPPORTED;
+        /* An unknown selector precedes the limit check on a present byte. */
+        if ((size_t)(tx->cur - tx->start) >= PNO_MAX_INSN_LEN)
+            return PNO_DEC_TOO_LONG;
+        ++tx->cur;
+        form = (pno_form_t)row;
+        /* Only register selector cells carry the packed-commit hint. */
+        if (pno_mod(modrm) == 3 && (row & PNO_VEC_DISPATCH_X87_REG)) {
+            rc = (int)(tx->cur - tx->start);
+            pno_x87_commit_regs(out, start_ip, (uint8_t)rc, mode, pfx->lock,
+                               form, pno_rm(modrm),
+                               (row & PNO_VEC_DISPATCH_X87_EXCHANGE) != 0);
+            return rc;
+        }
+    }
+    uint16_t emit = (uint16_t)(row >> 16);
+    if (opcode == 0xa5 || opcode == 0xab) {
+        form = pno_string_form(mode, pfx, opcode);
+        emit = pno_vec_emit_tab[form];
+    }
+    uint64_t info = ((uint64_t)opcode << 32) | ((uint64_t)mode << 16);
+    rc = pno_vec_emit_fn[(emit & 255u) - 1](tx, pfx, start_ip, out, modrm, info);
+    if (rc <= 0)
+        return rc;
+    out->len = (uint8_t)rc;
+    out->form = form;
+    out->ip = start_ip;
+    out->lock = pfx->lock;
+    out->cc = PNO_CC_NONE;
+    out->code_size = mode;
+    out->mask = PNO_MASK_NONE;
+    out->zero = 0;
+    out->evex_b = 0;
+    out->vec_width = 0;
+    return rc;
 }

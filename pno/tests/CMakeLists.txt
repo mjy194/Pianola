@@ -34,6 +34,10 @@ if(PNO_BUILD_ICED_DIFF)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_iced_diff.cmake)
 
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME pianola.dec.iced.scalar
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_iced_scalar.py
+            ${PNO_ICED_CHECK} $<TARGET_FILE:pianola_dec_diff>
+            ${CMAKE_CURRENT_BINARY_DIR}/scalar-matrix)
     set(PNO_DIFF_EXTRA_BINARIES "/usr/bin/bash;/usr/bin/ls;/usr/lib/libm.so.6"
         CACHE STRING "Additional ELF64 inputs; unsupported forms are allowed")
     foreach(binary IN LISTS PNO_DIFF_EXTRA_BINARIES)
