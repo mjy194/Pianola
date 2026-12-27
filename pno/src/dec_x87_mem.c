@@ -27,24 +27,16 @@ __attribute__((noinline, section(".pno_decode_x87"),
 int pno_x87_m80(pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t ip,
                 pno_ins_t *out, uint8_t modrm, uint64_t info) {
     pno_dec_mode_t mode = (pno_dec_mode_t)(info >> 16);
-    pno_mem_t mem;
     int rc = pno_modrm_mem(tx, pfx, mode,
                           (uint8_t)(modrm >> 6), (uint8_t)(modrm & 7),
-                          pno_address_width(mode, pfx), &mem);
+                          pno_address_width(mode, pfx), out);
     if (rc)
         return rc;
     uint8_t len = (uint8_t)(tx->cur - tx->start);
-    pno_reg_t base = mem.base;
-    if (base == PNO_REG_RIP || base == PNO_REG_EIP)
-        mem.disp = pno_ip_rel_disp(ip, len, mem.disp, base);
-    uint8_t mem_flags = pno_mem_flags_pack(mem.addr_width, mem.scale, 0, 0);
-    /* Compose fields instead of loading the packed temporary: this lets the
-     * compiler keep address components in registers until the wide stores. */
-    uint64_t meta = ((uint64_t)PNO_OPD_MEM << 24) | ((uint64_t)mem_flags << 56);
-    uint64_t address = mem.base | ((uint64_t)mem.index << 16)
-        | ((uint64_t)mem.segment << 32);
+    pno_fixup_ip_rel(out, ip, len);
+    uint64_t meta = ((uint64_t)PNO_OPD_MEM << 24) | ((uint64_t)out->mem_flags << 56);
     pno_x87_store_block(out, 16, meta, 0);
-    pno_x87_store_block(out, 32, address, (uint64_t)mem.disp);
+    out->imm2 = 0;
     out->imm = 0;
     return len;
 }

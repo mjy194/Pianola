@@ -241,12 +241,14 @@ def register_slot_lines(i, op, s, c, mem_w, bcast_w):
     raise AssertionError(f'non-register source {s}')
 
 
-def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False, memory_only=False):
+def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False, memory_only=False, stage_mem=False):
     """Return fallible parsing and infallible output stores separately.
 
-    Preserve operand order in the parse phase for error classification. Only
-    memory addressing needs a temporary operand; registers are emitted after
-    the last successful read, and each immediate lives in its own byte local.
+    Preserve operand order in the parse phase for error classification. When
+    no trailing immediate/is4 follows ModRM, memory addressing writes directly
+    into `out` (only after all its own fallible reads succeed). When a trailing
+    byte follows ModRM, stage the flat memory fields into a local `pno_ins_t`
+    until the trailing read succeeds so failure leaves `out` untouched.
     memory_only is used only by the private non-IP memory entry, whose caller
     has already excluded register addressing and RIP/EIP-relative encoding.
     """
@@ -270,7 +272,7 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
         if op == 'F2XM1':
             return [], []
         return (['if (pno_mod(modrm) != 3) {',
-                 '    pno_mem_t sink;',
+                 '    pno_ins_t sink;',
                  '    uint8_t addr_width = pno_address_width(mode, pfx);',
                  f'    rc = {memory_helper}(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, &sink);',
                  '    if (rc) return rc;', '}'], [])
@@ -286,13 +288,14 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
                 [f'{k} = PNO_OPD_REG;', f'{r} = {value};'])
     assert c in ('PNO_RC_GPR', 'PNO_RC_MEM', 'PNO_RC_VEC', 'PNO_RC_MMX'), c
     temp = f'mem_{i}'
-    parse = [f'pno_mem_t {temp};']
+    target = f'&{temp}' if stage_mem else 'out'
+    parse = [f'pno_ins_t {temp};'] if stage_mem else []
     if c == 'PNO_RC_MEM':
         parse.append('if (pno_mod(modrm) == 3) return PNO_DEC_INVALID;')
     elif not memory_only:
         parse.append('if (pno_mod(modrm) != 3) {')
     mem = ['uint8_t addr_width = pno_address_width(mode, pfx);',
-           f'rc = {memory_helper}(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, &{temp});',
+           f'rc = {memory_helper}(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, {target});',
            'if (rc) return rc;']
     if c == 'PNO_RC_GPR':
         mem.append('uint8_t gpr_w = (uint8_t)((mode == PNO_DEC_MODE_64 && pfx->vex_w) ? 64 : 32);')
@@ -302,12 +305,22 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
     else:
         scale = '(uint8_t)(vec_width / 8)' if known_vec_width else '(uint8_t)(vec_width ? vec_width / 8 : 1)'
     mem.extend(['pno_vec_scale_disp(pfx, pno_mod(modrm),',
-                f'    {scale}, {bcast_w}, &{temp});'])
+                f'    {scale}, {bcast_w}, {target});'])
     indent = '' if c == 'PNO_RC_MEM' or memory_only else '    '
     parse.extend(indent + line for line in mem)
     if c != 'PNO_RC_MEM' and not memory_only:
         parse.append('}')
-    store_mem = [f'pno_ins_set_mem(out, {i}, &{temp});']
+    if stage_mem:
+        store_mem = [
+            f'{k} = PNO_OPD_MEM;',
+            f'out->mem_flags = {temp}.mem_flags;',
+            f'out->mem_base = {temp}.mem_base;',
+            f'out->mem_index = {temp}.mem_index;',
+            f'out->mem_segment = {temp}.mem_segment;',
+            f'out->mem_disp = {temp}.mem_disp;',
+        ]
+    else:
+        store_mem = [f'{k} = PNO_OPD_MEM;']
     if c == 'PNO_RC_MEM' or memory_only:
         return parse, store_mem
     if c == 'PNO_RC_GPR':
@@ -498,6 +511,7 @@ def render_emitter_body(op, sc, mem_w, bcast_w, names, memory_helper,
     if op == 'VCVTSI2SD':
         lines.append('    if (pfx->vex_w && mode != PNO_DEC_MODE_64) return PNO_DEC_UNSUPPORTED;\n')
     stores = []
+    stage_mem = any(src in ('PNO_SRC_IMM', 'PNO_SRC_IS4') for src, _ in sc)
     # /is4 is physically after ModRM/SIB/displacement, even for
     # W1 forms where it names operand 2 and memory is operand 3.
     parse_order = sorted(range(4), key=lambda i: sc[i][0] == 'PNO_SRC_IS4')
@@ -505,37 +519,21 @@ def render_emitter_body(op, sc, mem_w, bcast_w, names, memory_helper,
         src, cls = sc[i]
         parse, store = slot_lines(
             i, op, src, cls, mem_w, bcast_w, memory_helper,
-            known_vec_width=sib_shape, memory_only=split_imm_shape)
+            known_vec_width=sib_shape, memory_only=split_imm_shape,
+            stage_mem=stage_mem)
         for line in parse:
             lines.append('    ' + line + '\n')
         stores.extend(store)
     lines.append('    uint8_t len = (uint8_t)(tx->cur - tx->start);\n')
-    # All immediate reads have succeeded before committing memory.
-    # Fix up the committed value using the final length. The split
-    # shape handles IP-relative operands in its separate entry.
-    defer_fixup = any(src == 'PNO_SRC_IMM' for src, _ in sc)
-    if not defer_fixup:
-        for i, (src, cls) in enumerate(sc):
-            if src == 'PNO_SRC_RM' and cls in (
-                    'PNO_RC_GPR', 'PNO_RC_MEM', 'PNO_RC_VEC', 'PNO_RC_MMX'):
-                lines.append('    if (pno_mod(modrm) != 3) {\n'
-                             f'        pno_reg_t base = mem_{i}.base;\n'
-                             '        if (base == PNO_REG_RIP || base == PNO_REG_EIP)\n'
-                             f'            pno_fixup_ip_rel(&mem_{i}, start_ip, len);\n'
-                             '    }\n')
     lines.append('    /* No input reads or classified failures below this point. */\n')
     for line in stores:
         lines.append('    ' + line + '\n')
-    if defer_fixup and not split_imm_shape:
+    if not split_imm_shape:
         for i, (src, cls) in enumerate(sc):
             if src == 'PNO_SRC_RM' and cls in (
                     'PNO_RC_GPR', 'PNO_RC_MEM', 'PNO_RC_VEC', 'PNO_RC_MMX'):
-                lines.append('    if (pno_mod(modrm) != 3) {\n'
-                             f'        pno_reg_t base = mem_{i}.base;\n'
-                             '        if (base == PNO_REG_RIP || base == PNO_REG_EIP)\n'
-                             '            out->mem_disp = pno_ip_rel_disp('
-                             'start_ip, len, out->mem_disp, base);\n'
-                             '    }\n')
+                lines.append('    if (pno_mod(modrm) != 3)\n'
+                             '        pno_fixup_ip_rel(out, start_ip, len);\n')
     nops = sum(1 for src, _ in sc if src not in ('PNO_SRC_NONE', 'PNO_SRC_DISCARD'))
     lines.append('    {\n')
     if nops < 4:

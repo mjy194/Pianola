@@ -139,11 +139,10 @@ static inline int pno_vec_read_sib_disp32(
 
 static __attribute__((noinline)) int pno_vec_modrm_mem_sib(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
-    uint8_t mod, uint8_t rm, uint8_t addr_width, pno_mem_t *mem) {
+    uint8_t mod, uint8_t rm, uint8_t addr_width, pno_ins_t *out) {
     if (__builtin_expect(addr_width == 16, 0))
-        return pno_aux_modrm_mem(tx, pfx, mode, mod, rm, addr_width, mem);
-    pno_modrm_mem_init(tx, pfx, addr_width, mem);
-    return pno_vec_addr32_sib(tx, pfx, mode, mod, rm, addr_width, mem);
+        return pno_aux_modrm_mem(tx, pfx, mode, mod, rm, addr_width, out);
+    return pno_vec_addr32_sib(tx, pfx, mode, mod, rm, addr_width, out);
 }
 
 
@@ -205,12 +204,11 @@ static inline __attribute__((always_inline)) int pno_vec_emit_ip_imm(
     out->reg[0] = pno_vec_reg(PNO_RC_VEC, pno_reg(modrm) + pno_reg_ext(pfx));
     out->opd_kind[1] = PNO_OPD_REG;
     out->reg[1] = pno_vec_reg(PNO_RC_VEC, pno_vvvv(pfx, PNO_DEC_MODE_64));
-    pno_mem_t mem;
-    pno_modrm_mem_init(tx, pfx, addr_width, &mem);
-    mem.base = base;
-    mem.disp = pno_ip_rel_disp(start_ip, len, disp, base);
-    pno_vec_scale_disp(pfx, 0, (uint8_t)((uint16_t)info / 8), 0, &mem);
-    pno_ins_set_mem(out, 2, &mem);
+    pno_modrm_mem_init(tx, pfx, addr_width, out);
+    out->opd_kind[2] = PNO_OPD_MEM;
+    out->mem_base = base;
+    out->mem_disp = pno_ip_rel_disp(start_ip, len, disp, base);
+    pno_vec_scale_disp(pfx, 0, (uint8_t)((uint16_t)info / 8), 0, out);
     out->opd_kind[3] = PNO_OPD_IMM;
     out->imm = imm;
     return len;
@@ -235,26 +233,31 @@ static inline __attribute__((always_inline)) int pno_vec_commit_sib_imm(
     out->reg[0] = pno_vec_reg(PNO_RC_VEC, pno_reg(modrm) + pno_reg_ext(pfx));
     out->opd_kind[1] = PNO_OPD_REG;
     out->reg[1] = pno_vec_reg(PNO_RC_VEC, pno_vvvv(pfx, mode));
-    pno_mem_t mem_val;
-    pno_mem_t *mem = &mem_val;
-    pno_modrm_mem_init(tx, pfx, addr_width, mem);
+    pno_reg_t m_base = PNO_REG_NONE;
+    pno_reg_t m_index = PNO_REG_NONE;
+    uint8_t m_flags = (uint8_t)((addr_width >> 5) & 3u);
 #include "dec_sib.def"
     (void)disp32;
-    mem->disp = disp;
-    pno_vec_scale_disp(pfx, mod, (uint8_t)((uint16_t)info / 8), 0, mem);
-    pno_ins_set_mem(out, 2, mem);
+    tx->has_mem = 1;
+    out->opd_kind[2] = PNO_OPD_MEM;
+    out->mem_base = m_base;
+    out->mem_index = m_index;
+    out->mem_segment = pfx->seg;
+    out->mem_flags = m_flags;
+    out->mem_disp = disp;
+    pno_vec_scale_disp(pfx, mod, (uint8_t)((uint16_t)info / 8), 0, out);
     return len;
 }
 
 static inline __attribute__((always_inline)) int pno_vec_emit_sib_imm(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_ins_t *out,
     uint8_t modrm, uint64_t info, uint8_t addr_width) {
-    uint8_t mod = pno_mod(modrm), sib, imm;
-    int32_t disp;
+    uint8_t mod = pno_mod(modrm), sib = 0, imm;
+    int32_t disp = 0;
     int rc;
     tx->has_mem = 1;
     if (mod == 1) {
-        uint16_t pair;
+        uint16_t pair = 0;
         rc = pno_vec_read_sib_disp8(tx, &pair);
         if (rc)
             return rc;
