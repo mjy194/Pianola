@@ -464,8 +464,8 @@ static int test_vector_metadata(void) {
             || pno_dec_decode(&dec, &ins) != 6
             || !pno_form_info(ins.form) || pno_form_info(ins.form)->width != 0
             || ins.vec_width != 256
-            || ins.opd[0].value.reg != PNO_REG_XMM0
-            || ins.opd[1].value.reg != PNO_REG_XMM16) {
+            || pno_ins_opd_reg(&ins, 0) != PNO_REG_XMM0
+            || pno_ins_opd_reg(&ins, 1) != PNO_REG_XMM16) {
             fprintf(stderr, "[vector_metadata] FAIL: EVEX register extensions/width\n");
             return 1;
         }
@@ -475,7 +475,7 @@ static int test_vector_metadata(void) {
         if (!pno_dec_init(&dec, compressed, sizeof(compressed), 0, PNO_DEC_MODE_64)
             || pno_dec_decode(&dec, &ins) != 7
             || ins.vec_width != 512
-            || ins.opd[1].value.mem.disp != 0x40) {
+            || pno_ins_mem_disp(&ins) != 0x40) {
             fprintf(stderr, "[vector_metadata] FAIL: EVEX compressed displacement\n");
             return 1;
         }
@@ -485,7 +485,7 @@ static int test_vector_metadata(void) {
         if (!pno_dec_init(&dec, masked, sizeof(masked), 0, PNO_DEC_MODE_64)
             || pno_dec_decode(&dec, &ins) != 6
             || ins.mask != 2 || ins.zero != 1
-            || ins.opd[0].value.reg != PNO_REG_XMM18) {
+            || pno_ins_opd_reg(&ins, 0) != PNO_REG_XMM18) {
             fprintf(stderr, "[vector_metadata] FAIL: EVEX mask metadata\n");
             return 1;
         }
@@ -496,8 +496,8 @@ static int test_vector_metadata(void) {
         };
         if (!pno_dec_init(&dec, broadcast, sizeof(broadcast), 0, PNO_DEC_MODE_64)
             || pno_dec_decode(&dec, &ins) != 8
-            || ins.evex_b != 1 || !ins.opd[2].value.mem.broadcast
-            || ins.opd[2].value.mem.element_width != 32) {
+            || ins.evex_b != 1 || !pno_ins_mem_broadcast(&ins)
+            || pno_ins_mem_element_width(&ins) != 32) {
             fprintf(stderr, "[vector_metadata] FAIL: EVEX.b metadata\n");
             return 1;
         }
@@ -506,7 +506,7 @@ static int test_vector_metadata(void) {
         static const uint8_t vex_32[] = { 0xc4, 0xe1, 0xb8, 0x54, 0xc0 };
         if (!pno_dec_init(&dec, vex_32, sizeof(vex_32), 0, PNO_DEC_MODE_32)
             || pno_dec_decode(&dec, &ins) != 5
-            || ins.opd[1].value.reg != PNO_REG_XMM0) {
+            || pno_ins_opd_reg(&ins, 1) != PNO_REG_XMM0) {
             fprintf(stderr, "[vector_metadata] FAIL: non-64-bit VEX.vvvv masking\n");
             return 1;
         }
@@ -1394,6 +1394,88 @@ static int test_fused_vector_width_sequence(void) {
     return 0;
 }
 
+static int test_ins_flat_layout_and_accessors(void) {
+    static const uint8_t addr_widths[] = { 16, 32, 64 };
+    static const uint8_t scales[] = { 1, 2, 4, 8 };
+    static const uint16_t elem_widths[] = { 0, 16, 32, 64 };
+    static const uint8_t broadcasts[] = { 0, 1 };
+    unsigned combos = 0;
+
+    for (size_t a = 0; a < sizeof(addr_widths) / sizeof(addr_widths[0]); a++) {
+        for (size_t s = 0; s < sizeof(scales) / sizeof(scales[0]); s++) {
+            for (size_t e = 0; e < sizeof(elem_widths) / sizeof(elem_widths[0]); e++) {
+                for (size_t b = 0; b < sizeof(broadcasts) / sizeof(broadcasts[0]); b++) {
+                    uint8_t flags = pno_mem_flags_pack(
+                        addr_widths[a], scales[s], elem_widths[e], broadcasts[b]);
+                    pno_ins_t ins;
+                    memset(&ins, 0, sizeof(ins));
+                    ins.opd_kind[0] = PNO_OPD_MEM;
+                    ins.mem_flags = flags;
+                    ins.mem_base = PNO_REG_RBX;
+                    ins.mem_index = PNO_REG_RSI;
+                    ins.mem_segment = PNO_REG_GS;
+                    ins.mem_disp = -0x12345678LL;
+
+                    if ((flags & 0x80u) != 0) {
+                        fprintf(stderr, "[flat_layout] FAIL: reserved bit 7 set (0x%02x)\n", flags);
+                        return 1;
+                    }
+                    if (pno_mem_flags_addr_width(flags) != addr_widths[a]
+                        || pno_mem_flags_scale(flags) != scales[s]
+                        || pno_mem_flags_element_width(flags) != elem_widths[e]
+                        || pno_mem_flags_broadcast(flags) != broadcasts[b]) {
+                        fprintf(stderr,
+                                "[flat_layout] FAIL: mem_flags round-trip mismatch "
+                                "(aw=%u sc=%u ew=%u bc=%u)\n",
+                                addr_widths[a], scales[s], elem_widths[e], broadcasts[b]);
+                        return 1;
+                    }
+                    pno_mem_t mem = pno_ins_mem(&ins);
+                    if (mem.base != PNO_REG_RBX || mem.index != PNO_REG_RSI
+                        || mem.segment != PNO_REG_GS || mem.disp != -0x12345678LL
+                        || mem.addr_width != addr_widths[a]
+                        || mem.scale != scales[s]
+                        || mem.element_width != elem_widths[e]
+                        || mem.broadcast != broadcasts[b]
+                        || pno_ins_mem_base(&ins) != PNO_REG_RBX
+                        || pno_ins_mem_index(&ins) != PNO_REG_RSI
+                        || pno_ins_mem_segment(&ins) != PNO_REG_GS
+                        || pno_ins_mem_disp(&ins) != -0x12345678LL
+                        || pno_ins_mem_addr_width(&ins) != addr_widths[a]
+                        || pno_ins_mem_scale(&ins) != scales[s]
+                        || pno_ins_mem_element_width(&ins) != elem_widths[e]
+                        || pno_ins_mem_broadcast(&ins) != broadcasts[b]) {
+                        fprintf(stderr, "[flat_layout] FAIL: pno_ins_mem accessor mismatch\n");
+                        return 1;
+                    }
+                    combos++;
+                }
+            }
+        }
+    }
+
+    /* Dual-immediate accessor and out-of-range index safety. */
+    {
+        pno_ins_t ins;
+        memset(&ins, 0, sizeof(ins));
+        ins.opd_kind[0] = PNO_OPD_IMM;
+        ins.opd_kind[1] = PNO_OPD_IMM;
+        ins.imm = 0x1234ULL;
+        ins.imm2 = 0x56u;
+        if (pno_ins_opd_imm(&ins, 0) != 0x1234ULL
+            || pno_ins_opd_imm(&ins, 1) != 0x56ULL
+            || pno_ins_opd_kind(&ins, 4) != PNO_OPD_NONE
+            || pno_ins_opd_reg(&ins, 4) != PNO_REG_NONE) {
+            fprintf(stderr, "[flat_layout] FAIL: dual-imm or bounds check failed\n");
+            return 1;
+        }
+    }
+
+    printf("  [PASS] %-28s (%u mem_flags combos + dual-imm)\n",
+           "flat_layout_and_accessors", combos);
+    return 0;
+}
+
 int main(void) {
     int failures = 0;
 
@@ -1446,6 +1528,7 @@ int main(void) {
     failures += test_invalid_mode();
     failures += test_x87_selector_limit();
     failures += test_decoder_regressions();
+    failures += test_ins_flat_layout_and_accessors();
     failures += test_random_boundary_fuzz();
 
     if (failures != 0) {

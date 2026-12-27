@@ -183,15 +183,18 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
         return 0;
 
     /* Source operand: vector register or memory. */
-    const pno_opd_t *src = &in->opd[1];
-    const pno_opd_t *dst = &in->opd[0];
+    pno_opd_kind_t dst_kind = pno_ins_opd_kind(in, 0);
+    pno_opd_kind_t src_kind = pno_ins_opd_kind(in, 1);
+    pno_reg_t dst_reg = pno_ins_opd_reg(in, 0);
+    pno_reg_t src_reg = pno_ins_opd_reg(in, 1);
+    pno_mem_t mem = pno_ins_mem(in);
     uint8_t lanes = sse_lane_bits(op);
 
     /* MOVD/MOVQ xmm<-gpr: insert lane 0 (zero-extended). */
     if ((op == PNO_OP_MOVD || op == PNO_OP_MOVQ)
-        && dst->kind == PNO_OPD_REG && src->kind == PNO_OPD_REG
-        && dst->value.reg >= PNO_REG_XMM0 && dst->value.reg < PNO_REG_K0) {
-        pno_irv_t g = emit_gpr_read(b, src->value.reg);
+        && dst_kind == PNO_OPD_REG && src_kind == PNO_OPD_REG
+        && dst_reg >= PNO_REG_XMM0 && dst_reg < PNO_REG_K0) {
+        pno_irv_t g = emit_gpr_read(b, src_reg);
         pno_ir_t *ir = pno_irb_emit(b);
         if (!g || !ir)
             return 0;
@@ -200,19 +203,19 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
         ir->a = g;
         ir->lanes = op == PNO_OP_MOVD ? 32 : 64;
         ir->d = pno_irb_tmp(b);
-        return emit_vec_write(b, dst->value.reg, ir->d);
+        return emit_vec_write(b, dst_reg, ir->d);
     }
 
     /* MOVD/MOVQ gpr<-xmm: extract lane 0 into a GPR. */
     if ((op == PNO_OP_MOVD || op == PNO_OP_MOVQ)
-        && dst->kind == PNO_OPD_REG && src->kind == PNO_OPD_REG
-        && src->value.reg >= PNO_REG_XMM0 && src->value.reg < PNO_REG_K0) {
-        pno_irv_t v = emit_vec_read(b, src->value.reg);
+        && dst_kind == PNO_OPD_REG && src_kind == PNO_OPD_REG
+        && src_reg >= PNO_REG_XMM0 && src_reg < PNO_REG_K0) {
+        pno_irv_t v = emit_vec_read(b, src_reg);
         pno_ir_t *ir = pno_irb_emit(b);
         if (!v || !ir)
             return 0;
         ir->op = PNO_IR_GPR_WRITE;
-        ir->r0 = dst->value.reg;
+        ir->r0 = dst_reg;
         ir->a = v;
         ir->lanes = op == PNO_OP_MOVD ? 32 : 64;
         return 1;
@@ -221,19 +224,19 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
     /* Pure register move family (MOVDQA/MOVDQU/MOVAPS/MOVUPS reg,reg). */
     if (op == PNO_OP_MOVDQA || op == PNO_OP_MOVDQU
         || op == PNO_OP_MOVAPS || op == PNO_OP_MOVUPS) {
-        if (dst->kind == PNO_OPD_REG && src->kind == PNO_OPD_REG)
-            return emit_vec_write(b, dst->value.reg,
-                                  emit_vec_read(b, src->value.reg));
+        if (dst_kind == PNO_OPD_REG && src_kind == PNO_OPD_REG)
+            return emit_vec_write(b, dst_reg,
+                                  emit_vec_read(b, src_reg));
         /* Memory load: mem -> dst xmm. */
-        if (dst->kind == PNO_OPD_REG && src->kind == PNO_OPD_MEM) {
-            pno_irv_t addr = emit_lea(b, &src->value.mem);
-            return emit_vec_write(b, dst->value.reg,
+        if (dst_kind == PNO_OPD_REG && src_kind == PNO_OPD_MEM) {
+            pno_irv_t addr = emit_lea(b, &mem);
+            return emit_vec_write(b, dst_reg,
                                   emit_vload(b, addr, 128));
         }
         /* Memory store: src xmm -> mem. */
-        if (dst->kind == PNO_OPD_MEM && src->kind == PNO_OPD_REG) {
-            pno_irv_t addr = emit_lea(b, &dst->value.mem);
-            return emit_vstore(b, addr, emit_vec_read(b, src->value.reg), 128);
+        if (dst_kind == PNO_OPD_MEM && src_kind == PNO_OPD_REG) {
+            pno_irv_t addr = emit_lea(b, &mem);
+            return emit_vstore(b, addr, emit_vec_read(b, src_reg), 128);
         }
         return 0;
     }
@@ -241,10 +244,10 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
     /* Scalar float compares set EFLAGS; no vector write. */
     if (op == PNO_OP_COMISS || op == PNO_OP_UCOMISS
         || op == PNO_OP_COMISD || op == PNO_OP_UCOMISD) {
-        pno_irv_t a = emit_vec_read(b, dst->value.reg);
-        pno_irv_t c = src->kind == PNO_OPD_REG
-            ? emit_vec_read(b, src->value.reg)
-            : emit_vload(b, emit_lea(b, &src->value.mem), sse_lane_bits(op));
+        pno_irv_t a = emit_vec_read(b, dst_reg);
+        pno_irv_t c = src_kind == PNO_OPD_REG
+            ? emit_vec_read(b, src_reg)
+            : emit_vload(b, emit_lea(b, &mem), sse_lane_bits(op));
         pno_ir_t *ir = pno_irb_emit(b);
         if (!a || !c || !ir)
             return 0;
@@ -259,8 +262,8 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
     /* cvtsi2ss/sd xmm, gpr: convert the GPR into the low lane; dst keeps
      * its upper lanes, so both inputs feed VBIN. */
     if (op == PNO_OP_CVTSI2SS || op == PNO_OP_CVTSI2SD) {
-        pno_irv_t v = emit_vec_read(b, dst->value.reg);
-        pno_irv_t g = emit_gpr_read(b, src->value.reg);
+        pno_irv_t v = emit_vec_read(b, dst_reg);
+        pno_irv_t g = emit_gpr_read(b, src_reg);
         pno_ir_t *ir = pno_irb_emit(b);
         if (!v || !g || !ir)
             return 0;
@@ -270,14 +273,14 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
         ir->b = g;
         ir->d = pno_irb_tmp(b);
         ir->lanes = sse_lane_bits(op);
-        return emit_vec_write(b, dst->value.reg, ir->d);
+        return emit_vec_write(b, dst_reg, ir->d);
     }
 
     /* cvttss2si gpr, xmm/m32: truncating convert to a GPR. */
     if (op == PNO_OP_CVTTSS2SI) {
-        pno_irv_t v = src->kind == PNO_OPD_REG
-            ? emit_vec_read(b, src->value.reg)
-            : emit_vload(b, emit_lea(b, &src->value.mem), 32);
+        pno_irv_t v = src_kind == PNO_OPD_REG
+            ? emit_vec_read(b, src_reg)
+            : emit_vload(b, emit_lea(b, &mem), 32);
         pno_ir_t *ir = pno_irb_emit(b);
         if (!v || !ir)
             return 0;
@@ -290,7 +293,7 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
         if (!w)
             return 0;
         w->op = PNO_IR_GPR_WRITE;
-        w->r0 = dst->value.reg;
+        w->r0 = dst_reg;
         w->a = ir->d;
         w->lanes = 32;
         return 1;
@@ -300,10 +303,10 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
      * memory forms insert/extract just the low lane. */
     if (op == PNO_OP_MOVSS || op == PNO_OP_MOVSD) {
         uint8_t lanes = sse_lane_bits(op);
-        if (dst->kind == PNO_OPD_REG && src->kind == PNO_OPD_MEM) {
-            pno_irv_t addr = emit_lea(b, &src->value.mem);
+        if (dst_kind == PNO_OPD_REG && src_kind == PNO_OPD_MEM) {
+            pno_irv_t addr = emit_lea(b, &mem);
             pno_irv_t ld = emit_vload(b, addr, lanes);
-            pno_irv_t v = emit_vec_read(b, dst->value.reg);
+            pno_irv_t v = emit_vec_read(b, dst_reg);
             pno_ir_t *ir = pno_irb_emit(b);
             if (!ld || !v || !ir)
                 return 0;
@@ -313,10 +316,10 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
             ir->b = ld;  /* low lane from memory */
             ir->d = pno_irb_tmp(b);
             ir->lanes = lanes;
-            return emit_vec_write(b, dst->value.reg, ir->d);
+            return emit_vec_write(b, dst_reg, ir->d);
         }
-        if (dst->kind == PNO_OPD_MEM && src->kind == PNO_OPD_REG) {
-            pno_irv_t v = emit_vec_read(b, src->value.reg);
+        if (dst_kind == PNO_OPD_MEM && src_kind == PNO_OPD_REG) {
+            pno_irv_t v = emit_vec_read(b, src_reg);
             pno_ir_t *ir = pno_irb_emit(b);
             if (!v || !ir)
                 return 0;
@@ -325,17 +328,17 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
             ir->a = v;
             ir->lanes = lanes;
             ir->d = pno_irb_tmp(b);
-            return emit_vstore(b, emit_lea(b, &dst->value.mem), ir->d, lanes);
+            return emit_vstore(b, emit_lea(b, &mem), ir->d, lanes);
         }
         /* reg,reg falls through to the generic VBIN below. */
     }
 
     /* ROUNDSS/ROUNDSd xmm, xmm/m, imm8. */
     if (op == PNO_OP_ROUNDSS || op == PNO_OP_ROUNDSD) {
-        pno_irv_t v = emit_vec_read(b, dst->value.reg);
-        pno_irv_t c = src->kind == PNO_OPD_REG
-            ? emit_vec_read(b, src->value.reg)
-            : emit_vload(b, emit_lea(b, &src->value.mem), sse_lane_bits(op));
+        pno_irv_t v = emit_vec_read(b, dst_reg);
+        pno_irv_t c = src_kind == PNO_OPD_REG
+            ? emit_vec_read(b, src_reg)
+            : emit_vload(b, emit_lea(b, &mem), sse_lane_bits(op));
         pno_ir_t *ir = pno_irb_emit(b);
         if (!v || !c || !ir)
             return 0;
@@ -345,12 +348,12 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
         ir->b = c;
         ir->d = pno_irb_tmp(b);
         ir->lanes = sse_lane_bits(op);
-        ir->imm = (int64_t)in->opd[2].value.imm;
-        return emit_vec_write(b, dst->value.reg, ir->d);
+        ir->imm = (int64_t)pno_ins_opd_imm(in, 2);
+        return emit_vec_write(b, dst_reg, ir->d);
     }
     /* Immediate shuffle: VUN with the imm8 carried along. */
     if (op == PNO_OP_PSHUFD || op == PNO_OP_PSHUFLW) {
-        pno_irv_t v = emit_vec_read(b, src->value.reg);
+        pno_irv_t v = emit_vec_read(b, src_reg);
         pno_ir_t *ir = pno_irb_emit(b);
         if (!v || !ir)
             return 0;
@@ -358,13 +361,13 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
         ir->sub = (uint16_t)op;
         ir->a = v;
         ir->d = pno_irb_tmp(b);
-        ir->imm = (int64_t)in->opd[2].value.imm;
-        return emit_vec_write(b, dst->value.reg, ir->d);
+        ir->imm = (int64_t)pno_ins_opd_imm(in, 2);
+        return emit_vec_write(b, dst_reg, ir->d);
     }
 
     /* PMOVMSKB gpr <- xmm: byte mask to GPR. */
     if (op == PNO_OP_PMOVMSKB) {
-        pno_irv_t v = emit_vec_read(b, src->value.reg);
+        pno_irv_t v = emit_vec_read(b, src_reg);
         pno_ir_t *ir = pno_irb_emit(b);
         if (!v || !ir)
             return 0;
@@ -376,7 +379,7 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
         if (!w)
             return 0;
         w->op = PNO_IR_GPR_WRITE;
-        w->r0 = dst->value.reg;
+        w->r0 = dst_reg;
         w->a = ir->d;
         return 1;
     }
@@ -384,10 +387,10 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
     /* Generic element-wise binary: dst = sub(src, dst) with Intel operand
      * order already normalized by the decoder (dst is opd[0]). */
     {
-        pno_irv_t a = dst->kind == PNO_OPD_REG ? emit_vec_read(b, dst->value.reg)
-                                               : emit_vload(b, emit_lea(b, &dst->value.mem), 128);
-        pno_irv_t c = src->kind == PNO_OPD_REG ? emit_vec_read(b, src->value.reg)
-                                               : emit_vload(b, emit_lea(b, &src->value.mem), 128);
+        pno_irv_t a = dst_kind == PNO_OPD_REG ? emit_vec_read(b, dst_reg)
+                                              : emit_vload(b, emit_lea(b, &mem), 128);
+        pno_irv_t c = src_kind == PNO_OPD_REG ? emit_vec_read(b, src_reg)
+                                              : emit_vload(b, emit_lea(b, &mem), 128);
         pno_ir_t *ir = pno_irb_emit(b);
         if (!a || !c || !ir)
             return 0;
@@ -397,6 +400,6 @@ int pno_lft_one(const pno_ins_t *in, pno_irb_t *b) {
         ir->b = c;
         ir->d = pno_irb_tmp(b);
         ir->lanes = lanes;
-        return emit_vec_write(b, dst->value.reg, ir->d);
+        return emit_vec_write(b, dst_reg, ir->d);
     }
 }

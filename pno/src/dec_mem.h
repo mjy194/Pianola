@@ -74,11 +74,8 @@ static int pno_modrm_addr16(
 #undef PNO_SIB_PAIR8
 #undef PNO_ADDR32_FN
 
-static inline pno_mem_t *pno_modrm_mem_init(
-    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t addr_width, pno_opd_t *opd) {
-    pno_mem_t *mem;
-    opd->kind = PNO_OPD_MEM;
-    mem = &opd->value.mem;
+static inline void pno_modrm_mem_init(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t addr_width, pno_mem_t *mem) {
     tx->has_mem = 1;
     mem->base = PNO_REG_NONE;
     mem->index = PNO_REG_NONE;
@@ -88,18 +85,26 @@ static inline pno_mem_t *pno_modrm_mem_init(
     mem->element_width = 0;
     mem->broadcast = 0;
     mem->disp = 0;
-    return mem;
+}
+
+static inline void pno_ins_set_mem(pno_ins_t *out, unsigned idx, const pno_mem_t *mem) {
+    out->opd_kind[idx] = PNO_OPD_MEM;
+    out->mem_flags = pno_mem_flags_pack(mem->addr_width, mem->scale,
+                                        mem->element_width, mem->broadcast);
+    out->mem_base = mem->base;
+    out->mem_index = mem->index;
+    out->mem_segment = mem->segment;
+    out->mem_disp = mem->disp;
 }
 
 /* Shared memory r/m parser. Scalar callers can keep it out of line; vector
  * emitters see the body so checked reads and temporary fields can fold. */
 static int pno_modrm_mem(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode, uint8_t mod, uint8_t rm,
-    uint8_t addr_width, pno_opd_t *opd) {
-    pno_mem_t *mem;
+    uint8_t addr_width, pno_mem_t *mem) {
     int rc;
 
-    mem = pno_modrm_mem_init(tx, pfx, addr_width, opd);
+    pno_modrm_mem_init(tx, pfx, addr_width, mem);
 
     if (addr_width == 16)
         rc = pno_modrm_addr16(tx, mod, rm, mem);

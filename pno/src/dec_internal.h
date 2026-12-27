@@ -346,11 +346,8 @@ static inline unsigned pno_vec_key(
  * through these cold-path wrappers instead of forcing them extern.
  */
 pno_reg_t pno_aux_gpr(uint8_t rex_bit, uint8_t n);
-int pno_aux_modrm_rm(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
-                     uint8_t mod, uint8_t rm, uint8_t reg_width, uint8_t addr_width,
-                     pno_opd_t *opd);
 int pno_aux_modrm_mem(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
-                      uint8_t mod, uint8_t rm, uint8_t addr_width, pno_opd_t *opd);
+                      uint8_t mod, uint8_t rm, uint8_t addr_width, pno_mem_t *mem);
 
 /* Mandatory-prefix index for a legacy encoding: 0 none, 1 66, 2 F3, 3 F2. */
 static inline unsigned pno_vec_pp(const pno_pfx_t *pfx) {
