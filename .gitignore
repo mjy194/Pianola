@@ -1,0 +1,31 @@
+# Local build trees and tool caches
+/build/
+/build-*/
+/pno/build-*/
+target/
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local experiments and external sources
+/.work/
+/artifacts/
+/research/decoder/iced/
+/research/pnocheck
+/research/workloads/qemu-tcg-dump.txt
+/simd_form_edit.txt
+perf.data
+perf.data.*
+*.profraw
+*.profdata
+
+# Personal settings and credentials
+/.aws/
+/.codex/
+/.qoder/
+.vscode/
+.idea/
+.env
+.env.*
+!.env.example
+.DS_Store

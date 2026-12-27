@@ -46,7 +46,7 @@
   - **极简主义**：坚持纯 C 数据结构与静态表，坚决不做冗余的面向对象封装；
   - **契约纯粹**：引擎本身不内置复杂的系统调用模拟与 ELF 加载器，外界只认内存映射与寄存器读写；
   - **命名的隐喻**：`pianola`（自动钢琴：纸卷的孔与非孔是输入端二进制，钢琴的黑与白键是输出端二进制）。
-- **对应代码资产**：`proj/pno/docs/DESIGN.md` §1、`proj/pno/inc/pno/dec.h`、`proj/pno/docs/ARCHITECTURE.md`。
+- **对应代码资产**：`pno/docs/DESIGN.md` §1、`pno/inc/pno/dec.h`、`pno/docs/ARCHITECTURE.md`。
 
 ---
 
@@ -60,7 +60,7 @@
 - **工程落地与结论**：
   - 解码仅占 DBT 全管线耗时的 ~1.8%（受块复用摊薄），但输出格式至关重要；
   - 落地纯 C 有状态游标 `pno_dec_t`，确立“**薄输出、厚静态表（按需查询）**”设计准则。
-- **对应代码资产**：`proj/research/decoder/`、`proj/research/RESEARCH-NOTES.md` §1–§5、`proj/pno/src/dec.c`、`proj/pno/src/dec_tables.c`。
+- **对应代码资产**：`research/decoder/`、`research/RESEARCH-NOTES.md` §1–§5、`pno/src/dec.c`、`pno/src/dec_tables.c`。
 
 ---
 
@@ -74,7 +74,7 @@
 - **正确性对拍与踩坑**：
   - 以宿主真实硬件作为天然 Oracle，使用 `qemu -d in_asm,op` 逐行进行语义对拍；
   - 复盘实战踩坑案例：`jne` 的 rel8 偏移算错 1 字节导致无限自循环、条件跳转 `BRC` 极性反转。
-- **对应代码资产**：`proj/research/lift/minilift.c`、`proj/research/workloads/qemu-tcg-dump.txt`、`proj/research/RESEARCH-NOTES.md` §6。
+- **对应代码资产**：`research/lift/minilift.c`、`research/workloads/qemu-tcg-dump.txt`、`research/RESEARCH-NOTES.md` §6。
 
 ---
 
@@ -90,7 +90,7 @@
   - 计算得出约 $E \approx 257$ 次的平衡拐点，量化说明冷代码解释、热循环 JIT 的分层成本依据。
 - **微架构测量案例**：
   - 在微基准测试中观察到紧凑循环单迭代耗时小于 1 个时钟周期的现象，通过手写同形状原生汇编对照，证实了现代 CPU 内部多端口并发与超标量乱序执行的物理特征。
-- **对应代码资产**：`proj/research/lift/minispin.c`、`proj/research/lift/ministr8.c`、`proj/research/backend/minijit.c`、`proj/research/RESEARCH-NOTES.md` §7。
+- **对应代码资产**：`research/lift/minispin.c`、`research/lift/ministr8.c`、`research/backend/minijit.c`、`research/RESEARCH-NOTES.md` §7。
 
 ---
 
@@ -107,7 +107,7 @@
   - 未链接时每次块切换需执行退出桩并退回调度器查表（测试机实测开销约 6.4～6.8 TSC）；
   - 出口预留 `jmp rel32 +0` 槽位，后继块就绪后就地修补为直接跳转（实测切换耗时降至 ~3.4 TSC）；
   - 引入反向边（PredRef）管理，确保块失效时能够安全回退至慢出口 Stub。
-- **对应代码资产**：`proj/pno/docs/DESIGN.md` §2、`proj/research/backend/tb.h`、`proj/research/backend/minitb.c`、`proj/research/backend/minitb2.c`、`proj/research/backend/minitb3.c`。
+- **对应代码资产**：`pno/docs/DESIGN.md` §2、`research/backend/tb.h`、`research/backend/minitb.c`、`research/backend/minitb2.c`、`research/backend/minitb3.c`。
 
 ---
 
@@ -123,7 +123,7 @@
   - 分析其在特定连续访问循环中，算术掩码指令在流水线中被访存长延迟所吸收的微架构现象。
 - **排障记录**：
   - SIB 字节中 `index` 字段位移错误导致崩溃地址指向基址加循环计数上限的排查过程，展示对 x86 内存寻址编码细节的理解。
-- **对应代码资产**：`proj/research/backend/minisfi.c`、`proj/research/RESEARCH-NOTES.md` §7.6。
+- **对应代码资产**：`research/backend/minisfi.c`、`research/RESEARCH-NOTES.md` §7.6。
 
 ---
 
@@ -138,4 +138,4 @@
   - 完善 ELF Loader 与 Linux 系统调用 Hook；
   - 引入 W^X 双映射 CodeCache，进一步夯实运行期安全；
   - 探索动态二进制插桩（DBI）探针框架，支持细粒度安全行为审计。
-- **对应代码资产**：`proj/pno/docs/DESIGN.md` §6、`proj/research/RESEARCH-NOTES.md` §8–§10。
+- **对应代码资产**：`pno/docs/DESIGN.md` §6、`research/RESEARCH-NOTES.md` §8–§10。

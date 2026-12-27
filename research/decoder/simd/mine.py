@@ -23,8 +23,8 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 
-PNO = "/home/javion/share/research/dbt/proj/pno"
 HERE = os.path.dirname(os.path.abspath(__file__))
+PNO = os.path.abspath(os.path.join(HERE, '../../../pno'))
 SCAN_SRC = os.path.join(HERE, "mine_scan.c")
 SCAN_BIN = "/tmp/mine_scan"
 LIB = "libc.text"

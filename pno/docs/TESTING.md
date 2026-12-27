@@ -75,15 +75,15 @@ BMI1/BMI2/LZCNT）。`isa_metadata` suite 以黄金表固定已知族（CMOV、M
 ## 运行
 
 ```sh
-cmake -S proj/pno -B proj/pno/build -DPNO_BUILD_TESTS=ON
-cmake --build proj/pno/build --target pianola_dec_test
-ctest --test-dir proj/pno/build -R pianola.dec --output-on-failure
+cmake -S pno -B pno/build -DPNO_BUILD_TESTS=ON
+cmake --build pno/build --target pianola_dec_test
+ctest --test-dir pno/build -R pianola.dec --output-on-failure
 
 # Optional full iced boundary/length gate; requires the checked-in iced_check binary.
-cmake -S proj/pno -B proj/pno/build-diff \
+cmake -S pno -B pno/build-diff \
     -DPNO_BUILD_TESTS=ON -DPNO_BUILD_ICED_DIFF=ON
-cmake --build proj/pno/build-diff --target pianola_dec_diff
-ctest --test-dir proj/pno/build-diff -R pianola.dec.iced --output-on-failure
+cmake --build pno/build-diff --target pianola_dec_diff
+ctest --test-dir pno/build-diff -R pianola.dec.iced --output-on-failure
 ```
 
 ## 性能与健壮性
@@ -135,8 +135,8 @@ ctest --test-dir proj/pno/build-diff -R pianola.dec.iced --output-on-failure
 复现：
 
 ```sh
-cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -Iproj/pno/inc \
-  proj/research/decoder/pno_bench.c proj/pno/build/src/libpianola.a \
+cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -Ipno/inc \
+  research/decoder/pno_bench.c pno/build/src/libpianola.a \
   -o /tmp/pno_bench
 /tmp/pno_bench /tmp/input.bin 7
 ```
@@ -144,12 +144,12 @@ cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -Iproj/pno/inc \
 ASan/UBSan smoke：
 
 ```sh
-cmake -S proj/pno -B proj/pno/build-sanitize \
+cmake -S pno -B pno/build-sanitize \
   -DPNO_BUILD_TESTS=ON -DPNO_ENABLE_SANITIZERS=ON
-cmake --build proj/pno/build-sanitize --target pianola_dec_test
+cmake --build pno/build-sanitize --target pianola_dec_test
 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
 UBSAN_OPTIONS=halt_on_error=1 \
-  proj/pno/build-sanitize/tests/pianola_dec_test
+  pno/build-sanitize/tests/pianola_dec_test
 ```
 `pianola_dec_test` 还包含 300,000 条固定种子的 1–15 字节随机输入，分布于 16/32/64 位模式；断言成功长度/cursor/IP 一致、full/probe 元数据一致，失败时两种输出、cursor、IP 完全回滚。
 
@@ -167,8 +167,8 @@ UBSAN_OPTIONS=halt_on_error=1 \
 向量/FPU 家族另有两层验证：`tests/dec_test_cases_simd.h`（由 `research/decoder/simd/gensuite` 生成的 `simd_forms` 套件，每个向量 form 一条真实 libc 实例，断言长度与 form）和 `research/decoder/diff`（对 iced 逐操作数差分）。
 
 ```sh
-cc -Iproj/pno/inc proj/research/pno_cover.c proj/pno/build/src/libpianola.a -o /tmp/pno_cover
-proj/research/decoder/iced-check/target/release/iced_check dump \
+cc -Ipno/inc research/pno_cover.c pno/build/src/libpianola.a -o /tmp/pno_cover
+research/decoder/iced-check/target/release/iced_check dump \
     0x243c0 0x179cf9 /usr/lib/libc.so.6 > /tmp/libc.text.iced
 /tmp/pno_cover /usr/lib/libc.so.6 /tmp/libc.text.iced 0x243c0
 ```

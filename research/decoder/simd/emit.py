@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Emit the final .def files for the SIMD/vector decode tables."""
-import re, sys
+import re
 from collections import defaultdict
-sys.path.insert(0, '.')
+from pathlib import Path
 from classes import shape_of as def_shape
 
-OUT = '/home/javion/share/research/dbt/proj/pno/'
+OUT = str(Path(__file__).resolve().parents[3] / 'pno') + '/'
 GEN = '/tmp/gen/'
 
 def parse_enc(enc):

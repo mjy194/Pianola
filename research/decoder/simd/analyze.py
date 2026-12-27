@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Size the decode tables needed for the spec."""
-import re, sys
+import re
 from collections import defaultdict, Counter
-sys.path.insert(0, '/home/javion/share/research/dbt/proj/research/decoder/simd')
-from shape import shape_of
+from classes import shape_of
 
 def parse_enc(enc):
     r = {'family': None, 'map': None, 'pp': None, 'W': None, 'L': None,

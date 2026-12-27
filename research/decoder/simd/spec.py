@@ -8,15 +8,14 @@ Operand classes come from the iced probe register names (exact), and each def
 operand pattern is matched against them with r/m-wildcard rules.
 Output: /tmp/simd_spec.tsv
 """
-import re, sys
+import re
 from collections import defaultdict
-sys.path.insert(0, '/home/javion/share/research/dbt/proj/research/decoder/simd')
+from pathlib import Path
 from classes import shape_of as def_shape
 
 BIN, DUMP = '/tmp/libc.text.bin', '/tmp/libc.text.iced'
 PROBE, REJ = '/tmp/all_probe_out.txt', '/tmp/rej_offsets.txt'
-DEFS = ('/home/javion/share/research/dbt/proj/research/decoder/iced/src/csharp/'
-        'Intel/Generator/Tables/InstructionDefs.txt')
+DEFS = (Path(__file__).resolve().parents[1] / 'iced/src/csharp/Intel/Generator/Tables/InstructionDefs.txt')
 
 # ---- def index ----
 defs = defaultdict(list)
