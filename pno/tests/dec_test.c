@@ -464,8 +464,8 @@ static int test_vector_metadata(void) {
             || pno_dec_decode(&dec, &ins) != 6
             || !pno_form_info(ins.form) || pno_form_info(ins.form)->width != 0
             || ins.vec_width != 256
-            || ins.opd[0].value.reg != PNO_REG_XMM0
-            || ins.opd[1].value.reg != PNO_REG_XMM16) {
+            || ins.opd[0].reg != PNO_REG_XMM0
+            || ins.opd[1].reg != PNO_REG_XMM16) {
             fprintf(stderr, "[vector_metadata] FAIL: EVEX register extensions/width\n");
             return 1;
         }
@@ -475,7 +475,8 @@ static int test_vector_metadata(void) {
         if (!pno_dec_init(&dec, compressed, sizeof(compressed), 0, PNO_DEC_MODE_64)
             || pno_dec_decode(&dec, &ins) != 7
             || ins.vec_width != 512
-            || ins.opd[1].value.mem.disp != 0x40) {
+            || ins.opd_kind[1] != PNO_OPD_MEM
+            || ins.mem.disp != 0x40) {
             fprintf(stderr, "[vector_metadata] FAIL: EVEX compressed displacement\n");
             return 1;
         }
@@ -485,7 +486,7 @@ static int test_vector_metadata(void) {
         if (!pno_dec_init(&dec, masked, sizeof(masked), 0, PNO_DEC_MODE_64)
             || pno_dec_decode(&dec, &ins) != 6
             || ins.mask != 2 || ins.zero != 1
-            || ins.opd[0].value.reg != PNO_REG_XMM18) {
+            || ins.opd[0].reg != PNO_REG_XMM18) {
             fprintf(stderr, "[vector_metadata] FAIL: EVEX mask metadata\n");
             return 1;
         }
@@ -496,8 +497,8 @@ static int test_vector_metadata(void) {
         };
         if (!pno_dec_init(&dec, broadcast, sizeof(broadcast), 0, PNO_DEC_MODE_64)
             || pno_dec_decode(&dec, &ins) != 8
-            || ins.evex_b != 1 || !ins.opd[2].value.mem.broadcast
-            || ins.opd[2].value.mem.element_width != 32) {
+            || ins.evex_b != 1 || ins.opd_kind[2] != PNO_OPD_MEM
+            || !ins.mem.broadcast || ins.mem.element_width != 32) {
             fprintf(stderr, "[vector_metadata] FAIL: EVEX.b metadata\n");
             return 1;
         }
@@ -506,7 +507,7 @@ static int test_vector_metadata(void) {
         static const uint8_t vex_32[] = { 0xc4, 0xe1, 0xb8, 0x54, 0xc0 };
         if (!pno_dec_init(&dec, vex_32, sizeof(vex_32), 0, PNO_DEC_MODE_32)
             || pno_dec_decode(&dec, &ins) != 5
-            || ins.opd[1].value.reg != PNO_REG_XMM0) {
+            || ins.opd[1].reg != PNO_REG_XMM0) {
             fprintf(stderr, "[vector_metadata] FAIL: non-64-bit VEX.vvvv masking\n");
             return 1;
         }
@@ -1447,6 +1448,22 @@ int main(void) {
     failures += test_x87_selector_limit();
     failures += test_decoder_regressions();
     failures += test_random_boundary_fuzz();
+
+    /* Layout regression guard: keep pno_ins_t <= 72 bytes and pno_mem_t <= 16 bytes. */
+    if (sizeof(pno_reg_t) != 1 || sizeof(pno_mem_t) > 16
+        || sizeof(pno_opd_val_t) != 8 || sizeof(pno_ins_t) > 72
+        || offsetof(pno_ins_t, vec_width) != offsetof(pno_view_t, vec_width)
+        || offsetof(pno_ins_t, evex_b) != offsetof(pno_view_t, evex_b)
+        || offsetof(pno_ins_t, opd_kind) != 19
+        || offsetof(pno_ins_t, opd) != 24
+        || offsetof(pno_ins_t, mem) != 56) {
+        fprintf(stderr, "[layout] FAIL: sizeof(pno_ins_t)=%zu sizeof(pno_mem_t)=%zu\n",
+                sizeof(pno_ins_t), sizeof(pno_mem_t));
+        failures++;
+    } else {
+        printf("  [PASS] %-28s (pno_ins_t=%zu, pno_mem_t=%zu)\n",
+               "layout_regression", sizeof(pno_ins_t), sizeof(pno_mem_t));
+    }
 
     if (failures != 0) {
         fprintf(stderr, "\n%d suite(s) FAILED\n", failures);

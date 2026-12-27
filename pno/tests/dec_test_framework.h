@@ -151,9 +151,9 @@ static inline int pno_test_run_suite(const char *suite_name, const pno_test_case
             unsigned fops = fd ? (unsigned)fd->op_count : 0;
 
             for (uint8_t k = (uint8_t)fops; k < 4; k++) {
-                if (ins.opd[k].kind != PNO_OPD_NONE) {
+                if (ins.opd_kind[k] != PNO_OPD_NONE) {
                     fprintf(stderr, "[%s] FAIL [%s]: opd[%u] past op_count(%u) is kind=%d\n",
-                            suite_name, tc->name, k, fops, (int)ins.opd[k].kind);
+                            suite_name, tc->name, k, fops, (int)ins.opd_kind[k]);
                     return 1;
                 }
             }
@@ -161,38 +161,39 @@ static inline int pno_test_run_suite(const char *suite_name, const pno_test_case
 
         for (uint8_t k = 0; k < tc->opd_count; k++) {
             const pno_test_opd_t *exp = &tc->opd[k];
-            const pno_opd_t *act = &ins.opd[k];
+            uint8_t act_kind = ins.opd_kind[k];
+            pno_opd_val_t act = ins.opd[k];
 
-            if (act->kind != exp->kind) {
+            if (act_kind != exp->kind) {
                 fprintf(stderr, "[%s] FAIL [%s]: opd[%u] kind mismatch: got %d, expected %d\n",
-                        suite_name, tc->name, k, act->kind, exp->kind);
+                        suite_name, tc->name, k, (int)act_kind, (int)exp->kind);
                 return 1;
             }
 
             switch (exp->kind) {
             case PNO_OPD_REG:
-                if (act->value.reg != exp->reg) {
+                if (act.reg != exp->reg) {
                     fprintf(stderr, "[%s] FAIL [%s]: opd[%u] reg mismatch: got %u, expected %u\n",
-                            suite_name, tc->name, k, act->value.reg, exp->reg);
+                            suite_name, tc->name, k, act.reg, exp->reg);
                     return 1;
                 }
                 break;
             case PNO_OPD_IMM:
-                if (act->value.imm != exp->imm) {
+                if (act.imm != exp->imm) {
                     fprintf(stderr, "[%s] FAIL [%s]: opd[%u] imm mismatch: got 0x%" PRIx64 ", expected 0x%" PRIx64 "\n",
-                            suite_name, tc->name, k, act->value.imm, exp->imm);
+                            suite_name, tc->name, k, act.imm, exp->imm);
                     return 1;
                 }
                 break;
             case PNO_OPD_REL:
-                if (act->value.rel != exp->rel) {
+                if (act.rel != exp->rel) {
                     fprintf(stderr, "[%s] FAIL [%s]: opd[%u] rel mismatch: got 0x%" PRIx64 ", expected 0x%" PRIx64 "\n",
-                            suite_name, tc->name, k, act->value.rel, exp->rel);
+                            suite_name, tc->name, k, act.rel, exp->rel);
                     return 1;
                 }
                 break;
             case PNO_OPD_MEM: {
-                const pno_mem_t *m_act = &act->value.mem;
+                const pno_mem_t *m_act = &ins.mem;
                 const pno_mem_t *m_exp = &exp->mem;
                 if (m_act->base != m_exp->base || m_act->index != m_exp->index ||
                     m_act->scale != m_exp->scale || m_act->disp != m_exp->disp ||

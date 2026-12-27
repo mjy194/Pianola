@@ -576,7 +576,7 @@ enum {
     PNO_DEC_MODE_64 = 64,
 };
 
-typedef uint16_t pno_reg_t;
+typedef uint8_t pno_reg_t;
 
 enum {
     PNO_REG_RAX = 0,
@@ -787,24 +787,19 @@ typedef struct pno_mem {
     pno_reg_t base;
     pno_reg_t index;
     pno_reg_t segment;
-    uint8_t addr_width; /* Effective address size: 16, 32, or 64 bits. */
+    uint8_t addr_width;    /* Effective address size: 16, 32, or 64 bits. */
     uint8_t scale;
-    uint16_t element_width; /* Broadcast element width in bits, else 0. */
-    uint8_t broadcast;      /* EVEX.b selects a memory broadcast. */
+    uint8_t element_width; /* Broadcast element width in bits, else 0. */
+    uint8_t broadcast;     /* EVEX.b selects a memory broadcast. */
     int64_t disp;
 } pno_mem_t;
 
-/* Dynamic value of one operand. Its interpretation is selected by kind. */
-typedef struct pno_opd {
-    pno_opd_kind_t kind;
-
-    union {
-        pno_reg_t reg;
-        pno_mem_t mem;
-        uint64_t imm;
-        uint64_t rel;
-    } value;
-} pno_opd_t;
+/* Dynamic value of one non-memory operand. Selected by pno_ins_t.opd_kind[i]. */
+typedef union pno_opd_val {
+    pno_reg_t reg;
+    uint64_t imm;
+    uint64_t rel;
+} pno_opd_val_t;
 
 typedef struct pno_dec {
     const uint8_t *p;
@@ -834,7 +829,12 @@ typedef struct pno_ins {
     uint16_t vec_width;
     uint8_t evex_b;      /* EVEX.b: broadcast or rounding/SAE encoding bit */
 
-    pno_opd_t opd[4];
+    /* Dynamic operand kinds (pno_opd_kind_t values), packed into header hole. */
+    uint8_t opd_kind[4];
+
+    /* Non-memory operand values; memory operands refer to `mem` below. */
+    pno_opd_val_t opd[4];
+    pno_mem_t mem;
 } pno_ins_t;
 
 /*
@@ -866,6 +866,17 @@ typedef struct pno_view {
     uint16_t vec_width;
     uint8_t evex_b;
 } pno_view_t;
+
+#if !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(pno_reg_t) == 1, "pno_reg_t must be 1 byte");
+_Static_assert(sizeof(pno_mem_t) == 16, "pno_mem_t must be 16 bytes");
+_Static_assert(sizeof(pno_opd_val_t) == 8, "pno_opd_val_t must be 8 bytes");
+_Static_assert(sizeof(pno_ins_t) == 72, "pno_ins_t must be 72 bytes");
+_Static_assert(offsetof(pno_ins_t, vec_width) == offsetof(pno_view_t, vec_width),
+               "pno_ins_t header prefix must match pno_view_t");
+_Static_assert(offsetof(pno_ins_t, evex_b) == offsetof(pno_view_t, evex_b),
+               "pno_ins_t header prefix must match pno_view_t");
+#endif
 
 /* Decode one instruction; returns 1..15 on success, non-positive on failure. */
 int pno_dec_decode(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out);

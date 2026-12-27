@@ -194,47 +194,48 @@ def st0_cond(op, which):
 
 def register_slot_lines(i, op, s, c, mem_w, bcast_w):
     """Infallible register stores, including opcode-specific register order."""
-    o = f'out->opd[{i}]'
+    ok = f'out->opd_kind[{i}]'
+    ov = f'out->opd[{i}]'
     if s == 'PNO_SRC_NONE':
         return []
     if s == 'PNO_SRC_REG':
-        L = [f'{o}.kind = PNO_OPD_REG;']
+        L = [f'{ok} = PNO_OPD_REG;']
         if c == 'PNO_RC_X87':
             take = st0_cond(op, 'first') if i == 0 else (
                 st0_cond(op, 'second') if i == 1 else '0')
-            L.append(f'{o}.value.reg = ({take}) ? PNO_REG_ST0'
+            L.append(f'{ov}.reg = ({take}) ? PNO_REG_ST0'
                      f' : pno_vec_reg(PNO_RC_X87, pno_rm(modrm));')
             return L
         if c == 'PNO_RC_GPR':
             if op in ('VPBROADCASTB', 'VPBROADCASTD'):
-                L.append(f'{o}.value.reg = pno_aux_gpr(pfx->rex & PNO_REX_B, pno_rm(modrm));')
+                L.append(f'{ov}.reg = pno_aux_gpr(pfx->rex & PNO_REX_B, pno_rm(modrm));')
             elif op in ('KMOVD', 'KMOVQ'):
-                L.append(f'{o}.value.reg = (opcode == 0x92)')
+                L.append(f'{ov}.reg = (opcode == 0x92)')
                 L.append('    ? pno_aux_gpr(pfx->rex & PNO_REX_B, pno_rm(modrm))')
                 L.append('    : pno_aux_gpr(pfx->rex & PNO_REX_R, pno_reg(modrm));')
             else:
-                L.append(f'{o}.value.reg = pno_aux_gpr(pfx->rex & PNO_REX_R, pno_reg(modrm));')
+                L.append(f'{ov}.reg = pno_aux_gpr(pfx->rex & PNO_REX_R, pno_reg(modrm));')
             return L
         if op in ('KMOVD', 'KMOVQ') and c == 'PNO_RC_MASK':
             L.append('{ unsigned k = (opcode == 0x93) ? pno_rm(modrm) : pno_reg(modrm);')
-            L.append('  ' + o + '.value.reg = pno_vec_reg(PNO_RC_MASK, k); }')
+            L.append('  ' + ov + '.reg = pno_vec_reg(PNO_RC_MASK, k); }')
             return L
         if op in ('KORTESTB', 'KORTESTD', 'KORTESTQ', 'KORTESTW') and i == 1:
-            L.append(f'{o}.value.reg = pno_vec_reg({c}, pno_rm(modrm));')
+            L.append(f'{ov}.reg = pno_vec_reg({c}, pno_rm(modrm));')
             return L
         if op in ('MOVMSKPS', 'MOVMSKPD', 'MOVHLPS', 'PMOVMSKB', 'VPMOVMSKB') and i == 1:
             ext = ' + pno_rm_ext(pfx)' if c == 'PNO_RC_VEC' else ''
-            L.append(f'{o}.value.reg = pno_vec_reg({c}, pno_rm(modrm){ext});')
+            L.append(f'{ov}.reg = pno_vec_reg({c}, pno_rm(modrm){ext});')
             return L
         ext = ' + pno_reg_ext(pfx)' if c == 'PNO_RC_VEC' else ''
-        L.append(f'{o}.value.reg = pno_vec_reg({c}, pno_reg(modrm){ext});')
+        L.append(f'{ov}.reg = pno_vec_reg({c}, pno_reg(modrm){ext});')
         return L
     if s == 'PNO_SRC_VVVV':
-        return [f'{o}.kind = PNO_OPD_REG;',
-                f'{o}.value.reg = pno_vec_reg({c}, pno_vvvv(pfx, mode));']
+        return [f'{ok} = PNO_OPD_REG;',
+                f'{ov}.reg = pno_vec_reg({c}, pno_vvvv(pfx, mode));']
     if s == 'PNO_SRC_OPC':
-        return [f'{o}.kind = PNO_OPD_REG;',
-                f'{o}.value.reg = pno_vec_reg({c}, (unsigned)(opcode & 7));']
+        return [f'{ok} = PNO_OPD_REG;',
+                f'{ov}.reg = pno_vec_reg({c}, (unsigned)(opcode & 7));']
     raise AssertionError(f'non-register source {s}')
 
 
@@ -247,26 +248,27 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
     memory_only is used only by the private non-IP memory entry, whose caller
     has already excluded register addressing and RIP/EIP-relative encoding.
     """
-    o = f'out->opd[{i}]'
+    ok = f'out->opd_kind[{i}]'
+    ov = f'out->opd[{i}]'
     if s in ('PNO_SRC_NONE', 'PNO_SRC_REG', 'PNO_SRC_VVVV', 'PNO_SRC_OPC'):
         return [], register_slot_lines(i, op, s, c, mem_w, bcast_w)
     if s == 'PNO_SRC_IS4':
         return ([f'uint8_t is4_{i};',
                  f'rc = pno_tx_read_u8(tx, &is4_{i});',
                  'if (rc) return rc;'],
-                [f'{o}.kind = PNO_OPD_REG;',
-                 f'{o}.value.reg = pno_vec_reg(PNO_RC_VEC, (is4_{i} >> 4) & (mode == PNO_DEC_MODE_64 ? 15 : 7));'])
+                [f'{ok} = PNO_OPD_REG;',
+                 f'{ov}.reg = pno_vec_reg(PNO_RC_VEC, (is4_{i} >> 4) & (mode == PNO_DEC_MODE_64 ? 15 : 7));'])
     if s == 'PNO_SRC_IMM':
         return ([f'uint8_t imm_{i};',
                  f'rc = pno_tx_read_u8(tx, &imm_{i});',
                  'if (rc) return rc;'],
-                [f'{o}.kind = PNO_OPD_IMM;', f'{o}.value.imm = imm_{i};'])
+                [f'{ok} = PNO_OPD_IMM;', f'{ov}.imm = imm_{i};'])
     if s == 'PNO_SRC_DISCARD':
         # F2XM1 and its fixed-selector aliases need no operand reads.
         if op == 'F2XM1':
             return [], []
         return (['if (pno_mod(modrm) != 3) {',
-                 '    pno_opd_t sink;',
+                 '    pno_mem_t sink;',
                  '    uint8_t addr_width = pno_address_width(mode, pfx);',
                  f'    rc = {memory_helper}(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, &sink);',
                  '    if (rc) return rc;', '}'], [])
@@ -279,10 +281,10 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
         else:
             value = 'pno_vec_reg(PNO_RC_MASK, pno_rm(modrm))'
         return (['if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;'],
-                [f'{o}.kind = PNO_OPD_REG;', f'{o}.value.reg = {value};'])
+                [f'{ok} = PNO_OPD_REG;', f'{ov}.reg = {value};'])
     assert c in ('PNO_RC_GPR', 'PNO_RC_MEM', 'PNO_RC_VEC', 'PNO_RC_MMX'), c
     temp = f'mem_{i}'
-    parse = [f'pno_opd_t {temp};']
+    parse = [f'pno_mem_t {temp};']
     if c == 'PNO_RC_MEM':
         parse.append('if (pno_mod(modrm) == 3) return PNO_DEC_INVALID;')
     elif not memory_only:
@@ -303,7 +305,7 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
     parse.extend(indent + line for line in mem)
     if c != 'PNO_RC_MEM' and not memory_only:
         parse.append('}')
-    store_mem = [f'{o}.kind = PNO_OPD_MEM;', f'{o}.value.mem = {temp}.value.mem;']
+    store_mem = [f'{ok} = PNO_OPD_MEM;', f'out->mem = {temp};']
     if c == 'PNO_RC_MEM' or memory_only:
         return parse, store_mem
     if c == 'PNO_RC_GPR':
@@ -312,7 +314,7 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
         ext = ' + pno_rm_ext(pfx)' if c == 'PNO_RC_VEC' else ''
         value = f'pno_vec_reg({c}, pno_rm(modrm){ext})'
     store = ['if (pno_mod(modrm) == 3) {',
-             f'    {o}.kind = PNO_OPD_REG;', f'    {o}.value.reg = {value};',
+             f'    {ok} = PNO_OPD_REG;', f'    {ov}.reg = {value};',
              '} else {']
     store.extend('    ' + line for line in store_mem)
     store.append('}')
@@ -571,9 +573,9 @@ def main():
                     if src == 'PNO_SRC_RM' and cls in (
                             'PNO_RC_GPR', 'PNO_RC_MEM', 'PNO_RC_VEC', 'PNO_RC_MMX'):
                         f.write('    if (pno_mod(modrm) != 3) {\n'
-                                f'        pno_reg_t base = mem_{i}.value.mem.base;\n'
+                                f'        pno_reg_t base = mem_{i}.base;\n'
                                 '        if (base == PNO_REG_RIP || base == PNO_REG_EIP)\n'
-                                f'            pno_fixup_ip_rel(&mem_{i}.value.mem, start_ip, len);\n'
+                                f'            pno_fixup_ip_rel(&mem_{i}, start_ip, len);\n'
                                 '    }\n')
             f.write('    /* No input reads or classified failures below this point. */\n')
             for line in stores:
@@ -582,14 +584,14 @@ def main():
                 for i, (src, cls) in enumerate(sc):
                     if src == 'PNO_SRC_RM' and cls in (
                             'PNO_RC_GPR', 'PNO_RC_MEM', 'PNO_RC_VEC', 'PNO_RC_MMX'):
-                        payload = f'out->opd[{i}].value.mem'
+                        payload = 'out->mem'
                         if sib_shape:
                             fixup = (f'{payload}.disp = pno_ip_rel_disp('
                                      f'start_ip, len, {payload}.disp, base)')
                         else:
                             fixup = f'pno_fixup_ip_rel(&{payload}, start_ip, len)'
                         f.write('    if (pno_mod(modrm) != 3) {\n'
-                                f'        pno_reg_t base = mem_{i}.value.mem.base;\n'
+                                f'        pno_reg_t base = mem_{i}.base;\n'
                                 '        if (base == PNO_REG_RIP || base == PNO_REG_EIP)\n'
                                 f'            {fixup};\n'
                                 '    }\n')
@@ -597,7 +599,7 @@ def main():
             f.write('    {\n')
             if nops < 4:
                 f.write(f'        for (int j_ = {nops}; j_ < 4; j_++)\n'
-                        f'            out->opd[j_].kind = PNO_OPD_NONE;\n')
+                        f'            out->opd_kind[j_] = PNO_OPD_NONE;\n')
             f.write('        return (int)len;\n'
                     '    }\n'
                     '}\n\n')

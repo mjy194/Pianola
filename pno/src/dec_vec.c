@@ -139,10 +139,10 @@ static inline int pno_vec_read_sib_disp32(
 
 static inline int pno_vec_modrm_mem_sib(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
-    uint8_t mod, uint8_t rm, uint8_t addr_width, pno_opd_t *opd) {
+    uint8_t mod, uint8_t rm, uint8_t addr_width, pno_mem_t *mem) {
     if (__builtin_expect(addr_width == 16, 0))
-        return pno_aux_modrm_mem(tx, pfx, mode, mod, rm, addr_width, opd);
-    pno_mem_t *mem = pno_modrm_mem_init(tx, pfx, addr_width, opd);
+        return pno_aux_modrm_mem(tx, pfx, mode, mod, rm, addr_width, mem);
+    pno_modrm_mem_init(tx, pfx, addr_width, mem);
     return pno_vec_addr32_sib(tx, pfx, mode, mod, rm, addr_width, mem);
 }
 
@@ -157,14 +157,14 @@ static __attribute__((noinline)) int pno_vec_emit_reg_imm(
         return rc;
     pno_dec_mode_t mode = (pno_dec_mode_t)((info >> 16) & 255u);
     (void)start_ip;
-    out->opd[0].kind = PNO_OPD_REG;
-    out->opd[0].value.reg = pno_vec_reg(PNO_RC_VEC, pno_reg(modrm) + pno_reg_ext(pfx));
-    out->opd[1].kind = PNO_OPD_REG;
-    out->opd[1].value.reg = pno_vec_reg(PNO_RC_VEC, pno_vvvv(pfx, mode));
-    out->opd[2].kind = PNO_OPD_REG;
-    out->opd[2].value.reg = pno_vec_reg(PNO_RC_VEC, pno_rm(modrm) + pno_rm_ext(pfx));
-    out->opd[3].kind = PNO_OPD_IMM;
-    out->opd[3].value.imm = imm;
+    out->opd_kind[0] = PNO_OPD_REG;
+    out->opd[0].reg = pno_vec_reg(PNO_RC_VEC, pno_reg(modrm) + pno_reg_ext(pfx));
+    out->opd_kind[1] = PNO_OPD_REG;
+    out->opd[1].reg = pno_vec_reg(PNO_RC_VEC, pno_vvvv(pfx, mode));
+    out->opd_kind[2] = PNO_OPD_REG;
+    out->opd[2].reg = pno_vec_reg(PNO_RC_VEC, pno_rm(modrm) + pno_rm_ext(pfx));
+    out->opd_kind[3] = PNO_OPD_IMM;
+    out->opd[3].imm = imm;
     return (int)(tx->cur - tx->start);
 }
 
@@ -201,16 +201,17 @@ static inline __attribute__((always_inline)) int pno_vec_emit_ip_imm(
     uint8_t len = (uint8_t)(tx->cur - tx->start);
     uint8_t addr_width = pno_address_width(PNO_DEC_MODE_64, pfx);
     pno_reg_t base = addr_width == 64 ? PNO_REG_RIP : PNO_REG_EIP;
-    out->opd[0].kind = PNO_OPD_REG;
-    out->opd[0].value.reg = pno_vec_reg(PNO_RC_VEC, pno_reg(modrm) + pno_reg_ext(pfx));
-    out->opd[1].kind = PNO_OPD_REG;
-    out->opd[1].value.reg = pno_vec_reg(PNO_RC_VEC, pno_vvvv(pfx, PNO_DEC_MODE_64));
-    pno_mem_t *mem = pno_modrm_mem_init(tx, pfx, addr_width, &out->opd[2]);
+    out->opd_kind[0] = PNO_OPD_REG;
+    out->opd[0].reg = pno_vec_reg(PNO_RC_VEC, pno_reg(modrm) + pno_reg_ext(pfx));
+    out->opd_kind[1] = PNO_OPD_REG;
+    out->opd[1].reg = pno_vec_reg(PNO_RC_VEC, pno_vvvv(pfx, PNO_DEC_MODE_64));
+    out->opd_kind[2] = PNO_OPD_MEM;
+    pno_mem_t *mem = pno_modrm_mem_init(tx, pfx, addr_width, &out->mem);
     mem->base = base;
     mem->disp = pno_ip_rel_disp(start_ip, len, disp, base);
-    pno_vec_scale_disp(pfx, 0, (uint8_t)((uint16_t)info / 8), 0, &out->opd[2]);
-    out->opd[3].kind = PNO_OPD_IMM;
-    out->opd[3].value.imm = imm;
+    pno_vec_scale_disp(pfx, 0, (uint8_t)((uint16_t)info / 8), 0, &out->mem);
+    out->opd_kind[3] = PNO_OPD_IMM;
+    out->opd[3].imm = imm;
     return len;
 }
 
@@ -227,17 +228,18 @@ static inline __attribute__((always_inline)) int pno_vec_commit_sib_imm(
     pno_dec_mode_t mode = PNO_DEC_MODE_64;
     /* All input reads and classified failures are complete. */
     /* Commit the raw immediate first so it need not survive address mapping. */
-    out->opd[3].kind = PNO_OPD_IMM;
-    out->opd[3].value.imm = imm;
-    out->opd[0].kind = PNO_OPD_REG;
-    out->opd[0].value.reg = pno_vec_reg(PNO_RC_VEC, pno_reg(modrm) + pno_reg_ext(pfx));
-    out->opd[1].kind = PNO_OPD_REG;
-    out->opd[1].value.reg = pno_vec_reg(PNO_RC_VEC, pno_vvvv(pfx, mode));
-    pno_mem_t *mem = pno_modrm_mem_init(tx, pfx, addr_width, &out->opd[2]);
+    out->opd_kind[3] = PNO_OPD_IMM;
+    out->opd[3].imm = imm;
+    out->opd_kind[0] = PNO_OPD_REG;
+    out->opd[0].reg = pno_vec_reg(PNO_RC_VEC, pno_reg(modrm) + pno_reg_ext(pfx));
+    out->opd_kind[1] = PNO_OPD_REG;
+    out->opd[1].reg = pno_vec_reg(PNO_RC_VEC, pno_vvvv(pfx, mode));
+    out->opd_kind[2] = PNO_OPD_MEM;
+    pno_mem_t *mem = pno_modrm_mem_init(tx, pfx, addr_width, &out->mem);
 #include "dec_sib.def"
     (void)disp32;
     mem->disp = disp;
-    pno_vec_scale_disp(pfx, mod, (uint8_t)((uint16_t)info / 8), 0, &out->opd[2]);
+    pno_vec_scale_disp(pfx, mod, (uint8_t)((uint16_t)info / 8), 0, &out->mem);
     return len;
 }
 
@@ -530,10 +532,11 @@ static inline void pno_x87_store_block(pno_ins_t *out, size_t offset,
 static inline void pno_x87_commit_regs(pno_ins_t *out, uint64_t ip, uint8_t len,
                                     pno_dec_mode_t mode, uint8_t lock,
                                     pno_form_t form, unsigned rm, unsigned exchange) {
-    _Static_assert(sizeof(pno_ins_t) == 152 && offsetof(pno_ins_t, opd) == 24,
-                   "x87 block stores require the instruction layout");
-    _Static_assert(sizeof(pno_opd_t) == 32 && offsetof(pno_opd_t, value) == 8,
-                   "x87 block stores require the operand layout");
+    _Static_assert(sizeof(pno_ins_t) == 72 && offsetof(pno_ins_t, opd_kind) == 19
+                   && offsetof(pno_ins_t, opd) == 24 && offsetof(pno_ins_t, mem) == 56,
+                   "x87 block stores require the 72-byte instruction layout");
+    _Static_assert(sizeof(pno_opd_val_t) == 8,
+                   "x87 block stores require 8-byte operand value slots");
     _Static_assert(offsetof(pno_ins_t, len) == 8 && offsetof(pno_ins_t, cc) == 9
                    && offsetof(pno_ins_t, lock) == 10 && offsetof(pno_ins_t, code_size) == 11
                    && offsetof(pno_ins_t, form) == 12 && offsetof(pno_ins_t, mask) == 14
@@ -543,16 +546,16 @@ static inline void pno_x87_commit_regs(pno_ins_t *out, uint64_t ip, uint8_t len,
     uint64_t header = len | ((uint64_t)PNO_CC_NONE << 8)
         | ((uint64_t)lock << 16) | ((uint64_t)mode << 24)
         | ((uint64_t)form << 32) | ((uint64_t)PNO_MASK_NONE << 48);
-    pno_x87_store_block(out, 0, ip, header);
-    pno_x87_store_block(out, 16, 0, PNO_OPD_REG);
+    uint64_t kinds = ((uint64_t)PNO_OPD_REG << 24)
+        | ((uint64_t)(exchange ? PNO_OPD_REG : PNO_OPD_NONE) << 32);
     uint64_t reg = PNO_REG_ST0 + rm;
-    pno_x87_store_block(out, 32, exchange ? PNO_REG_ST0 : reg, 0);
-    pno_x87_store_block(out, 48, 0, exchange ? PNO_OPD_REG : PNO_OPD_NONE);
+    pno_x87_store_block(out, 0, ip, header);
+    pno_x87_store_block(out, 16, kinds, exchange ? PNO_REG_ST0 : reg);
     /* FSTP's second value is inactive; writing the same block avoids a
      * shape-dependent vector merge and its stack spill. */
-    pno_x87_store_block(out, 64, reg, 0);
-    pno_x87_store_block(out, 80, 0, 0);
-    pno_x87_store_block(out, 112, 0, 0);
+    pno_x87_store_block(out, 32, reg, 0);
+    pno_x87_store_block(out, 48, 0, 0);
+    out->mem.disp = 0;
 }
 
 /* The legacy one-byte map contains x87 selector groups and flat non-vector

@@ -442,55 +442,56 @@ static int compare_operands(
     n = fd->op_count;
     for (unsigned i = 0; i < n; i++) {
         const char *ek = exp->op[i].kind;
-        const pno_opd_t *a = &got->opd[i];
+        uint8_t ak = got->opd_kind[i];
+        pno_opd_val_t av = got->opd[i];
         if (strncmp(ek, "reg", 3) == 0) {
-            if (a->kind != PNO_OPD_REG || !pno_reg_matches(a->value.reg, exp->op[i].reg)) {
+            if (ak != PNO_OPD_REG || !pno_reg_matches(av.reg, exp->op[i].reg)) {
                 *kind = 2;
                 snprintf(compare_detail, sizeof compare_detail, "op%u got=%s exp=%s",
-                         i, pno_reg_name(a->value.reg), exp->op[i].reg);
+                         i, pno_reg_name(av.reg), exp->op[i].reg);
                 return 0;
             }
         } else if (strncmp(ek, "mem", 3) == 0) {
             long long ed = exp->op[i].disp;
             char gb[16], gi[16];
-            if (a->kind != PNO_OPD_MEM) { *kind = 1; return 0; }
-            snprintf(gb, sizeof gb, "%s", pno_reg_name(a->value.mem.base));
-            snprintf(gi, sizeof gi, "%s", pno_reg_name(a->value.mem.index));
-            if (!pno_reg_matches(a->value.mem.base, exp->op[i].base)
-                || !pno_reg_matches(a->value.mem.index, exp->op[i].index)
-                || a->value.mem.scale != exp->op[i].scale) {
+            if (ak != PNO_OPD_MEM) { *kind = 1; return 0; }
+            snprintf(gb, sizeof gb, "%s", pno_reg_name(got->mem.base));
+            snprintf(gi, sizeof gi, "%s", pno_reg_name(got->mem.index));
+            if (!pno_reg_matches(got->mem.base, exp->op[i].base)
+                || !pno_reg_matches(got->mem.index, exp->op[i].index)
+                || got->mem.scale != exp->op[i].scale) {
                 *kind = 2;
                 snprintf(compare_detail, sizeof compare_detail,
                     "op%u base=%s/%s index=%s/%s scale=%u/%d", i, gb,
                     exp->op[i].base, gi, exp->op[i].index,
-                    a->value.mem.scale, exp->op[i].scale);
+                    got->mem.scale, exp->op[i].scale);
                 return 0;
             }
             if (strcmp(exp->op[i].base, "eip") == 0) {
-                if ((uint32_t)a->value.mem.disp != (uint32_t)ed) {
+                if ((uint32_t)got->mem.disp != (uint32_t)ed) {
                     *kind = 3;
                     snprintf(compare_detail, sizeof compare_detail,
                         "op%u disp=%lld/%lld", i,
-                        (long long)a->value.mem.disp, ed);
+                        (long long)got->mem.disp, ed);
                     return 0;
                 }
-            } else if (a->value.mem.addr_width == 32) {
-                if ((uint32_t)a->value.mem.disp != (uint32_t)ed) {
+            } else if (got->mem.addr_width == 32) {
+                if ((uint32_t)got->mem.disp != (uint32_t)ed) {
                     *kind = 3;
                     snprintf(compare_detail, sizeof compare_detail,
                         "op%u disp=%lld/%lld", i,
-                        (long long)a->value.mem.disp, ed);
+                        (long long)got->mem.disp, ed);
                     return 0;
                 }
-            } else if (a->value.mem.disp != ed) {
+            } else if (got->mem.disp != ed) {
                 *kind = 3;
                 snprintf(compare_detail, sizeof compare_detail,
                     "op%u disp=%lld/%lld", i,
-                    (long long)a->value.mem.disp, ed);
+                    (long long)got->mem.disp, ed);
                 return 0;
             }
         } else if (strncmp(ek, "imm", 3) == 0) {
-            uint64_t got_imm = a->value.imm;
+            uint64_t got_imm = av.imm;
             uint64_t exp_imm = exp->op[i].imm;
             if (fd->width == 16) {
                 got_imm = (uint16_t)got_imm;
@@ -499,7 +500,7 @@ static int compare_operands(
                 got_imm = (uint32_t)got_imm;
                 exp_imm = (uint32_t)exp_imm;
             }
-            if (a->kind != PNO_OPD_IMM || got_imm != exp_imm) {
+            if (ak != PNO_OPD_IMM || got_imm != exp_imm) {
                 *kind = 4;
                 snprintf(compare_detail, sizeof compare_detail,
                     "op%u imm=0x%llx/0x%llx", i,
@@ -508,11 +509,11 @@ static int compare_operands(
                 return 0;
             }
         } else if (strncmp(ek, "rel", 3) == 0) {
-            if (a->kind != PNO_OPD_REL || a->value.rel != exp->op[i].imm) {
+            if (ak != PNO_OPD_REL || av.rel != exp->op[i].imm) {
                 *kind = 4;
                 snprintf(compare_detail, sizeof compare_detail,
                     "op%u rel=0x%llx/0x%llx", i,
-                    (unsigned long long)a->value.rel,
+                    (unsigned long long)av.rel,
                     (unsigned long long)exp->op[i].imm);
                 return 0;
             }

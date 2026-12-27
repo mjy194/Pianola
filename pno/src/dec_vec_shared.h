@@ -28,15 +28,13 @@ static pno_reg_t pno_vec_reg(uint8_t cls, unsigned n) {
 
 static void pno_vec_scale_disp(
     const pno_pfx_t *pfx, uint8_t mod, uint8_t scale, uint8_t broadcast_width,
-    pno_opd_t *opd) {
-    if (opd->kind != PNO_OPD_MEM)
-        return;
+    pno_mem_t *mem) {
     if (pfx->evex && mod == 1 && scale > 1)
-        opd->value.mem.disp *= scale;
+        mem->disp *= scale;
     if (pfx->evex && pfx->evex_b) {
-        opd->value.mem.broadcast = 1;
-        opd->value.mem.element_width = broadcast_width
-            ? broadcast_width : (uint16_t)(scale * 8u);
+        mem->broadcast = 1;
+        mem->element_width = broadcast_width
+            ? broadcast_width : (uint8_t)(scale * 8u);
     }
 }
 /* Larger emitters share the legacy 16-bit address switch while keeping the
@@ -45,10 +43,10 @@ static void pno_vec_scale_disp(
  * the shared parser, including its original read/error ordering. */
 static inline int pno_vec_modrm_mem(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
-    uint8_t mod, uint8_t rm, uint8_t addr_width, pno_opd_t *opd) {
+    uint8_t mod, uint8_t rm, uint8_t addr_width, pno_mem_t *mem) {
     if (__builtin_expect(addr_width == 16, 0))
-        return pno_aux_modrm_mem(tx, pfx, mode, mod, rm, addr_width, opd);
-    return pno_modrm_mem(tx, pfx, mode, mod, rm, addr_width, opd);
+        return pno_aux_modrm_mem(tx, pfx, mode, mod, rm, addr_width, mem);
+    return pno_modrm_mem(tx, pfx, mode, mod, rm, addr_width, mem);
 }
 
 
