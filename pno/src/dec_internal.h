@@ -379,6 +379,12 @@ int pno_vec_try_legacy_0f(pno_dec_tx_t *tx, pno_dec_mode_t mode,
 /* Only the existing bare C4/C5/62 full64 fallback calls this entry. */
 int pno_vec_decode_bare64(pno_dec_tx_t *tx, uint64_t start_ip,
                           pno_dec_mode_t mode, pno_ins_t *out);
+/* Dedicated length-and-metadata probe entries for bare VEX/EVEX and legacy F2/F3 0F. */
+int pno_vec_probe_bare64(pno_dec_tx_t *tx, uint64_t start_ip,
+                         pno_dec_mode_t mode, pno_view_t *out);
+int pno_vec_probe_legacy_0f(pno_dec_tx_t *tx, pno_dec_mode_t mode,
+                            const pno_pfx_t *pfx, uint8_t opcode2,
+                            uint64_t start_ip, pno_view_t *out);
 int pno_vec_prefix_path(pno_dec_tx_t *tx, pno_dec_mode_t mode,
                         const pno_pfx_t *pfx, uint8_t opcode,
                         uint64_t start_ip, pno_ins_t *out);

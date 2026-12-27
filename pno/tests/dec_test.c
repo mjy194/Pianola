@@ -1394,6 +1394,143 @@ static int test_fused_vector_width_sequence(void) {
     return 0;
 }
 
+/*
+ * Verify exact decode/probe parity, output immutability on error, truncation
+ * rollback, and 15-byte limit precedence across all dedicated probe fast paths:
+ * 64-bit VEX/EVEX (including write-mask, {z}, evex_b, BMI fallback), F2/F3 0F,
+ * 16-bit ModRM addressing, and 32-bit scalar streams.
+ */
+static int test_probe_fast_paths(void) {
+    struct probe_case {
+        const char *name;
+        pno_dec_mode_t mode;
+        uint8_t len;
+        uint8_t bytes[16];
+    };
+    static const struct probe_case cases[] = {
+        /* 64-bit VEX (C4/C5, reg/mem/SIB/RIP-rel/imm8, VZERO*, BMI, invalid) */
+        { "vex_c5_vmovdqa_mem", PNO_DEC_MODE_64, 4, { 0xc5, 0xfd, 0x6f, 0x07 } },
+        { "vex_c5_vmovdqa_reg", PNO_DEC_MODE_64, 4, { 0xc5, 0xfd, 0x6f, 0xc1 } },
+        { "vex_c5_vdivss_sib8", PNO_DEC_MODE_64, 6, { 0xc5, 0xea, 0x5e, 0x4c, 0x24, 0x08 } },
+        { "vex_c5_vdivss_rip",  PNO_DEC_MODE_64, 8, { 0xc5, 0xea, 0x5e, 0x0d, 0x01, 0x00, 0x00, 0x00 } },
+        { "vex_c4_vroundss_imm",PNO_DEC_MODE_64, 8, { 0xc4, 0xe3, 0x79, 0x0a, 0x5c, 0x24, 0x08, 0x0b } },
+        { "vex_vzeroupper",     PNO_DEC_MODE_64, 3, { 0xc5, 0xf8, 0x77 } },
+        { "vex_vzeroall_c5",    PNO_DEC_MODE_64, 3, { 0xc5, 0xfc, 0x77 } },
+        { "vex_vzeroall_c4",    PNO_DEC_MODE_64, 4, { 0xc4, 0xe1, 0x7c, 0x77 } },
+        { "vex_vzero_inv_pp",   PNO_DEC_MODE_64, 3, { 0xc5, 0xf9, 0x77 } },
+        { "vex_bmi_andn",       PNO_DEC_MODE_64, 5, { 0xc4, 0xe2, 0x70, 0xf2, 0xc2 } },
+        { "vex_vcomisd_inv_vv", PNO_DEC_MODE_64, 4, { 0xc5, 0xf1, 0x2f, 0xc1 } },
+        { "vex_vmovsd_reg_uns", PNO_DEC_MODE_64, 4, { 0xc5, 0xfb, 0x10, 0xc1 } },
+
+        /* 64-bit EVEX (mask, {z}, evex_b, disp8*N, SIB+disp32+imm8, invalid) */
+        { "evex_vmovdqa64_reg", PNO_DEC_MODE_64, 6, { 0x62, 0xf1, 0xfd, 0x28, 0x6f, 0xc1 } },
+        { "evex_vpternlogd_reg",PNO_DEC_MODE_64, 7, { 0x62, 0xf3, 0x65, 0x28, 0x25, 0xe2, 0xfe } },
+        { "evex_vpternlogd_kz", PNO_DEC_MODE_64, 7, { 0x62, 0xf3, 0x65, 0xaa, 0x25, 0xe2, 0xfe } },
+        { "evex_vpternlogd_b",  PNO_DEC_MODE_64, 8, { 0x62, 0xf3, 0x65, 0x3a, 0x25, 0x47, 0x04, 0xfe } },
+        { "evex_vpternlogd_sib",PNO_DEC_MODE_64, 9, { 0x62, 0xf3, 0x65, 0x28, 0x25, 0x54, 0x24, 0x01, 0xfe } },
+        { "evex_vpternlogd_d32",PNO_DEC_MODE_64,12, { 0x62, 0xf3, 0x65, 0x28, 0x25, 0x14, 0x8d, 0x78, 0x56, 0x34, 0x12, 0xfe } },
+        { "evex_vpcmpb_k2",     PNO_DEC_MODE_64, 7, { 0x62, 0xf3, 0x6d, 0x22, 0x3f, 0x0f, 0x04 } },
+        { "evex_inv_z_k0",      PNO_DEC_MODE_64, 7, { 0x62, 0xf3, 0x65, 0xa8, 0x25, 0xe2, 0xfe } },
+
+        /* 64-bit F2 [REX] 0F */
+        { "f2_movsd_reg",       PNO_DEC_MODE_64, 4, { 0xf2, 0x0f, 0x10, 0xc1 } },
+        { "f2_movsd_mem",       PNO_DEC_MODE_64, 5, { 0xf2, 0x0f, 0x10, 0x47, 0x08 } },
+        { "f2_movsd_store",     PNO_DEC_MODE_64, 4, { 0xf2, 0x0f, 0x11, 0x07 } },
+        { "f2_addsd_reg",       PNO_DEC_MODE_64, 4, { 0xf2, 0x0f, 0x58, 0xc1 } },
+        { "f2_mulsd_sib8",      PNO_DEC_MODE_64, 6, { 0xf2, 0x0f, 0x59, 0x44, 0x24, 0x10 } },
+        { "f2_rex_subsd_reg",   PNO_DEC_MODE_64, 5, { 0xf2, 0x41, 0x0f, 0x5c, 0xc0 } },
+        { "f2_divsd_rip",       PNO_DEC_MODE_64, 8, { 0xf2, 0x0f, 0x5e, 0x05, 0x10, 0x00, 0x00, 0x00 } },
+        { "f2_cmpsd_imm8",      PNO_DEC_MODE_64, 5, { 0xf2, 0x0f, 0xc2, 0xc1, 0x01 } },
+        { "f2_cvtsi2sd_r64",    PNO_DEC_MODE_64, 5, { 0xf2, 0x48, 0x0f, 0x2a, 0xc0 } },
+        { "f2_crc32_scalar_fb", PNO_DEC_MODE_64, 5, { 0xf2, 0x0f, 0x38, 0xf0, 0xc1 } },
+
+        /* 64-bit F3 [REX] 0F */
+        { "f3_movss_reg",       PNO_DEC_MODE_64, 4, { 0xf3, 0x0f, 0x10, 0xc1 } },
+        { "f3_movss_mem",       PNO_DEC_MODE_64, 5, { 0xf3, 0x0f, 0x10, 0x47, 0x04 } },
+        { "f3_movss_store",     PNO_DEC_MODE_64, 4, { 0xf3, 0x0f, 0x11, 0x07 } },
+        { "f3_addss_reg",       PNO_DEC_MODE_64, 4, { 0xf3, 0x0f, 0x58, 0xc1 } },
+        { "f3_mulss_sib8",      PNO_DEC_MODE_64, 6, { 0xf3, 0x0f, 0x59, 0x44, 0x24, 0x08 } },
+        { "f3_rex_subss_reg",   PNO_DEC_MODE_64, 5, { 0xf3, 0x41, 0x0f, 0x5c, 0xc0 } },
+        { "f3_cmpss_imm8",      PNO_DEC_MODE_64, 5, { 0xf3, 0x0f, 0xc2, 0xc1, 0x02 } },
+        { "f3_cvtsi2ss_r64",    PNO_DEC_MODE_64, 5, { 0xf3, 0x48, 0x0f, 0x2a, 0xc0 } },
+        { "f3_popcnt_scalar_fb",PNO_DEC_MODE_64, 4, { 0xf3, 0x0f, 0xb8, 0xc1 } },
+
+        /* 16-bit ModRM addressing (mod=0 rm=6 disp16, mod=1 disp8, mod=2 disp16, mod=0 rm!=6) */
+        { "m16_mov8_disp16",    PNO_DEC_MODE_16, 4, { 0x8a, 0x06, 0x34, 0x12 } },
+        { "m16_mov8_mod1",      PNO_DEC_MODE_16, 3, { 0x8a, 0x47, 0x08 } },
+        { "m16_mov8_mod2",      PNO_DEC_MODE_16, 4, { 0x8a, 0x84, 0x00, 0x01 } },
+        { "m16_mov8_mod0_rm7",  PNO_DEC_MODE_16, 2, { 0x8a, 0x07 } },
+        { "m16_lea_disp16",     PNO_DEC_MODE_16, 4, { 0x8d, 0x1e, 0x78, 0x56 } },
+        { "m16_lea_mod2",       PNO_DEC_MODE_16, 4, { 0x8d, 0x86, 0x20, 0x00 } },
+        { "m16_add8_reg",       PNO_DEC_MODE_16, 2, { 0x00, 0xd0 } },
+
+        /* 32-bit scalar */
+        { "m32_mov_reg",        PNO_DEC_MODE_32, 2, { 0x89, 0xe5 } },
+        { "m32_mov_disp8",      PNO_DEC_MODE_32, 3, { 0x8b, 0x45, 0x08 } },
+        { "m32_mov_disp32",     PNO_DEC_MODE_32, 6, { 0x8b, 0x85, 0x10, 0x20, 0x30, 0x40 } },
+        { "m32_mov_sib",        PNO_DEC_MODE_32, 3, { 0x89, 0x04, 0x24 } },
+        { "m32_lea_sib_disp8",  PNO_DEC_MODE_32, 4, { 0x8d, 0x4c, 0x02, 0x04 } },
+        { "m32_jcc_rel8",       PNO_DEC_MODE_32, 2, { 0x74, 0x05 } },
+        { "m32_nop",            PNO_DEC_MODE_32, 1, { 0x90 } },
+
+        /* 15-byte boundary and TOO_LONG vs TRUNCATED precedence */
+        { "lim_15b_66_nop_rm",  PNO_DEC_MODE_64,15, { 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00 } },
+        { "lim_16b_66_nop_rm",  PNO_DEC_MODE_64,16, { 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00 } },
+        { "lim_15b_66_nop_1",   PNO_DEC_MODE_64,15, { 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x90 } },
+        { "lim_16b_66_nop_1",   PNO_DEC_MODE_64,16, { 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x90 } },
+    };
+
+    unsigned checks = 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const struct probe_case *tc = &cases[i];
+        /* Test every truncation length 0..tc->len */
+        for (size_t n = 0; n <= tc->len; n++) {
+            pno_dec_t d_full, d_probe;
+            pno_ins_t ins, ins_before;
+            pno_view_t view, view_before;
+            memset(&ins, 0xA5, sizeof(ins));
+            memset(&view, 0x5A, sizeof(view));
+            ins_before = ins;
+            view_before = view;
+
+            if (!pno_dec_init(&d_full, tc->bytes, n, 0x2000, tc->mode)
+                || !pno_dec_init(&d_probe, tc->bytes, n, 0x2000, tc->mode))
+                return 1;
+
+            int rc_full = pno_dec_decode(&d_full, &ins);
+            int rc_probe = pno_dec_probe(&d_probe, &view);
+
+            if (rc_full != rc_probe || d_full.p != d_probe.p || d_full.ip != d_probe.ip) {
+                fprintf(stderr, "[probe_fast_paths] FAIL %s len=%zu: full=%d probe=%d\n",
+                        tc->name, n, rc_full, rc_probe);
+                return 1;
+            }
+            if (rc_full <= 0) {
+                if (memcmp(&ins, &ins_before, sizeof(ins)) != 0
+                    || memcmp(&view, &view_before, sizeof(view)) != 0) {
+                    fprintf(stderr, "[probe_fast_paths] FAIL %s len=%zu: output mutated on error %d\n",
+                            tc->name, n, rc_full);
+                    return 1;
+                }
+            } else {
+                if (view.ip != ins.ip || view.len != ins.len || view.cc != ins.cc
+                    || view.lock != ins.lock || view.code_size != ins.code_size
+                    || view.form != ins.form || view.mask != ins.mask
+                    || view.zero != ins.zero || view.vec_width != ins.vec_width
+                    || view.evex_b != ins.evex_b) {
+                    fprintf(stderr, "[probe_fast_paths] FAIL %s len=%zu: view/ins mismatch\n",
+                            tc->name, n);
+                    return 1;
+                }
+            }
+            checks++;
+        }
+    }
+
+    printf("  [PASS] %-28s (%u parity/boundary checks)\n", "probe_fast_paths", checks);
+    return 0;
+}
+
 int main(void) {
     int failures = 0;
 
@@ -1446,6 +1583,7 @@ int main(void) {
     failures += test_invalid_mode();
     failures += test_x87_selector_limit();
     failures += test_decoder_regressions();
+    failures += test_probe_fast_paths();
     failures += test_random_boundary_fuzz();
 
     if (failures != 0) {
