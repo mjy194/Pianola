@@ -29,7 +29,8 @@ static inline int pno_tx_need(const pno_dec_tx_t *tx, size_t n) {
 
 #include "dec_prefix.h"
 
-static pno_reg_t pno_reg8(const pno_pfx_t *pfx, uint8_t n, uint8_t rex_bit) {
+static inline __attribute__((always_inline)) pno_reg_t pno_reg8(
+    const pno_pfx_t *pfx, uint8_t n, uint8_t rex_bit) {
     if (pfx->rex)
         return (pno_reg_t)(PNO_REG_AL + n + (rex_bit ? 8 : 0));
     if (n < 4)
@@ -37,7 +38,8 @@ static pno_reg_t pno_reg8(const pno_pfx_t *pfx, uint8_t n, uint8_t rex_bit) {
     return (pno_reg_t)(PNO_REG_AH + (n - 4));
 }
 
-static inline uint8_t pno_operand_width(pno_dec_mode_t mode, const pno_pfx_t *pfx) {
+static inline __attribute__((always_inline)) uint8_t pno_operand_width(
+    pno_dec_mode_t mode, const pno_pfx_t *pfx) {
     if (mode == PNO_DEC_MODE_64) {
         if (pfx->rex & PNO_REX_W)
             return 64;
@@ -54,7 +56,8 @@ static inline uint8_t pno_operand_width(pno_dec_mode_t mode, const pno_pfx_t *pf
  * always stored zero-extended within that width, so consumers can treat it
  * as an unsigned value of `width` bits.
  */
-static uint64_t pno_imm_normalize(uint64_t value, uint8_t width) {
+static inline __attribute__((always_inline)) uint64_t pno_imm_normalize(
+    uint64_t value, uint8_t width) {
     if (width == 8)
         return (uint8_t)value;
     if (width == 16)
@@ -3096,77 +3099,23 @@ static __attribute__((noinline, section(".pno_decode_ext"))) int pno_decode_f3_0
     return len;
 }
 
-int pno_dec_decode(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out) {
-    if (__builtin_expect(!d || !out, 0))
-        return PNO_DEC_ERROR;
-    if (__builtin_expect(!d->p || d->p >= d->end, 0))
-        return PNO_DEC_END;
-
-    pno_dec_tx_t tx;
-    int rc;
+static __attribute__((noinline, cold)) int pno_dec_decode_legacy(
+    pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out) {
     pno_dec_mode_t mode = d->mode;
 
+    if (__builtin_expect(mode != PNO_DEC_MODE_16 && mode != PNO_DEC_MODE_32, 0))
+        return PNO_DEC_UNSUPPORTED;
+
+    pno_dec_tx_t tx;
     tx.cur = d->p;
     tx.start = d->p;
     tx.end = d->end;
     tx.has_mem = 0;
     const uint8_t *fast_cur = tx.cur;
 
-
-    if (__builtin_expect(mode == PNO_DEC_MODE_64, 1)) {
-        uint64_t start_ip = d->ip;
-        if (__builtin_expect(pno_fast_needs_staging(d), 0)) {
-            /* The fused success footer defines all meaningful fields. */
-            pno_ins_t fast_ins;
-            rc = pno_decode_simple(&tx, PNO_DEC_MODE_64, start_ip, &fast_ins);
-            if (rc > 0)
-                *out = fast_ins;
-        } else {
-            rc = pno_decode_simple(&tx, PNO_DEC_MODE_64, start_ip, out);
-        }
-        if (__builtin_expect(rc > 0, 1)) {
-            d->p += (uint64_t)rc;
-            d->ip = start_ip + (uint64_t)rc;
-            return rc;
-        }
-        if (rc < 0)
-            return rc;
-
-        /* The fast path may probe past a partial form before declining it. */
-        tx.cur = fast_cur;
-        if (*fast_cur == PNO_PFX_REPNE) {
-            rc = pno_decode_f2_sd64(&tx, start_ip, out);
-            if (rc) {
-                if (rc > 0) {
-                    d->p = tx.cur;
-                    d->ip = start_ip + (uint64_t)rc;
-                }
-                return rc;
-            }
-        }
-        /* Bare vectors finish every fallible read before the first result
-         * store. Other encodings retain their local transaction buffer. */
-        if (__builtin_expect(*fast_cur == 0xc4 || *fast_cur == 0xc5 || *fast_cur == 0x62, 0)) {
-            rc = pno_vec_decode_bare64(&tx, start_ip, PNO_DEC_MODE_64, out);
-        } else {
-            pno_ins_t general_ins;
-            rc = pno_decode_general(&tx, start_ip, PNO_DEC_MODE_64, &general_ins);
-            if (rc > 0)
-                *out = general_ins;
-        }
-        if (rc > 0) {
-            d->p = tx.cur;
-            d->ip = start_ip + (uint64_t)rc;
-        }
-        return rc;
-    }
-
-    if (__builtin_expect(mode != PNO_DEC_MODE_16 && mode != PNO_DEC_MODE_32, 0))
-        return PNO_DEC_UNSUPPORTED;
-
     uint64_t start_ip = pno_wrap_ip(d->ip, mode);
     pno_ins_t fast_ins = { .mask = PNO_MASK_NONE };
-    rc = pno_decode_simple(&tx, mode, start_ip, &fast_ins);
+    int rc = pno_decode_simple(&tx, mode, start_ip, &fast_ins);
     if (rc == 0) {
         tx.cur = fast_cur;
         pno_ins_t general_ins = { .mask = PNO_MASK_NONE };
@@ -3185,52 +3134,23 @@ int pno_dec_decode(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out) {
     return rc;
 }
 
-int pno_dec_probe(pno_dec_t *PNO_RESTRICT d, pno_view_t *PNO_RESTRICT out) {
-    if (__builtin_expect(!d || !out, 0))
-        return PNO_DEC_ERROR;
-    if (__builtin_expect(!d->p || d->p >= d->end, 0))
-        return PNO_DEC_END;
-
-    pno_dec_tx_t tx;
-    int rc;
+static __attribute__((noinline, cold)) int pno_dec_probe_legacy(
+    pno_dec_t *PNO_RESTRICT d, pno_view_t *PNO_RESTRICT out) {
     pno_dec_mode_t mode = d->mode;
 
+    if (__builtin_expect(mode != PNO_DEC_MODE_16 && mode != PNO_DEC_MODE_32, 0))
+        return PNO_DEC_UNSUPPORTED;
+
+    pno_dec_tx_t tx;
     tx.cur = d->p;
     tx.start = d->p;
     tx.end = d->end;
     tx.has_mem = 0;
     const uint8_t *fast_cur = tx.cur;
 
-    if (__builtin_expect(mode == PNO_DEC_MODE_64, 1)) {
-        uint64_t start_ip = d->ip;
-        pno_view_t fast_view;
-        rc = pno_probe_simple(&tx, PNO_DEC_MODE_64, start_ip, &fast_view);
-        if (__builtin_expect(rc > 0, 1)) {
-            *out = fast_view;
-            d->p += (uint64_t)rc;
-            d->ip = start_ip + (uint64_t)rc;
-            return rc;
-        }
-        if (rc < 0)
-            return rc;
-
-        tx.cur = fast_cur;
-        pno_ins_t full_ins = { .mask = PNO_MASK_NONE };
-        rc = pno_decode_general(&tx, start_ip, PNO_DEC_MODE_64, &full_ins);
-        if (rc > 0) {
-            d->p = tx.cur;
-            d->ip = start_ip + (uint64_t)rc;
-            memcpy(out, &full_ins, sizeof(pno_view_t));
-        }
-        return rc;
-    }
-
-    if (__builtin_expect(mode != PNO_DEC_MODE_16 && mode != PNO_DEC_MODE_32, 0))
-        return PNO_DEC_UNSUPPORTED;
-
     uint64_t start_ip = pno_wrap_ip(d->ip, mode);
     pno_ins_t full_ins = { .mask = PNO_MASK_NONE };
-    rc = pno_decode_simple(&tx, mode, start_ip, &full_ins);
+    int rc = pno_decode_simple(&tx, mode, start_ip, &full_ins);
     if (rc == 0) {
         tx.cur = fast_cur;
         rc = pno_decode_general(&tx, start_ip, mode, &full_ins);
@@ -3243,5 +3163,106 @@ int pno_dec_probe(pno_dec_t *PNO_RESTRICT d, pno_view_t *PNO_RESTRICT out) {
     d->p = tx.cur;
     d->ip = pno_wrap_ip(start_ip + (uint64_t)rc, mode);
     memcpy(out, &full_ins, sizeof(pno_view_t));
+    return rc;
+}
+
+int pno_dec_decode(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out) {
+    if (__builtin_expect(!d || !out, 0))
+        return PNO_DEC_ERROR;
+    if (__builtin_expect(!d->p || d->p >= d->end, 0))
+        return PNO_DEC_END;
+    if (__builtin_expect(d->mode != PNO_DEC_MODE_64, 0))
+        return pno_dec_decode_legacy(d, out);
+
+    pno_dec_tx_t tx;
+    int rc;
+
+    tx.cur = d->p;
+    tx.start = d->p;
+    tx.end = d->end;
+    tx.has_mem = 0;
+    const uint8_t *fast_cur = tx.cur;
+
+    uint64_t start_ip = d->ip;
+    /* The fused success footer defines all meaningful fields. */
+    pno_ins_t fast_ins;
+    pno_ins_t *dst = __builtin_expect(pno_fast_needs_staging(d), 0) ? &fast_ins : out;
+    rc = pno_decode_simple(&tx, PNO_DEC_MODE_64, start_ip, dst);
+    if (__builtin_expect(rc > 0, 1)) {
+        if (__builtin_expect(dst != out, 0))
+            *out = fast_ins;
+        d->p += (uint64_t)rc;
+        d->ip = start_ip + (uint64_t)rc;
+        return rc;
+    }
+    if (rc < 0)
+        return rc;
+
+    /* The fast path may probe past a partial form before declining it. */
+    tx.cur = fast_cur;
+    if (*fast_cur == PNO_PFX_REPNE) {
+        rc = pno_decode_f2_sd64(&tx, start_ip, out);
+        if (rc) {
+            if (rc > 0) {
+                d->p = tx.cur;
+                d->ip = start_ip + (uint64_t)rc;
+            }
+            return rc;
+        }
+    }
+    /* Bare vectors finish every fallible read before the first result
+     * store. Other encodings retain their local transaction buffer. */
+    if (__builtin_expect(*fast_cur == 0xc4 || *fast_cur == 0xc5 || *fast_cur == 0x62, 0)) {
+        rc = pno_vec_decode_bare64(&tx, start_ip, PNO_DEC_MODE_64, out);
+    } else {
+        pno_ins_t general_ins;
+        rc = pno_decode_general(&tx, start_ip, PNO_DEC_MODE_64, &general_ins);
+        if (rc > 0)
+            *out = general_ins;
+    }
+    if (rc > 0) {
+        d->p = tx.cur;
+        d->ip = start_ip + (uint64_t)rc;
+    }
+    return rc;
+}
+
+int pno_dec_probe(pno_dec_t *PNO_RESTRICT d, pno_view_t *PNO_RESTRICT out) {
+    if (__builtin_expect(!d || !out, 0))
+        return PNO_DEC_ERROR;
+    if (__builtin_expect(!d->p || d->p >= d->end, 0))
+        return PNO_DEC_END;
+    if (__builtin_expect(d->mode != PNO_DEC_MODE_64, 0))
+        return pno_dec_probe_legacy(d, out);
+
+    pno_dec_tx_t tx;
+    int rc;
+
+    tx.cur = d->p;
+    tx.start = d->p;
+    tx.end = d->end;
+    tx.has_mem = 0;
+    const uint8_t *fast_cur = tx.cur;
+
+    uint64_t start_ip = d->ip;
+    pno_view_t fast_view;
+    rc = pno_probe_simple(&tx, PNO_DEC_MODE_64, start_ip, &fast_view);
+    if (__builtin_expect(rc > 0, 1)) {
+        *out = fast_view;
+        d->p += (uint64_t)rc;
+        d->ip = start_ip + (uint64_t)rc;
+        return rc;
+    }
+    if (rc < 0)
+        return rc;
+
+    tx.cur = fast_cur;
+    pno_ins_t full_ins = { .mask = PNO_MASK_NONE };
+    rc = pno_decode_general(&tx, start_ip, PNO_DEC_MODE_64, &full_ins);
+    if (rc > 0) {
+        d->p = tx.cur;
+        d->ip = start_ip + (uint64_t)rc;
+        memcpy(out, &full_ins, sizeof(pno_view_t));
+    }
     return rc;
 }
