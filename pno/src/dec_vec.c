@@ -137,7 +137,7 @@ static inline int pno_vec_read_sib_disp32(
 #undef PNO_SIB_PAIR8
 #undef PNO_ADDR32_FN
 
-static inline int pno_vec_modrm_mem_sib(
+static __attribute__((noinline)) int pno_vec_modrm_mem_sib(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
     uint8_t mod, uint8_t rm, uint8_t addr_width, pno_opd_t *opd) {
     if (__builtin_expect(addr_width == 16, 0))

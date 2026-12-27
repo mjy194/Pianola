@@ -39,11 +39,11 @@ static void pno_vec_scale_disp(
             ? broadcast_width : (uint16_t)(scale * 8u);
     }
 }
-/* Larger emitters share the legacy 16-bit address switch while keeping the
- * common 32/64-bit parser visible for inlining. Short two-operand vector
- * shapes use the full parser directly to avoid extra spills. Both paths use
- * the shared parser, including its original read/error ordering. */
-static inline int pno_vec_modrm_mem(
+/* General memory-capable emitters call this shared out-of-line helper so
+ * address parsing is not duplicated across every emitter body. Short
+ * two-operand 64-bit vector shapes use pno_modrm_mem directly on their
+ * flattened fast path. Both paths preserve original read/error ordering. */
+static __attribute__((noinline)) int pno_vec_modrm_mem(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
     uint8_t mod, uint8_t rm, uint8_t addr_width, pno_opd_t *opd) {
     if (__builtin_expect(addr_width == 16, 0))
