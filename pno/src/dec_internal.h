@@ -376,9 +376,14 @@ void pno_finish_ins(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_cc_t cc,
 int pno_vec_try_legacy_0f(pno_dec_tx_t *tx, pno_dec_mode_t mode,
                           const pno_pfx_t *pfx, uint8_t opcode2,
                           uint64_t start_ip, pno_ins_t *out);
+int pno_vec_try_legacy_0f_probe(pno_dec_tx_t *tx, pno_dec_mode_t mode,
+                                const pno_pfx_t *pfx, uint8_t opcode2,
+                                uint64_t start_ip, pno_view_t *out);
 /* Only the existing bare C4/C5/62 full64 fallback calls this entry. */
 int pno_vec_decode_bare64(pno_dec_tx_t *tx, uint64_t start_ip,
                           pno_dec_mode_t mode, pno_ins_t *out);
+int pno_vec_probe_bare64(pno_dec_tx_t *tx, uint64_t start_ip,
+                         pno_dec_mode_t mode, pno_view_t *out);
 int pno_vec_prefix_path(pno_dec_tx_t *tx, pno_dec_mode_t mode,
                         const pno_pfx_t *pfx, uint8_t opcode,
                         uint64_t start_ip, pno_ins_t *out);
@@ -392,6 +397,9 @@ int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_
 int pno_decode_vec(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
                    unsigned fam, unsigned map, unsigned pp, unsigned w,
                    uint8_t opcode, uint64_t start_ip, pno_ins_t *out);
+int pno_probe_vec(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
+                  unsigned fam, unsigned map, unsigned pp, unsigned w,
+                  uint8_t opcode, uint64_t start_ip, pno_view_t *out);
 
 /* RIP/EIP-relative displacement resolution (shared by fused and finish). */
 void pno_fixup_ip_rel(pno_mem_t *mem, uint64_t start_ip, uint8_t len);
