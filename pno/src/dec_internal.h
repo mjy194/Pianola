@@ -325,6 +325,66 @@ enum {
     PNO_VEC_WIDTH_FIXED128 = 4u,
 };
 
+/* EVEX compressed disp8 tuple types (matches iced-x86 TupleType semantics). */
+typedef enum pno_tuple_type {
+    PNO_TT_NONE = 0,
+    PNO_TT_N1,
+    PNO_TT_N2,
+    PNO_TT_N4,
+    PNO_TT_N8,
+    PNO_TT_N16,
+    PNO_TT_N32,
+    PNO_TT_N64,
+    PNO_TT_FV,     /* vec_width / 8 */
+    PNO_TT_HV,     /* vec_width / 16 */
+    PNO_TT_QV,     /* vec_width / 32 */
+    PNO_TT_OV,     /* vec_width / 64 */
+    PNO_TT_FV_B2,  /* evex_b ? 2 : vec_width / 8 */
+    PNO_TT_FV_B4,  /* evex_b ? 4 : vec_width / 8 */
+    PNO_TT_FV_B8,  /* evex_b ? 8 : vec_width / 8 */
+    PNO_TT_HV_B2,  /* evex_b ? 2 : vec_width / 16 */
+    PNO_TT_HV_B4,  /* evex_b ? 4 : vec_width / 16 */
+    PNO_TT_HV_B8,  /* evex_b ? 8 : vec_width / 16 */
+    PNO_TT_MOVDDUP,/* vec_width == 128 ? 8 : vec_width / 8 */
+} pno_tuple_type_t;
+
+/* Per-form vector validation and addressing metadata flags. */
+enum {
+    PNO_VM_CAN_BCAST       = 1u << 0,  /* EVEX.b=1 valid with mod!=3 */
+    PNO_VM_CAN_ER          = 1u << 1,  /* EVEX.b=1 valid with mod==3 (rounding) */
+    PNO_VM_CAN_SAE         = 1u << 2,  /* EVEX.b=1 valid with mod==3 (SAE) */
+    PNO_VM_CAN_MASK        = 1u << 3,  /* EVEX aaa!=0 valid */
+    PNO_VM_CAN_ZERO        = 1u << 4,  /* EVEX z=1 valid */
+    PNO_VM_REQ_MASK        = 1u << 5,  /* EVEX aaa==0 invalid (k1..k7 required) */
+    PNO_VM_VVVV_ZERO       = 1u << 6,  /* VEX/EVEX vvvv[3:0] must be 0 */
+    PNO_VM_MODE64          = 1u << 7,  /* Valid only in 64-bit mode */
+    PNO_VM_MOD3_ONLY       = 1u << 8,  /* ModRM mod!=3 invalid */
+    PNO_VM_VSIB            = 1u << 9,  /* Memory operand uses VSIB */
+    PNO_VM_GATHER_NO_ALIAS = 1u << 10, /* Gather dest!=idx (and VEX mask!=dest/idx) */
+    PNO_VM_NO_LOCK         = 1u << 11, /* Legacy LOCK prefix invalid */
+    PNO_VM_ER_512          = 1u << 12, /* EVEX ER/SAE forces 512-bit width */
+    PNO_VM_VSIB_HALF       = 1u << 13, /* VSIB index width = max(128, vec_width/2) */
+    PNO_VM_EVEX_CHECK      = 1u << 14, /* Form has strict EVEX/VEX metadata checks */
+    PNO_VM_MEM_ONLY        = 1u << 15, /* ModRM mod==3 invalid */
+};
+
+/* Allowed VEX/EVEX L values in pno_vec_meta_t.l_mask. */
+enum {
+    PNO_LM_128 = 1u << 0,
+    PNO_LM_256 = 1u << 1,
+    PNO_LM_512 = 1u << 2,
+    PNO_LM_LIG = 1u << 3,
+    PNO_LM_ALL = 0x0fu,
+};
+
+typedef struct pno_vec_meta {
+    uint8_t tuple_type;
+    uint8_t l_mask;
+    uint16_t vflags;
+} pno_vec_meta_t;
+
+extern const pno_vec_meta_t pno_vec_meta[PNO_FORM_COUNT];
+
 /* Dispatch-row hints in unused flag bits. They do not change the emitter
  * index or the common ModRM/vector-width flags in pno_vec_emit_tab. */
 enum {

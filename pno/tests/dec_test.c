@@ -1796,10 +1796,199 @@ static int test_mtx_truncated_mem_operands(void) {
     return 0;
 }
 
+static int test_vsib_forms(void) {
+    struct vsib_ok {
+        const char *name;
+        pno_dec_mode_t mode;
+        uint8_t bytes[16];
+        size_t len;
+        pno_form_t form;
+        uint16_t vec_width;
+        uint8_t evex_mask;
+        unsigned mem_op_idx;
+        pno_reg_t base;
+        pno_reg_t idx;
+        uint8_t scale;
+        int64_t disp;
+        uint16_t vsib_width;
+    };
+    static const struct vsib_ok ok_cases[] = {
+        { "vex128 vgatherdps idx=xmm4", PNO_DEC_MODE_64,
+          { 0xc4, 0xe2, 0x69, 0x92, 0x4c, 0xa0, 0x10 }, 7,
+          PNO_FORM_VEC_VGATHERDPS_RV_ME_VV, 128, PNO_MASK_NONE, 1,
+          PNO_REG_RAX, PNO_REG_XMM4, 4, 0x10, 128 },
+        { "vex256 vpgatherdd idx=ymm3", PNO_DEC_MODE_64,
+          { 0xc4, 0xe2, 0x6d, 0x90, 0x4c, 0xdb, 0xe0 }, 7,
+          PNO_FORM_VEC_VPGATHERDD_RV_ME_VV, 256, PNO_MASK_NONE, 1,
+          PNO_REG_RBX, PNO_REG_XMM3, 8, -0x20, 256 },
+        { "vex256 vgatherdpd vsib_half", PNO_DEC_MODE_64,
+          { 0xc4, 0xe2, 0xed, 0x92, 0x4c, 0xa8, 0x00 }, 7,
+          PNO_FORM_VEC_VGATHERDPD_RV_ME_VV, 256, PNO_MASK_NONE, 1,
+          PNO_REG_RAX, PNO_REG_XMM5, 4, 0, 128 },
+        { "evex512 vgatherdps idx=zmm20", PNO_DEC_MODE_64,
+          { 0x62, 0xf2, 0x7d, 0x41, 0x92, 0x4c, 0xa0, 0x04 }, 8,
+          PNO_FORM_VEC_VGATHERDPS_RV_ME, 512, 1, 1,
+          PNO_REG_RAX, PNO_REG_XMM20, 4, 0x10, 512 },
+        { "evex512 vscatterqpd idx=zmm18", PNO_DEC_MODE_64,
+          { 0x62, 0xf2, 0xfd, 0x42, 0xa3, 0x5c, 0xd0, 0x04 }, 8,
+          PNO_FORM_VEC_VSCATTERQPD_ME_RV, 512, 2, 0,
+          PNO_REG_RAX, PNO_REG_XMM18, 8, 0x20, 512 },
+        { "evex256 vpscatterdq vsib_half idx=xmm17", PNO_DEC_MODE_64,
+          { 0x62, 0xf2, 0xfd, 0x23, 0xa0, 0x64, 0x48, 0x02 }, 8,
+          PNO_FORM_VEC_VPSCATTERDQ_ME_RV, 256, 3, 0,
+          PNO_REG_RAX, PNO_REG_XMM17, 2, 0x10, 128 },
+    };
+    for (size_t i = 0; i < sizeof(ok_cases) / sizeof(ok_cases[0]); ++i) {
+        const struct vsib_ok *c = &ok_cases[i];
+        pno_dec_t dec;
+        pno_ins_t ins;
+        pno_view_t view;
+        if (!pno_dec_init(&dec, c->bytes, c->len, 0x1000, c->mode))
+            return 1;
+        int rc = pno_dec_decode(&dec, &ins);
+        pno_mem_t m = pno_ins_mem(&ins);
+        if (rc != (int)c->len || ins.form != c->form || ins.vec_width != c->vec_width
+            || ins.mask != c->evex_mask
+            || !pno_ins_mem_vsib(&ins) || pno_ins_mem_vsib_width(&ins) != c->vsib_width
+            || !m.vsib || m.vsib_width != c->vsib_width
+            || m.base != c->base || m.index != c->idx
+            || m.scale != c->scale || m.disp != c->disp) {
+            fprintf(stderr, "[vsib] FAIL %s: rc=%d form=%u vw=%u mask=%u vsib=%u/%u idx=%u disp=%lld\n",
+                    c->name, rc, (unsigned)ins.form, (unsigned)ins.vec_width,
+                    (unsigned)ins.mask, (unsigned)m.vsib, (unsigned)m.vsib_width,
+                    (unsigned)m.index, (long long)m.disp);
+            return 1;
+        }
+        /* Operand accessor and probe path must match decode path. */
+        if (pno_ins_opd_kind(&ins, c->mem_op_idx) != PNO_OPD_MEM
+            || !pno_dec_init(&dec, c->bytes, c->len, 0x1000, c->mode)
+            || pno_dec_probe(&dec, &view) != (int)c->len
+            || dec.p != c->bytes + c->len || view.form != c->form
+            || view.vec_width != c->vec_width || view.mask != c->evex_mask) {
+            fprintf(stderr, "[vsib] FAIL probe/opd %s\n", c->name);
+            return 1;
+        }
+        /* Truncation rollback on every prefix length. */
+        for (size_t t = 1; t < c->len; ++t) {
+            pno_ins_t before;
+            memset(&ins, 0xA5, sizeof(ins));
+            before = ins;
+            if (!pno_dec_init(&dec, c->bytes, t, 0x1000, c->mode)
+                || pno_dec_decode(&dec, &ins) != PNO_DEC_TRUNCATED
+                || dec.p != c->bytes || dec.ip != 0x1000
+                || memcmp(&ins, &before, sizeof(ins)) != 0) {
+                fprintf(stderr, "[vsib] FAIL trunc %s len=%zu\n", c->name, t);
+                return 1;
+            }
+        }
+    }
+
+    struct vsib_bad {
+        const char *name;
+        pno_dec_mode_t mode;
+        uint8_t bytes[16];
+        size_t len;
+        int expected_rc;
+    };
+    static const struct vsib_bad bad_cases[] = {
+        { "evex vgatherdps mod=3", PNO_DEC_MODE_64,
+          { 0x62, 0xf2, 0x7d, 0x41, 0x92, 0xc8 }, 6, PNO_DEC_INVALID },
+        { "evex vgatherdps rm!=4", PNO_DEC_MODE_64,
+          { 0x62, 0xf2, 0x7d, 0x41, 0x92, 0x08 }, 6, PNO_DEC_INVALID },
+        { "evex vgatherdps aaa=0", PNO_DEC_MODE_64,
+          { 0x62, 0xf2, 0x7d, 0x40, 0x92, 0x4c, 0xa0, 0x04 }, 8, PNO_DEC_INVALID },
+        { "evex vgatherdps z=1", PNO_DEC_MODE_64,
+          { 0x62, 0xf2, 0x7d, 0xc1, 0x92, 0x4c, 0xa0, 0x04 }, 8, PNO_DEC_INVALID },
+        { "evex vgatherdps b=1", PNO_DEC_MODE_64,
+          { 0x62, 0xf2, 0x7d, 0x51, 0x92, 0x4c, 0xa0, 0x04 }, 8, PNO_DEC_INVALID },
+        { "evex vgatherdps dest==idx", PNO_DEC_MODE_64,
+          { 0x62, 0xf2, 0x7d, 0x49, 0x92, 0x4c, 0x88, 0x04 }, 8, PNO_DEC_INVALID },
+        { "vex vgatherdps dest==mask", PNO_DEC_MODE_64,
+          { 0xc4, 0xe2, 0x71, 0x92, 0x4c, 0xa0, 0x10 }, 7, PNO_DEC_INVALID },
+        { "vex vgatherdps dest==idx", PNO_DEC_MODE_64,
+          { 0xc4, 0xe2, 0x69, 0x92, 0x4c, 0x88, 0x10 }, 7, PNO_DEC_INVALID },
+        { "32-bit 67h vex vgatherdps addr16", PNO_DEC_MODE_32,
+          { 0x67, 0xc4, 0xe2, 0x69, 0x92, 0x4c, 0xa0, 0x10 }, 8, PNO_DEC_INVALID },
+    };
+    for (size_t i = 0; i < sizeof(bad_cases) / sizeof(bad_cases[0]); ++i) {
+        const struct vsib_bad *c = &bad_cases[i];
+        pno_dec_t dec;
+        pno_ins_t ins, before;
+        memset(&ins, 0xA5, sizeof(ins));
+        before = ins;
+        if (!pno_dec_init(&dec, c->bytes, c->len, 0x1000, c->mode))
+            return 1;
+        int rc = pno_dec_decode(&dec, &ins);
+        if (rc != c->expected_rc || dec.p != c->bytes
+            || memcmp(&ins, &before, sizeof(ins)) != 0) {
+            fprintf(stderr, "[vsib] FAIL bad %s: rc=%d (expected %d)\n",
+                    c->name, rc, c->expected_rc);
+            return 1;
+        }
+    }
+
+    printf("  [PASS] %-28s (6 valid + 9 invalid + truncations)\n", "vsib_forms");
+    return 0;
+}
+
+static int test_evex32_and_extended_vec_forms(void) {
+    /* 32-bit EVEX valid cases, BOUND non-EVEX, V'==0 rejection, ER/SAE, opmask, MOVDDUP. */
+    static const pno_test_case_t cases[] = {
+        { .name = "evex32 vaddps zmm1{k1},zmm2,zmm3", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0x6c, 0x49, 0x58, 0xcb }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_VEC_VADDPS_RV_VV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 3, .opd = { OPD_REG(PNO_REG_XMM1), OPD_REG(PNO_REG_XMM2), OPD_REG(PNO_REG_XMM3) } },
+        { .name = "evex32 vpbroadcastb zmm0{k1}{z},[eax]", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0xf2, 0x7d, 0xc9, 0x78, 0x00 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_VEC_VPBROADCASTB_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM0), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 32) } },
+        { .name = "evex32 vaddps xmm1,xmm2,[eax+4]{1to4}", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0x6c, 0x18, 0x58, 0x48, 0x01 }, .len = 7,
+          .expected_rc = 7, .expected_form = PNO_FORM_VEC_VADDPS_RV_VV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 3, .opd = { OPD_REG(PNO_REG_XMM1), OPD_REG(PNO_REG_XMM2),
+                                   OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 4, 32) } },
+        { .name = "32-bit BOUND (non-EVEX 0x62)", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0x00 }, .len = 2, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "evex32 Vprime=0 invalid", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0x6c, 0x41, 0x58, 0xcb }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "vex kxnorq k0,k3,k0", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0xc4, 0xe1, 0xe4, 0x46, 0xc0 }, .len = 5,
+          .expected_rc = 5, .expected_form = PNO_FORM_VEC_KXNORQ_RK_VK_RK, .expected_cc = PNO_CC_NONE,
+          .opd_count = 3, .opd = { OPD_REG(PNO_REG_K0), OPD_REG(PNO_REG_K3), OPD_REG(PNO_REG_K0) } },
+        { .name = "evex64 vpbroadcastb zmm0{k1}{z},xmm0", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0x62, 0xf2, 0x7d, 0xc9, 0x78, 0xc0 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_VEC_VPBROADCASTB_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM0) } },
+        { .name = "evex64 vaddps zmm {rz-sae} L'L=3", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0x6c, 0x78, 0x58, 0xcb }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_VEC_VADDPS_RV_VV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 3, .opd = { OPD_REG(PNO_REG_XMM1), OPD_REG(PNO_REG_XMM2), OPD_REG(PNO_REG_XMM3) } },
+        { .name = "evex64 vcomiss {sae}", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0x7c, 0x18, 0x2f, 0xcb }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_VEC_VCOMISS_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM1), OPD_REG(PNO_REG_XMM3) } },
+        { .name = "evex128 vmovddup disp8*8", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0xff, 0x08, 0x12, 0x48, 0x01 }, .len = 7,
+          .expected_rc = 7, .expected_form = PNO_FORM_VEC_VMOVDDUP_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM1), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 8, 64) } },
+        { .name = "evex256 vmovddup disp8*32", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0xff, 0x28, 0x12, 0x48, 0x01 }, .len = 7,
+          .expected_rc = 7, .expected_form = PNO_FORM_VEC_VMOVDDUP_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM1), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 32, 64) } },
+        { .name = "evex512 vmovddup disp8*64", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0xff, 0x48, 0x12, 0x48, 0x01 }, .len = 7,
+          .expected_rc = 7, .expected_form = PNO_FORM_VEC_VMOVDDUP_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM1), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 64, 64) } },
+    };
+    return pno_test_run_suite("evex32_and_extended_vec", cases, sizeof(cases) / sizeof(cases[0]));
+}
+
 int main(void) {
     int failures = 0;
 
     failures += pno_test_run_suite("simd_forms", SUITE_SIMD, SUITE_SIMD_N);
+    failures += test_vsib_forms();
+    failures += test_evex32_and_extended_vec_forms();
 
     failures += pno_test_run_suite("reg_width_rex", SUITE_REG,
         sizeof(SUITE_REG) / sizeof(SUITE_REG[0]));

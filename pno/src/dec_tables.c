@@ -22,98 +22,50 @@
         .role = { (r0), (r1), (r2), (r3) },                              \
         .isa_ext = (isa),                                                \
     },
-/* Vector metadata used on the cold vector path; keep source rows declarative. */
+/* Vector metadata used on the cold vector path; single source of truth in vec_forms.def. */
 #define PNO_VEC_SRC_HAS_MODRM(s) \
     ((s) == PNO_SRC_REG || (s) == PNO_SRC_RM || (s) == PNO_SRC_DISCARD)
-#define PNO_VEC_MEM_WIDTH(op) \
-    (((op) == PNO_OP_MOVSS || (op) == PNO_OP_VMOVSS) ? 4u : \
-     ((op) == PNO_OP_MOVSD || (op) == PNO_OP_VMOVSD) ? 8u : \
-     ((op) == PNO_OP_MOVD || (op) == PNO_OP_VMOVD) ? 4u : \
-     ((op) == PNO_OP_MOVQ || (op) == PNO_OP_VMOVQ) ? 8u : 0u)
-#define PNO_VEC_WIDTH_FIXED(op) \
-    ((op) == PNO_OP_VDIVSS || \
-     (op) == PNO_OP_CVTSS2SI || \
-     (op) == PNO_OP_MINSS || \
-     (op) == PNO_OP_CVTSD2SI || \
-     (op) == PNO_OP_CVTDQ2PD || (op) == PNO_OP_CVTTPD2DQ || \
-     (op) == PNO_OP_CVTPD2PS || (op) == PNO_OP_CMPSD || (op) == PNO_OP_CMPSS || (op) == PNO_OP_COMISD || \
-     (op) == PNO_OP_COMISS || (op) == PNO_OP_CVTSD2SS || (op) == PNO_OP_CVTSI2SD || \
-     (op) == PNO_OP_CVTSI2SS || (op) == PNO_OP_CVTSS2SD || (op) == PNO_OP_CVTTSD2SI || \
-     (op) == PNO_OP_CVTTSS2SI || (op) == PNO_OP_DIVSD || (op) == PNO_OP_DIVSS || \
-     (op) == PNO_OP_MOVD || (op) == PNO_OP_MOVQ || (op) == PNO_OP_MOVSD || \
-     (op) == PNO_OP_MOVSS || (op) == PNO_OP_MINSD || (op) == PNO_OP_MAXSS || (op) == PNO_OP_MAXSD || (op) == PNO_OP_MULSD || (op) == PNO_OP_MULSS || \
-     (op) == PNO_OP_SQRTSD || (op) == PNO_OP_SQRTSS || (op) == PNO_OP_SUBSD || \
-     (op) == PNO_OP_SUBSS || (op) == PNO_OP_UCOMISD || (op) == PNO_OP_UCOMISS || \
-     (op) == PNO_OP_VADDSD || (op) == PNO_OP_VADDSS || (op) == PNO_OP_VCMPSD || \
-     (op) == PNO_OP_VEXTRACTPS || (op) == PNO_OP_VCOMISD || (op) == PNO_OP_VCOMISS || (op) == PNO_OP_VUCOMISS || (op) == PNO_OP_VCVTSD2SS || \
-     (op) == PNO_OP_VCVTSI2SD || (op) == PNO_OP_VCVTSS2SD || (op) == PNO_OP_VCVTTSD2SI || \
-     (op) == PNO_OP_VDIVSD || (op) == PNO_OP_VFMADD132SD || (op) == PNO_OP_VFMADD213SD || \
-     (op) == PNO_OP_VFMADD213SS || (op) == PNO_OP_VFMADD231SD || (op) == PNO_OP_VFMADDSD || \
-     (op) == PNO_OP_VFMADDSS || (op) == PNO_OP_VFMSUB132SD || (op) == PNO_OP_VFMSUB213SD || \
-     (op) == PNO_OP_VFMSUB231SD || (op) == PNO_OP_VFMSUBSD || (op) == PNO_OP_VFNMADD132SD || \
-     (op) == PNO_OP_VFNMADD213SD || (op) == PNO_OP_VFNMADD231SD || (op) == PNO_OP_VFNMADDSD || \
-     (op) == PNO_OP_VMOVD || (op) == PNO_OP_VMOVQ || (op) == PNO_OP_VMOVSD || \
-     (op) == PNO_OP_VMOVSS || (op) == PNO_OP_VMULSD || (op) == PNO_OP_VMULSS || \
-     (op) == PNO_OP_VUCOMISD)
-#define PNO_VEC_BROADCAST_WIDTH(op) \
-    (((op) == PNO_OP_VPCMPB || (op) == PNO_OP_VPCMPUB \
-      || (op) == PNO_OP_VPCMPEQB || (op) == PNO_OP_VPTESTMB \
-      || (op) == PNO_OP_VPTESTNMB) ? 8u : \
-     ((op) == PNO_OP_VPCMPEQD || (op) == PNO_OP_VPCMPD \
-      || (op) == PNO_OP_VPTESTMD || (op) == PNO_OP_VPTESTNMD) ? 32u : 0u)
-/*
- * Vector form rows. src/cls are fixed four-slot arrays so one macro can
- * describe every shape; unused slots are PNO_SRC_NONE/PNO_RC_NONE. The width
- * is normally 0: vector width is on the decoded instance. New mixed
- * integer/vector conversions record the GPR width here, separately from
- * vec_width, so canonical GPR slots do not erase the W-selected meaning.
- */
-#define PNO_VEC_GPR_WIDTH(name) \
-    ((name) == PNO_FORM_VEC_CVTSS2SI_RG64_MV ? 64u : \
-     (name) == PNO_FORM_VEC_CVTSS2SI_RG32_MV ? 32u : \
-     (name) == PNO_FORM_VEC_CVTSD2SI_RG64_MV ? 64u : \
-     (name) == PNO_FORM_VEC_CVTSD2SI_RG32_MV ? 32u : \
-     (name) == PNO_FORM_VEC_VEXTRACTPS_MG32_RV_II ? 32u : \
-     (name) == PNO_FORM_VEC_VEXTRACTPS_MG64_RV_II ? 64u : \
-     (name) == PNO_FORM_VEC_VCVTTSD2SI_RG32_MV ? 32u : \
-     (name) == PNO_FORM_VEC_VCVTTSD2SI_RG64_MV ? 64u : \
-     (name) == PNO_FORM_VEC_CVTTSD2SI_RG32_MV ? 32u : \
-     (name) == PNO_FORM_VEC_CVTTSD2SI_RG64_MV ? 64u : \
-     (name) == PNO_FORM_VEC_VCVTSI2SD_RV_VV_MG32 ? 32u : \
-     (name) == PNO_FORM_VEC_VCVTSI2SD_RV_VV_MG64 ? 64u : \
-     (name) == PNO_FORM_VEC_PEXTRW_RG_O_NONE_II ? 32u : \
-     0u)
-#define PNO_VEC_FORM(name, oper, nops, isa, s0, c0, s1, c1, s2, c2, s3, c3)  \
+#define PNO_VEC_FORM(name, oper, nops, isa, gpr_w, fixed128, mem_w, bcast_w, \
+                     tt, l_mask, vflags, s0, c0, s1, c1, s2, c2, s3, c3)     \
     [PNO_FORM_VEC_##name] = {                                                \
         .op = (oper),                                                        \
-        .width = PNO_VEC_GPR_WIDTH(PNO_FORM_VEC_##name),              \
+        .width = (gpr_w),                                                    \
         .op_count = (nops),                                                  \
         .role = { PNO_ROLE_NONE, PNO_ROLE_NONE, PNO_ROLE_NONE, PNO_ROLE_NONE },\
         .isa_ext = (isa),                                                    \
         .vec_src = { (s0), (s1), (s2), (s3) },                               \
         .vec_cls = { (c0), (c1), (c2), (c3) },                               \
-        .vec_flags = (uint8_t)(                                                \
-            (PNO_VEC_SRC_HAS_MODRM(s0) || PNO_VEC_SRC_HAS_MODRM(s1) ||         \
-             PNO_VEC_SRC_HAS_MODRM(s2) || PNO_VEC_SRC_HAS_MODRM(s3)             \
-                ? PNO_VEC_HAS_MODRM : 0u)                                      \
-            | (((c0) == PNO_RC_VEC || (c1) == PNO_RC_VEC                         \
-                || (c2) == PNO_RC_VEC || (c3) == PNO_RC_VEC)                    \
-                ? PNO_VEC_HAS_VEC : 0u)                                        \
-            | (PNO_VEC_WIDTH_FIXED(oper) ? PNO_VEC_WIDTH_FIXED128 : 0u)),     \
-        .vec_mem_width = (uint8_t)PNO_VEC_MEM_WIDTH(oper),                   \
-        .vec_broadcast_width = (uint8_t)PNO_VEC_BROADCAST_WIDTH(oper),        \
+        .vec_flags = (uint8_t)(                                              \
+            (PNO_VEC_SRC_HAS_MODRM(s0) || PNO_VEC_SRC_HAS_MODRM(s1) ||       \
+             PNO_VEC_SRC_HAS_MODRM(s2) || PNO_VEC_SRC_HAS_MODRM(s3)          \
+                ? PNO_VEC_HAS_MODRM : 0u)                                    \
+            | (((c0) == PNO_RC_VEC || (c1) == PNO_RC_VEC                     \
+                || (c2) == PNO_RC_VEC || (c3) == PNO_RC_VEC)                 \
+                ? PNO_VEC_HAS_VEC : 0u)                                      \
+            | ((fixed128) ? PNO_VEC_WIDTH_FIXED128 : 0u)),                   \
+        .vec_mem_width = (uint8_t)(mem_w),                                   \
+        .vec_broadcast_width = (uint8_t)(bcast_w),                           \
+        .vec_tuple_type = (uint8_t)(tt),                                     \
     },
 const pno_form_desc_t pno_form_descs[PNO_FORM_COUNT] = {
 #include "dec_forms.def"
 #include "vec_forms.def"
 };
 #undef PNO_VEC_FORM
-#undef PNO_VEC_GPR_WIDTH
 #undef PNO_FORM_ROW
-#undef PNO_VEC_WIDTH_FIXED
-#undef PNO_VEC_BROADCAST_WIDTH
-#undef PNO_VEC_MEM_WIDTH
 #undef PNO_VEC_SRC_HAS_MODRM
+
+const pno_vec_meta_t pno_vec_meta[PNO_FORM_COUNT] = {
+#define PNO_VEC_FORM(name, oper, nops, isa, gpr_w, fixed128, mem_w, bcast_w, \
+                     tt, l_mask_v, vflags_v, s0, c0, s1, c1, s2, c2, s3, c3) \
+    [PNO_FORM_VEC_##name] = {                                                \
+        .tuple_type = (uint8_t)(tt),                                         \
+        .l_mask = (uint8_t)(l_mask_v),                                       \
+        .vflags = (uint16_t)(vflags_v),                                      \
+    },
+#include "vec_forms.def"
+#undef PNO_VEC_FORM
+};
 
 /* SIMD dispatch tables, generated from vec_keyid.def / vec_tab.def. */
 /*
@@ -128,7 +80,8 @@ const uint8_t pno_form_nops[PNO_FORM_COUNT] = {
 #include "dec_forms.def"
 #undef PNO_FORM_ROW
 #undef PNO_FORM_ROW_ISA
-#define PNO_VEC_FORM(name, oper, nops, isa, s0, c0, s1, c1, s2, c2, s3, c3) \
+#define PNO_VEC_FORM(name, oper, nops, isa, gpr_w, fixed128, mem_w, bcast_w, \
+                     tt, l_mask, vflags, s0, c0, s1, c1, s2, c2, s3, c3)     \
     [PNO_FORM_VEC_##name] = (uint8_t)(nops),
 #include "vec_forms.def"
 #undef PNO_VEC_FORM

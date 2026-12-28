@@ -4930,9 +4930,11 @@ static const pno_test_case_t SUITE_SIMD[] = {
     { .name = "VMOVSD missing ModRM below maximum", .mode = PNO_DEC_MODE_64,
       .bytes = { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0xc5, 0xfb, 0x10 }, .len = 14,
       .expected_rc = PNO_DEC_TRUNCATED },
-    { .name = "VMOVSD register sibling remains unsupported", .mode = PNO_DEC_MODE_64,
+    { .name = "VMOVSD register sibling decoded", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
       .bytes = { 0xc5, 0xeb, 0x10, 0xcb }, .len = 4,
-      .expected_rc = PNO_DEC_UNSUPPORTED },
+      .expected_rc = 4, .expected_form = PNO_FORM_VEC_VMOVSD_RV_VV_RV,
+      .expected_cc = PNO_CC_NONE, .opd_count = 3,
+      .opd = { OPD_REG(PNO_REG_XMM1), OPD_REG(PNO_REG_XMM2), OPD_REG(PNO_REG_XMM3) } },
 
     { .name = "VCOMISD reserved vvvv", .mode = PNO_DEC_MODE_64,
       .bytes = { 0xc5, 0xe9, 0x2f, 0xcb }, .len = 4,
@@ -6640,9 +6642,12 @@ static const pno_test_case_t SUITE_SIMD[] = {
       .expected_rc = 1, .expected_form = PNO_FORM_VEC_WAIT,
       .expected_cc = PNO_CC_NONE, .opd_count = 0 },
     { .name = "simd vmovapd xmm,m128",
-      .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0xc5, 0x4d, 0x29, 0xf4, }, .len = 4,
+      .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0xc5, 0x79, 0x29, 0xf4, }, .len = 4,
       .expected_rc = 4, .expected_form = PNO_FORM_VEC_VMOVAPD_MV_RV,
       .expected_cc = PNO_CC_NONE, .opd_count = 0 },
+    { .name = "simd vmovapd invalid vvvv",
+      .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0xc5, 0x4d, 0x29, 0xf4, }, .len = 4,
+      .expected_rc = PNO_DEC_INVALID },
 
     /* PEXTRW 66 0F C5 /r ib: destination from ModRM.reg (REX.R), source vector
      * from ModRM.rm (REX.B), imm8 last. Expected values from iced_check probe. */

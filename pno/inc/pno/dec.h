@@ -720,6 +720,20 @@ typedef enum pno_isa_ext {
     PNO_ISA_CET,
     PNO_ISA_FMA,
     PNO_ISA_FMA4,
+    PNO_ISA_F16C,
+    PNO_ISA_AES,
+    PNO_ISA_PCLMULQDQ,
+    PNO_ISA_GFNI,
+    PNO_ISA_SHA,
+    PNO_ISA_AVX512CD,
+    PNO_ISA_AVX512VBMI,
+    PNO_ISA_AVX512VBMI2,
+    PNO_ISA_AVX512BITALG,
+    PNO_ISA_AVX512VPOPCNTDQ,
+    PNO_ISA_AVX512VNNI,
+    PNO_ISA_AVX512IFMA,
+    PNO_ISA_AVX512BF16,
+    PNO_ISA_AVX_VNNI,
 } pno_isa_ext_t;
 
 /*
@@ -762,9 +776,10 @@ typedef struct pno_form_desc {
     /* Vector operand description; zero for scalar forms. */
     uint8_t vec_src[4];
     uint8_t vec_cls[4];
-    uint8_t vec_flags;     /* ModRM, vector operand, and vector width flags. */
-    uint8_t vec_mem_width; /* Fixed memory element width in bytes, else 0. */
+    uint8_t vec_flags;           /* ModRM, vector operand, and vector width flags. */
+    uint8_t vec_mem_width;       /* Fixed memory element width in bytes, else 0. */
     uint8_t vec_broadcast_width; /* Fixed EVEX broadcast element width in bits. */
+    uint8_t vec_tuple_type;      /* EVEX compressed disp8 tuple type (0 = none). */
 
 } pno_form_desc_t;
 
@@ -791,6 +806,8 @@ typedef struct pno_mem {
     uint8_t scale;
     uint16_t element_width; /* Broadcast element width in bits, else 0. */
     uint8_t broadcast;      /* EVEX.b selects a memory broadcast. */
+    uint8_t vsib;           /* 1 when index is a vector register (VSIB). */
+    uint16_t vsib_width;    /* VSIB index vector width in bits (128/256/512), else 0. */
     int64_t disp;
 } pno_mem_t;
 
@@ -830,9 +847,10 @@ typedef struct pno_ins {
      * Byte 23: bit-packed memory operand attributes:
      *   bits 0..1: addr_width    (0=16, 1=32, 2=64)
      *   bits 2..3: scale         (0=1,  1=2,  2=4,  3=8)
-     *   bits 4..5: element_width (0=0,  1=16, 2=32, 3=64)
-     *   bit  6:    broadcast     (0/1)
-     *   bit  7:    reserved      (0)
+     *   bits 4..5: when vsib==0: element_width (0=0, 1=16, 2=32, 3=64)
+     *              when vsib==1: vsib_width    (1=128, 2=256, 3=512)
+     *   bit  6:    broadcast     (0/1; always 0 when vsib==1)
+     *   bit  7:    vsib          (0/1; 1 = vector SIB index register)
      */
     uint8_t mem_flags;
 
@@ -917,12 +935,34 @@ static inline uint8_t pno_mem_flags_scale(uint8_t flags) {
 }
 
 static inline uint16_t pno_mem_flags_element_width(uint8_t flags) {
+    if (flags & 0x80u)
+        return 0u;
     unsigned ew = (flags >> 4) & 3u;
     return ew ? (uint16_t)(8u << ew) : 0u;
 }
 
 static inline uint8_t pno_mem_flags_broadcast(uint8_t flags) {
     return (uint8_t)((flags >> 6) & 1u);
+}
+
+static inline uint8_t pno_mem_flags_vsib(uint8_t flags) {
+    return (uint8_t)((flags >> 7) & 1u);
+}
+
+static inline uint16_t pno_mem_flags_vsib_width(uint8_t flags) {
+    if (!(flags & 0x80u))
+        return 0u;
+    unsigned vw = (flags >> 4) & 3u;
+    return vw ? (uint16_t)(64u << vw) : 0u;
+}
+
+static inline uint8_t pno_mem_flags_pack_vsib(
+    uint8_t addr_width, uint8_t scale, uint16_t vsib_width) {
+    uint8_t aw = (uint8_t)((addr_width >> 5) & 3u);
+    uint8_t sc = (uint8_t)(((scale >> 1) - (scale >> 3)) & 3u);
+    uint8_t vw = vsib_width == 512u ? 3u
+        : (vsib_width == 256u ? 2u : (vsib_width == 128u ? 1u : 0u));
+    return (uint8_t)(aw | (sc << 2) | (vw << 4) | 0x80u);
 }
 
 /* Inline operand accessors for the flat 56-byte pno_ins_t layout. */
@@ -980,6 +1020,14 @@ static inline uint8_t pno_ins_mem_broadcast(const pno_ins_t *ins) {
     return pno_mem_flags_broadcast(ins->mem_flags);
 }
 
+static inline uint8_t pno_ins_mem_vsib(const pno_ins_t *ins) {
+    return pno_mem_flags_vsib(ins->mem_flags);
+}
+
+static inline uint16_t pno_ins_mem_vsib_width(const pno_ins_t *ins) {
+    return pno_mem_flags_vsib_width(ins->mem_flags);
+}
+
 static inline pno_mem_t pno_ins_mem(const pno_ins_t *ins) {
     pno_mem_t mem;
     mem.base = ins->mem_base;
@@ -989,6 +1037,8 @@ static inline pno_mem_t pno_ins_mem(const pno_ins_t *ins) {
     mem.scale = pno_mem_flags_scale(ins->mem_flags);
     mem.element_width = pno_mem_flags_element_width(ins->mem_flags);
     mem.broadcast = pno_mem_flags_broadcast(ins->mem_flags);
+    mem.vsib = pno_mem_flags_vsib(ins->mem_flags);
+    mem.vsib_width = pno_mem_flags_vsib_width(ins->mem_flags);
     mem.disp = ins->mem_disp;
     return mem;
 }
