@@ -546,11 +546,14 @@ __attribute__((noinline, section(".pno_probe_vec"))) int pno_vec_try_legacy_0f_p
 static PNO_NOINLINE int pno_vec_bmi_path(
     pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx, uint8_t opcode,
     uint64_t start_ip, pno_ins_t *out) {
-    pno_ins_t ins = { .mask = PNO_MASK_NONE };
-    int rc = pno_aux_decode_vex(tx, mode, pfx, pno_address_width(mode, pfx), opcode, &ins);
+    /* BMI reads the entire instruction before modifying the output. */
+    int rc = pno_aux_decode_vex(tx, mode, pfx, pno_address_width(mode, pfx), opcode, out);
     if (rc > 0) {
-        pno_finish_ins(tx, pfx, PNO_CC_NONE, start_ip, mode, &ins);
-        *out = ins;
+        out->mask = PNO_MASK_NONE;
+        out->zero = 0;
+        out->vec_width = 0;
+        out->evex_b = 0;
+        pno_finish_ins(tx, pfx, PNO_CC_NONE, start_ip, mode, out);
     }
     return rc;
 }
@@ -667,15 +670,15 @@ static inline void pno_x87_commit_regs(pno_ins_t *out, uint64_t ip, uint8_t len,
 
 /* The legacy one-byte map contains x87 selector groups and flat non-vector
  * rows. Share its selector cells, emitter validation and string width rules.
- * Keeping the vector ABI isolates the large scalar caller from this code.
  * Suppress branch alignment padding here so the additional block stores do
  * not push the shared lookup tables across the following page boundary. */
 __attribute__((noinline, section(".pno_decode_x87"),
                optimize("align-jumps=1", "align-labels=1")))
 int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
-                   unsigned fam, unsigned map, unsigned pp, unsigned w,
-                   uint8_t opcode, uint64_t start_ip, pno_ins_t *out) {
-    uint8_t kid = pno_vec_keyid[pno_vec_key(fam, map, pp, w)];
+                           uint8_t opcode, uint64_t start_ip, pno_ins_t *out) {
+    unsigned w = (pfx->rex & PNO_REX_W) != 0;
+    unsigned key = pno_vec_key(PNO_VEC_FAM_LEGACY, PNO_VEC_MAP_ONE, 0, w);
+    uint8_t kid = pno_vec_keyid[key];
     if (kid == 0xff)
         return PNO_DEC_UNSUPPORTED;
     uint32_t row = pno_vec_tab[kid][opcode];

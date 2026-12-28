@@ -152,6 +152,7 @@ static inline int pno_modrm_mem_tail(
     }
     return pno_tx_tail_err(tx, tail_len, mod, rm, addr_width);
 }
+
 /*
  * Resolve the r/m operand directly into a flat instruction slot. The
  * register case inlines at every call site; only the address decode is a
@@ -393,6 +394,29 @@ static int pno_decode_vex(
     }
     unsigned rm_idx = (op == PNO_OP_ANDN || op == PNO_OP_MULX
                        || op == PNO_OP_PDEP || op == PNO_OP_PEXT) ? 2u : 1u;
+    if (op == PNO_OP_RORX) {
+        uint8_t imm;
+        if (mod == 3) {
+            rc = pno_tx_read_u8(tx, &imm);
+            if (rc)
+                return rc;
+            out->opd_kind[1] = PNO_OPD_REG;
+            out->reg[1] = pno_gpr(pfx->rex & PNO_REX_B, rm);
+        } else {
+            rc = pno_modrm_mem_tail(tx, pfx, mode, mod, rm, addr_width, 1, out);
+            if (rc)
+                return rc;
+            imm = *tx->cur++;
+            out->opd_kind[1] = PNO_OPD_MEM;
+        }
+        out->opd_kind[0] = PNO_OPD_REG;
+        out->reg[0] = pno_gpr(pfx->rex & PNO_REX_R, reg);
+        out->opd_kind[2] = PNO_OPD_IMM;
+        out->imm = imm;
+        out->form = width == 64 ? PNO_FORM_RORX_R64_RM64_IMM8 : PNO_FORM_RORX_R32_RM32_IMM8;
+        return (int)(tx->cur - tx->start);
+    }
+
     rc = pno_modrm_rm_to(tx, pfx, mode, mod, rm, width, addr_width, out, rm_idx);
     if (rc)
         return rc;
@@ -431,26 +455,12 @@ static int pno_decode_vex(
     case PNO_OP_SHLX:
         form = width == 64 ? PNO_FORM_SHLX_R64_RM64_R64 : PNO_FORM_SHLX_R32_RM32_R32;
         break;
-    case PNO_OP_SHRX:
-        form = width == 64 ? PNO_FORM_SHRX_R64_RM64_R64 : PNO_FORM_SHRX_R32_RM32_R32;
-        break;
     default:
-        form = width == 64 ? PNO_FORM_RORX_R64_RM64_IMM8 : PNO_FORM_RORX_R32_RM32_IMM8;
+        form = width == 64 ? PNO_FORM_SHRX_R64_RM64_R64 : PNO_FORM_SHRX_R32_RM32_R32;
         break;
     }
 
-    out->form = form;
-    if (op == PNO_OP_RORX) {
-        uint8_t imm;
-
-        rc = pno_tx_read_u8(tx, &imm);
-        if (rc)
-            return rc;
-        out->opd_kind[0] = PNO_OPD_REG;
-        out->reg[0] = pno_gpr(pfx->rex & PNO_REX_R, reg);
-        out->opd_kind[2] = PNO_OPD_IMM;
-        out->imm = imm;
-    } else if (op == PNO_OP_BLSI || op == PNO_OP_BLSMSK || op == PNO_OP_BLSR) {
+    if (op == PNO_OP_BLSI || op == PNO_OP_BLSMSK || op == PNO_OP_BLSR) {
         /* Destination comes from vvvv; ModRM.reg only selected the operation. */
         out->opd_kind[0] = PNO_OPD_REG;
         out->reg[0] = pno_gpr(0, vvvv);
@@ -469,6 +479,7 @@ static int pno_decode_vex(
         out->reg[1] = pno_gpr(0, vvvv);
     }
 
+    out->form = form;
     return (int)(tx->cur - tx->start);
 }
 
@@ -541,10 +552,1380 @@ static int pno_decode_f3_0f64(pno_dec_tx_t *tx, uint64_t ip,
 static int pno_probe_f3_0f64(pno_dec_tx_t *tx, uint64_t ip,
     pno_view_t *out, uint8_t rex, uint8_t opcode);
 
+/* Decode the checked memory form before assigning the operand. */
+static inline __attribute__((always_inline)) int pno_decode_nop_mem64(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t ip,
+    uint8_t mod, uint8_t rm, pno_ins_t *out) {
+    int rc = pno_modrm_mem(tx, pfx, PNO_DEC_MODE_64, mod, rm, 64, out);
+    if (rc)
+        return rc;
+    pno_fixup_ip_rel(out, ip, (uint8_t)(tx->cur - tx->start));
+    out->opd_kind[0] = PNO_OPD_MEM;
+    return 0;
+}
+
+/* Address and immediate parsing must succeed before this writeback. */
+static inline __attribute__((always_inline)) void pno_write_mem_imm8(
+    pno_ins_t *out, uint64_t ip, uint8_t len, uint8_t imm8) {
+    pno_fixup_ip_rel(out, ip, len);
+    out->opd_kind[0] = PNO_OPD_MEM;
+    out->opd_kind[1] = PNO_OPD_IMM;
+    out->imm = imm8;
+}
+
+/* The caller has checked the immediate byte. */
+static inline __attribute__((always_inline)) void pno_write_reg8_imm8(
+    pno_ins_t *out, const pno_pfx_t *pfx, uint8_t rex, uint8_t rm,
+    const uint8_t *encoded_imm) {
+    uint8_t imm8 = *encoded_imm;
+    out->opd_kind[0] = PNO_OPD_REG;
+    out->reg[0] = pno_reg8(pfx, rm, rex & PNO_REX_B);
+    out->opd_kind[1] = PNO_OPD_IMM;
+    out->imm = imm8;
+}
+
+static inline __attribute__((always_inline)) void pno_write_gpr_imm(
+    pno_ins_t *out, uint8_t rex, uint8_t rm, uint64_t imm) {
+    out->opd_kind[0] = PNO_OPD_REG;
+    out->reg[0] = pno_gpr(rex & PNO_REX_B, rm);
+    out->opd_kind[1] = PNO_OPD_IMM;
+    out->imm = imm;
+}
+
+/* The caller has checked and consumed the complete rel32 encoding. */
+static inline __attribute__((always_inline)) void pno_write_rel32(
+    pno_ins_t *out, const uint8_t *encoded_disp, uint64_t start_ip,
+    uint8_t len, pno_dec_mode_t mode) {
+    int32_t disp;
+    memcpy(&disp, encoded_disp, sizeof(disp));
+    out->opd_kind[0] = PNO_OPD_REL;
+    out->imm = pno_wrap_ip(start_ip + len + (uint64_t)(int64_t)disp, mode);
+}
+
+/* Register-only legacy SSE forms with opcode-selected operand order. */
+static inline __attribute__((always_inline)) void pno_write_sse_regs(
+    pno_ins_t *out, uint8_t rex, uint8_t reg, uint8_t rm, int reg_first) {
+    uint8_t reg_idx = (uint8_t)(reg + ((rex & PNO_REX_R) ? 8 : 0));
+    uint8_t rm_idx = (uint8_t)(rm + ((rex & PNO_REX_B) ? 8 : 0));
+    pno_reg_t xmm_reg = (pno_reg_t)(PNO_REG_XMM0 + reg_idx);
+    pno_reg_t xmm_rm = (pno_reg_t)(PNO_REG_XMM0 + rm_idx);
+    out->mask = PNO_MASK_NONE;
+    out->zero = 0;
+    out->opd_kind[0] = PNO_OPD_REG;
+    out->opd_kind[1] = PNO_OPD_REG;
+    out->reg[reg_first ? 0 : 1] = xmm_reg;
+    out->reg[reg_first ? 1 : 0] = xmm_rm;
+}
+
+static inline __attribute__((always_inline)) void pno_write_extend_regs(
+    pno_ins_t *out, const pno_pfx_t *pfx, uint8_t rex, uint8_t reg, uint8_t rm, uint8_t src_width) {
+    out->opd_kind[0] = PNO_OPD_REG;
+    out->reg[0] = pno_gpr(rex & PNO_REX_R, reg);
+    out->opd_kind[1] = PNO_OPD_REG;
+    out->reg[1] = src_width == 8 ? pno_reg8(pfx, rm, rex & PNO_REX_B)
+                                 : pno_gpr(rex & PNO_REX_B, rm);
+}
+
+/* Family results retain classified errors and zero for decline. An already
+ * committed result carries its computed length above a disjoint tag; other
+ * successes select the shared finish tail. No instruction-sized temporary. */
+typedef enum {
+    PNO_SIMPLE_COMMITTED = 256,
+    PNO_SIMPLE_0 = PNO_MAX_INSN_LEN + 1,
+    PNO_SIMPLE_1, PNO_SIMPLE_2,
+    PNO_SIMPLE_VZERO, PNO_SIMPLE_SSE2, PNO_SIMPLE_SSE3
+} pno_simple_finish_t;
+
+static inline __attribute__((always_inline)) int pno_commit_simple_header(
+    uint8_t len, pno_dec_mode_t mode, uint64_t start_ip,
+    pno_view_t *view, pno_form_t form, pno_cc_t cc) {
+    uint64_t meta = (uint64_t)len
+                  | ((uint64_t)(uint8_t)cc << 8)
+                  | ((uint64_t)(uint8_t)mode << 24)
+                  | ((uint64_t)(uint16_t)form << 32)
+                  | ((uint64_t)(uint8_t)PNO_MASK_NONE << 48);
+    view->ip = start_ip;
+    memcpy((char *)view + 8, &meta, sizeof(meta));
+    return (int)len;
+}
+
+/* Transaction, operand output, and scalar result slots are distinct objects.
+ * Preserve the core no-alias contract across the extracted family boundary. */
+static inline __attribute__((always_inline)) int pno_parse_f3(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    const uint8_t *start = tx->start;
+    if (mode == PNO_DEC_MODE_64 && (size_t)(tx->end - p) >= 4) {
+        if (p[1] == 0x0F && p[2] == 0x1E && p[3] == 0xFA) {
+            (*form) = PNO_FORM_ENDBR64;
+            tx->cur = p + 4;
+            return PNO_SIMPLE_0;
+        }
+        const uint8_t *sp = p + 1;
+        uint8_t s_rex = 0;
+        if (*sp >= PNO_PFX_REX_FIRST && *sp <= PNO_PFX_REX_LAST) {
+            s_rex = *sp++;
+        }
+        if ((size_t)(tx->end - sp) >= 3 && sp[0] == 0x0F) {
+            uint8_t op2 = sp[1];
+            if (op2 == 0x6F || op2 == 0x7F) {
+                uint8_t modrm2 = sp[2];
+                uint8_t mod2 = (uint8_t)(modrm2 >> 6);
+                uint8_t reg2 = (uint8_t)((modrm2 >> 3) & 7);
+                uint8_t rm2 = (uint8_t)(modrm2 & 7);
+                int reg_first = (op2 == 0x6F);
+
+                (*form) = reg_first ? PNO_FORM_VEC_MOVDQU_RV_MV : PNO_FORM_VEC_MOVDQU_MV_RV;
+                tx->cur = sp + 3;
+                if (mod2 == 3) {
+                    if (!is_probe) {
+                        pno_write_sse_regs(out, s_rex, reg2, rm2, reg_first);
+                    }
+                    return PNO_SIMPLE_SSE2;
+                } else {
+                    if (is_probe) {
+                        int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
+                        if (rc)
+                            return rc;
+                    } else {
+                        uint8_t reg_idx = (uint8_t)(reg2 + ((s_rex & PNO_REX_R) ? 8 : 0));
+                        pno_reg_t xmm_reg = (pno_reg_t)(PNO_REG_XMM0 + reg_idx);
+                        pno_pfx_t s_pfx = { .rex = s_rex, .seg = PNO_REG_NONE };
+                        int rc = pno_modrm_mem(tx, &s_pfx, mode, mod2, rm2, 64, out);
+                        if (rc)
+                            return rc;
+                        pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - start));
+                        out->mask = PNO_MASK_NONE;
+                        out->zero = 0;
+                        out->opd_kind[reg_first ? 0 : 1] = PNO_OPD_REG;
+                        out->reg[reg_first ? 0 : 1] = xmm_reg;
+                        out->opd_kind[reg_first ? 1 : 0] = PNO_OPD_MEM;
+                    }
+                    return PNO_SIMPLE_SSE2;
+                }
+            }
+            tx->cur = sp + 2;
+            int rc = is_probe
+                ? pno_probe_f3_0f64(tx, start_ip, (pno_view_t *)dst_ptr, s_rex, op2)
+                : pno_decode_f3_0f64(tx, start_ip, out, s_rex, op2);
+            return rc > 0 ? PNO_SIMPLE_COMMITTED + rc : rc;
+        }
+    }
+    return 0;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_vzero(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, const uint8_t *PNO_RESTRICT p,
+    pno_form_t *PNO_RESTRICT form) {
+    if (mode == PNO_DEC_MODE_64 && (size_t)(tx->end - p) >= 3 && p[1] == 0xFC && p[2] == 0x77) {
+        (*form) = PNO_FORM_VEC_VZEROALL;
+        tx->cur = p + 3;
+        return PNO_SIMPLE_VZERO;
+    }
+    return 0;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_addr_call(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    const uint8_t *start = tx->start;
+    if (mode == PNO_DEC_MODE_64 && (size_t)(tx->end - p) >= 6 && p[1] == 0xE8) {
+        (*form) = PNO_FORM_CALL_REL32;
+        tx->cur = p + 6;
+        if (!is_probe) {
+            pno_write_rel32(out, p + 2, start_ip, (uint8_t)(tx->cur - start), mode);
+        }
+        return PNO_SIMPLE_1;
+    }
+    return 0;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_opsize(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    /* The entry test already identified the first prefix. Consume it
+     * once, then scan only additional operand/CS prefixes. */
+    if ((size_t)(p - tx->start) >= PNO_MAX_INSN_LEN)
+        return PNO_DEC_TOO_LONG;
+    const uint8_t *cur_p = p + 1;
+    uint8_t has_66 = *p == 0x66;
+    pno_reg_t seg = has_66 ? PNO_REG_NONE : PNO_REG_CS;
+    while (cur_p < tx->end && (*cur_p == 0x66 || *cur_p == 0x2E)) {
+        if ((size_t)(cur_p - tx->start) >= PNO_MAX_INSN_LEN)
+            return PNO_DEC_TOO_LONG;
+        if (*cur_p == 0x66)
+            has_66 = 1;
+        if (*cur_p == 0x2E)
+            seg = PNO_REG_CS;
+        cur_p++;
+    }
+    if ((size_t)(cur_p - tx->start) >= PNO_MAX_INSN_LEN)
+        return PNO_DEC_TOO_LONG;
+    if (has_66 && cur_p < tx->end && *cur_p == 0x90) {
+        (*form) = PNO_FORM_NOP;
+        tx->cur = cur_p + 1;
+        return PNO_SIMPLE_0;
+    }
+    if (mode == PNO_DEC_MODE_64 && has_66 && (size_t)(tx->end - cur_p) >= 3
+        && cur_p[0] == 0x0F && cur_p[1] == 0x1F) {
+        uint8_t modrm2 = cur_p[2];
+        uint8_t digit2 = (uint8_t)((modrm2 >> 3) & 7);
+        if (digit2 == 0) {
+            uint8_t mod2 = (uint8_t)(modrm2 >> 6);
+            uint8_t rm2 = (uint8_t)(modrm2 & 7);
+            tx->cur = cur_p + 3;
+            if (mod2 == 3) {
+                (*form) = PNO_FORM_NOP_RM16;
+                if (!is_probe) {
+                    out->opd_kind[0] = PNO_OPD_REG;
+                    out->reg[0] = pno_gpr(0, rm2);
+                }
+                return PNO_SIMPLE_1;
+            } else {
+                if (is_probe) {
+                    int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
+                    if (rc)
+                        return rc;
+                } else {
+                    pno_pfx_t nop_pfx = { .seg = seg, .opsz = 1 };
+                    int rc = pno_decode_nop_mem64(tx, &nop_pfx, start_ip, mod2, rm2, out);
+                    if (rc)
+                        return rc;
+                }
+                (*form) = PNO_FORM_NOP_RM16;
+                return PNO_SIMPLE_1;
+            }
+        }
+    }
+    if (mode == PNO_DEC_MODE_64 && has_66) {
+        const uint8_t *sp = cur_p;
+        uint8_t s_rex = 0;
+        if (sp < tx->end && *sp >= PNO_PFX_REX_FIRST && *sp <= PNO_PFX_REX_LAST) {
+            s_rex = *sp++;
+        }
+        if ((size_t)(tx->end - sp) >= 3 && sp[0] == 0x0F) {
+            uint8_t op2 = sp[1];
+            uint8_t modrm2 = sp[2];
+            uint8_t mod2 = (uint8_t)(modrm2 >> 6);
+            uint8_t reg2 = (uint8_t)((modrm2 >> 3) & 7);
+            uint8_t rm2 = (uint8_t)(modrm2 & 7);
+
+            if (op2 == 0xD7 && mod2 == 3) {
+                /* PMOVMSKB rg, rv */
+                (*form) = PNO_FORM_VEC_PMOVMSKB_RG_RV;
+                tx->cur = sp + 3;
+                if (!is_probe) {
+                    uint8_t reg_idx = (uint8_t)(reg2 + ((s_rex & PNO_REX_R) ? 8 : 0));
+                    uint8_t rm_idx = (uint8_t)(rm2 + ((s_rex & PNO_REX_B) ? 8 : 0));
+                    out->mask = PNO_MASK_NONE;
+                    out->zero = 0;
+                    out->opd_kind[0] = PNO_OPD_REG;
+                    out->reg[0] = pno_gpr(0, reg_idx);
+                    out->opd_kind[1] = PNO_OPD_REG;
+                    out->reg[1] = (pno_reg_t)(PNO_REG_XMM0 + rm_idx);
+                }
+                return PNO_SIMPLE_SSE2;
+            }
+            if ((op2 == 0x6E || op2 == 0x7E) && mod2 == 3) {
+                /* MOVD/MOVQ xmm<->r32/r64; REX.W promotes to 64-bit. */
+                int w64 = (s_rex & PNO_REX_W) != 0;
+                int xmm_first = (op2 == 0x6E);
+                (*form) = w64
+                    ? (xmm_first ? PNO_FORM_VEC_MOVQ_RV_MG : PNO_FORM_VEC_MOVQ_MG_RV)
+                    : (xmm_first ? PNO_FORM_VEC_MOVD_RV_MG : PNO_FORM_VEC_MOVD_MG_RV);
+                tx->cur = sp + 3;
+                if (!is_probe) {
+                    /* Both opcodes: XMM from ModRM.reg, GPR from ModRM.rm;
+                     * only the operand order differs. */
+                    out->mask = PNO_MASK_NONE;
+                    out->zero = 0;
+                    out->opd_kind[0] = PNO_OPD_REG;
+                    out->opd_kind[1] = PNO_OPD_REG;
+                    out->reg[xmm_first ? 0 : 1] = (pno_reg_t)(PNO_REG_XMM0 + reg2
+                            + ((s_rex & PNO_REX_R) ? 8 : 0));
+                    out->reg[xmm_first ? 1 : 0] = pno_gpr(s_rex & PNO_REX_B, rm2);
+                }
+                return PNO_SIMPLE_SSE2;
+            }
+            if (op2 == 0x70 && mod2 == 3) {
+                /* PSHUFD xmm, xmm, imm8 */
+                if ((size_t)(tx->end - sp) >= 4) {
+                    (*form) = PNO_FORM_VEC_PSHUFD_RV_MV_II;
+                    tx->cur = sp + 4;
+                    if (!is_probe) {
+                        /* The shared success header supplies mask and zero. */
+                        out->opd_kind[0] = PNO_OPD_REG;
+                        out->reg[0] = (pno_reg_t)(PNO_REG_XMM0 + reg2
+                            + ((s_rex & PNO_REX_R) ? 8 : 0));
+                        out->opd_kind[1] = PNO_OPD_REG;
+                        out->reg[1] = (pno_reg_t)(PNO_REG_XMM0 + rm2
+                            + ((s_rex & PNO_REX_B) ? 8 : 0));
+                        out->opd_kind[2] = PNO_OPD_IMM;
+                        out->imm = sp[3];
+                    }
+                    return PNO_SIMPLE_SSE3;
+                }
+                return PNO_DEC_TRUNCATED;
+            }
+
+            uint16_t sse_ent = pno_fast_sse2_tab[op2];
+            if (sse_ent) {
+                (*form) = (pno_form_t)(sse_ent & 0x7FFF);
+                int reg_first = (sse_ent >> 15);
+                tx->cur = sp + 3;
+                if (mod2 == 3) {
+                    if (!is_probe) {
+                        uint8_t reg_idx = (uint8_t)(reg2 + ((s_rex & PNO_REX_R) ? 8 : 0));
+                        uint8_t rm_idx = (uint8_t)(rm2 + ((s_rex & PNO_REX_B) ? 8 : 0));
+                        pno_reg_t xmm_reg = (pno_reg_t)(PNO_REG_XMM0 + reg_idx);
+                        pno_reg_t xmm_rm = (pno_reg_t)(PNO_REG_XMM0 + rm_idx);
+                        out->mask = PNO_MASK_NONE;
+                        out->zero = 0;
+                        /* Direction selects values, keeping output addresses fixed. */
+                        out->opd_kind[0] = PNO_OPD_REG;
+                        out->opd_kind[1] = PNO_OPD_REG;
+                        out->reg[0] = reg_first ? xmm_reg : xmm_rm;
+                        out->reg[1] = reg_first ? xmm_rm : xmm_reg;
+                    }
+                    return PNO_SIMPLE_SSE2;
+                } else {
+                    if (is_probe) {
+                        int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
+                        if (rc)
+                            return rc;
+                    } else {
+                        uint8_t reg_idx = (uint8_t)(reg2 + ((s_rex & PNO_REX_R) ? 8 : 0));
+                        pno_reg_t xmm_reg = (pno_reg_t)(PNO_REG_XMM0 + reg_idx);
+                        pno_pfx_t s_pfx = { .rex = s_rex, .seg = seg, .opsz = 1 };
+                        int rc = pno_modrm_mem(tx, &s_pfx, mode, mod2, rm2, 64, out);
+                        if (rc)
+                            return rc;
+                        pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
+                        out->mask = PNO_MASK_NONE;
+                        out->zero = 0;
+                        out->opd_kind[reg_first ? 0 : 1] = PNO_OPD_REG;
+                        out->reg[reg_first ? 0 : 1] = xmm_reg;
+                        out->opd_kind[reg_first ? 1 : 0] = PNO_OPD_MEM;
+                    }
+                    return PNO_SIMPLE_SSE2;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_0f_rel32(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    uint8_t opcode2, pno_form_t *PNO_RESTRICT form, pno_cc_t *PNO_RESTRICT cc) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    if ((size_t)(tx->end - p) < 6)
+        return 0;
+    (*cc) = (pno_cc_t)(opcode2 - 0x80);
+    (*form) = PNO_FORM_JCC_REL32;
+    tx->cur = p + 6;
+    if (!is_probe) {
+        pno_write_rel32(out, p + 2, start_ip, (uint8_t)(tx->cur - tx->start), mode);
+    }
+    return PNO_SIMPLE_1;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_0f_nop(
+    pno_dec_tx_t *PNO_RESTRICT tx, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    if ((size_t)(tx->end - p) >= 3) {
+        uint8_t modrm2 = p[2];
+        uint8_t digit2 = (uint8_t)((modrm2 >> 3) & 7);
+        if (digit2 == 0) {
+            uint8_t mod2 = (uint8_t)(modrm2 >> 6);
+            uint8_t rm2 = (uint8_t)(modrm2 & 7);
+            uint8_t op_w = (rex & PNO_REX_W) ? 64 : 32;
+            (*form) = (op_w == 64) ? PNO_FORM_NOP_RM64 : PNO_FORM_NOP_RM32;
+            tx->cur = p + 3;
+            if (mod2 == 3) {
+                if (!is_probe) {
+                    out->opd_kind[0] = PNO_OPD_REG;
+                    out->reg[0] = pno_gpr(rex & PNO_REX_B, rm2);
+                }
+                return PNO_SIMPLE_1;
+            } else {
+                if (is_probe) {
+                    int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
+                    if (rc)
+                        return rc;
+                } else {
+                    int rc = pno_decode_nop_mem64(tx, pfx, start_ip, mod2, rm2, out);
+                    if (rc)
+                        return rc;
+                }
+                return PNO_SIMPLE_1;
+            }
+        }
+    }
+    return 0;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_0f_rm_reg(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, uint8_t opcode2, pno_form_t *PNO_RESTRICT form,
+    pno_cc_t *PNO_RESTRICT cc) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    if ((size_t)(tx->end - p) >= 3) {
+        uint8_t modrm2 = p[2];
+        uint8_t mod2 = (uint8_t)(modrm2 >> 6);
+        uint8_t reg2 = (uint8_t)((modrm2 >> 3) & 7);
+        uint8_t rm2 = (uint8_t)(modrm2 & 7);
+        uint8_t op_w = (rex & PNO_REX_W) ? 64 : 32;
+        if (opcode2 == 0xAF) {
+            (*form) = (op_w == 64) ? PNO_FORM_IMUL_R64_RM64 : PNO_FORM_IMUL_R32_RM32;
+        } else if (opcode2 == 0xBC) {
+            (*form) = (op_w == 64) ? PNO_FORM_BSF_R64_RM64 : PNO_FORM_BSF_R32_RM32;
+        } else if (opcode2 == 0xBD) {
+            (*form) = (op_w == 64) ? PNO_FORM_BSR_R64_RM64 : PNO_FORM_BSR_R32_RM32;
+        } else {
+            (*form) = (op_w == 64) ? PNO_FORM_CMOV_R64_RM64 : PNO_FORM_CMOV_R32_RM32;
+            (*cc) = (pno_cc_t)(opcode2 - 0x40);
+        }
+        tx->cur = p + 3;
+        if (mod2 == 3) {
+            if (!is_probe) {
+                out->opd_kind[0] = PNO_OPD_REG;
+                out->reg[0] = pno_gpr(rex & PNO_REX_R, reg2);
+                out->opd_kind[1] = PNO_OPD_REG;
+                out->reg[1] = pno_gpr(rex & PNO_REX_B, rm2);
+            }
+            return PNO_SIMPLE_2;
+        } else {
+            if (is_probe) {
+                int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
+                if (rc)
+                    return rc;
+            } else {
+                int rc = pno_modrm_mem(tx, pfx, mode, mod2, rm2, 64, out);
+                if (rc)
+                    return rc;
+                pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
+                out->opd_kind[0] = PNO_OPD_REG;
+                out->reg[0] = pno_gpr(rex & PNO_REX_R, reg2);
+                out->opd_kind[1] = PNO_OPD_MEM;
+            }
+            return PNO_SIMPLE_2;
+        }
+    }
+    return 0;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_0f_moves(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, uint8_t opcode2, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    if ((size_t)(tx->end - p) >= 3) {
+        uint8_t modrm2 = p[2];
+        uint8_t mod2 = (uint8_t)(modrm2 >> 6);
+        uint8_t reg2 = (uint8_t)((modrm2 >> 3) & 7);
+        uint8_t rm2 = (uint8_t)(modrm2 & 7);
+        int reg_first = (opcode2 == 0x10 || opcode2 == 0x28);
+
+        if (opcode2 == 0x28) (*form) = PNO_FORM_VEC_MOVAPS_RV_MV;
+        else if (opcode2 == 0x29) (*form) = PNO_FORM_VEC_MOVAPS_MV_RV;
+        else if (opcode2 == 0x10) (*form) = PNO_FORM_VEC_MOVUPS_RV_MV;
+        else (*form) = PNO_FORM_VEC_MOVUPS_MV_RV;
+
+        tx->cur = p + 3;
+        if (mod2 == 3) {
+            if (!is_probe) {
+                uint8_t reg_idx = (uint8_t)(reg2 + ((rex & PNO_REX_R) ? 8 : 0));
+                uint8_t rm_idx = (uint8_t)(rm2 + ((rex & PNO_REX_B) ? 8 : 0));
+                pno_reg_t xmm_reg = (pno_reg_t)(PNO_REG_XMM0 + reg_idx);
+                pno_reg_t xmm_rm = (pno_reg_t)(PNO_REG_XMM0 + rm_idx);
+                if (opcode2 == 0x28 || opcode2 == 0x29) {
+                    uint8_t len = (uint8_t)(tx->cur - tx->start);
+                    pno_movaps_reg_result(out, start_ip, len, (*form),
+                        reg_first ? xmm_reg : xmm_rm,
+                        reg_first ? xmm_rm : xmm_reg);
+                    return PNO_SIMPLE_COMMITTED + len;
+                }
+                pno_write_sse_regs(out, rex, reg2, rm2, reg_first);
+            }
+            return PNO_SIMPLE_SSE2;
+        } else {
+            if (is_probe) {
+                int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
+                if (rc)
+                    return rc;
+            } else {
+                uint8_t reg_idx = (uint8_t)(reg2 + ((rex & PNO_REX_R) ? 8 : 0));
+                pno_reg_t xmm_reg = (pno_reg_t)(PNO_REG_XMM0 + reg_idx);
+                int rc = pno_modrm_mem(tx, pfx, mode, mod2, rm2, 64, out);
+                if (rc)
+                    return rc;
+                pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
+                if (opcode2 == 0x29) {
+                    uint8_t len = (uint8_t)(tx->cur - tx->start);
+                    pno_movaps_store_result(out, start_ip, len, xmm_reg);
+                    return PNO_SIMPLE_COMMITTED + len;
+                }
+                out->mask = PNO_MASK_NONE;
+                out->zero = 0;
+                out->opd_kind[reg_first ? 0 : 1] = PNO_OPD_REG;
+                out->reg[reg_first ? 0 : 1] = xmm_reg;
+                out->opd_kind[reg_first ? 1 : 0] = PNO_OPD_MEM;
+            }
+            return PNO_SIMPLE_SSE2;
+        }
+    }
+    return 0;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_0f_setcc(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, uint8_t opcode2, pno_form_t *PNO_RESTRICT form,
+    pno_cc_t *PNO_RESTRICT cc) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    if ((size_t)(tx->end - p) >= 3) {
+        uint8_t modrm2 = p[2];
+        uint8_t mod2 = (uint8_t)(modrm2 >> 6);
+        uint8_t rm2 = (uint8_t)(modrm2 & 7);
+        (*form) = PNO_FORM_SETCC_RM8;
+        (*cc) = (pno_cc_t)(opcode2 - 0x90);
+        tx->cur = p + 3;
+        if (mod2 == 3) {
+            if (!is_probe) {
+                out->opd_kind[0] = PNO_OPD_REG;
+                out->reg[0] = pno_reg8(pfx, rm2, rex & PNO_REX_B);
+            }
+            return PNO_SIMPLE_1;
+        } else {
+            if (is_probe) {
+                int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
+                if (rc)
+                    return rc;
+            } else {
+                int rc = pno_modrm_mem(tx, pfx, mode, mod2, rm2, 64, out);
+                if (rc)
+                    return rc;
+                pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
+                out->opd_kind[0] = PNO_OPD_MEM;
+            }
+            return PNO_SIMPLE_1;
+        }
+    }
+    return 0;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_0f_extend(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, uint8_t opcode2, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    if ((size_t)(tx->end - p) >= 3) {
+        uint8_t modrm2 = p[2];
+        uint8_t mod2 = (uint8_t)(modrm2 >> 6);
+        uint8_t reg2 = (uint8_t)((modrm2 >> 3) & 7);
+        uint8_t rm2 = (uint8_t)(modrm2 & 7);
+        uint8_t src_w = (opcode2 == PNO_OPCODE_MOVZX_RM8 || opcode2 == PNO_OPCODE_MOVSX_RM8) ? 8 : 16;
+        uint8_t op_w = (rex & PNO_REX_W) ? 64 : 32;
+        pno_form_t f;
+
+        if (opcode2 == PNO_OPCODE_MOVZX_RM8)
+            f = (op_w == 64) ? PNO_FORM_MOVZX_R64_RM8 : PNO_FORM_MOVZX_R32_RM8;
+        else if (opcode2 == PNO_OPCODE_MOVZX_RM16)
+            f = (op_w == 64) ? PNO_FORM_MOVZX_R64_RM16 : PNO_FORM_MOVZX_R32_RM16;
+        else if (opcode2 == PNO_OPCODE_MOVSX_RM8)
+            f = (op_w == 64) ? PNO_FORM_MOVSX_R64_RM8 : PNO_FORM_MOVSX_R32_RM8;
+        else
+            f = (op_w == 64) ? PNO_FORM_MOVSX_R64_RM16 : PNO_FORM_MOVSX_R32_RM16;
+
+        (*form) = f;
+        tx->cur = p + 3;
+        if (mod2 == 3) {
+            if (!is_probe)
+                pno_write_extend_regs(out, pfx, rex, reg2, rm2, src_w);
+            return PNO_SIMPLE_2;
+        } else {
+            if (is_probe) {
+                int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
+                if (rc)
+                    return rc;
+            } else {
+                int rc = pno_modrm_mem(tx, pfx, mode, mod2, rm2, 64, out);
+                if (rc)
+                    return rc;
+                pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
+                out->opd_kind[0] = PNO_OPD_REG;
+                out->reg[0] = pno_gpr(rex & PNO_REX_R, reg2);
+                out->opd_kind[1] = PNO_OPD_MEM;
+            }
+            return PNO_SIMPLE_2;
+        }
+    }
+    return 0;
+}
+
+/* Route disjoint opcode families before reading their ModRM or immediates. */
+static inline __attribute__((always_inline)) int pno_parse_0f(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    pno_form_t *PNO_RESTRICT form, const pno_pfx_t *PNO_RESTRICT pfx, pno_cc_t *PNO_RESTRICT cc) {
+    if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 2)
+        return 0;
+    uint8_t opcode2 = p[1];
+    switch (opcode2 >> 4) {
+    case 0:
+        if (opcode2 == PNO_OPCODE_SYSCALL) {
+            *form = PNO_FORM_SYSCALL;
+            tx->cur = p + 2;
+            return PNO_SIMPLE_0;
+        }
+        return 0;
+    case 1:
+        if (opcode2 == PNO_OPCODE_NOP_RM)
+            return pno_parse_0f_nop(tx, start_ip, dst_ptr, is_probe, p, pfx, form);
+        if (opcode2 == 0x10 || opcode2 == 0x11)
+            return pno_parse_0f_moves(tx, mode, start_ip, dst_ptr, is_probe, p, pfx, opcode2, form);
+        return 0;
+    case 2:
+        if (opcode2 == 0x28 || opcode2 == 0x29)
+            return pno_parse_0f_moves(tx, mode, start_ip, dst_ptr, is_probe, p, pfx, opcode2, form);
+        return 0;
+    case 4:
+        return pno_parse_0f_rm_reg(tx, mode, start_ip, dst_ptr, is_probe, p, pfx, opcode2, form, cc);
+    case 8:
+        return pno_parse_0f_rel32(tx, mode, start_ip, dst_ptr, is_probe, p, opcode2, form, cc);
+    case 9:
+        return pno_parse_0f_setcc(tx, mode, start_ip, dst_ptr, is_probe, p, pfx, opcode2, form, cc);
+    case 10:
+        if (opcode2 == 0xAF)
+            return pno_parse_0f_rm_reg(tx, mode, start_ip, dst_ptr, is_probe, p, pfx, opcode2, form, cc);
+        return 0;
+    case 11:
+        if (opcode2 == 0xBC || opcode2 == 0xBD)
+            return pno_parse_0f_rm_reg(tx, mode, start_ip, dst_ptr, is_probe, p, pfx, opcode2, form, cc);
+        if (opcode2 == PNO_OPCODE_MOVZX_RM8 || opcode2 == PNO_OPCODE_MOVZX_RM16
+            || opcode2 == PNO_OPCODE_MOVSX_RM8 || opcode2 == PNO_OPCODE_MOVSX_RM16)
+            return pno_parse_0f_extend(tx, mode, start_ip, dst_ptr, is_probe, p, pfx, opcode2, form);
+        return 0;
+    default:
+        return 0;
+    }
+}
+
+static inline __attribute__((always_inline)) int pno_parse_rm_reg(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, uint8_t dispatch,
+    const pno_opcode_entry_t *PNO_RESTRICT entry, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    uint8_t reg_width;
+    int reg_first;
+    uint8_t modrm, mod, reg, rm;
+    if ((size_t)(tx->end - p) < 2)
+        return 0;
+    reg_first = (dispatch == 2);
+    reg_width = (entry->kind == PNO_ENC_RM8_R8 || entry->kind == PNO_ENC_R8_RM8)
+        ? 8 : pno_operand_width(mode, pfx);
+    (*form) = (reg_width == 8) ? entry->form
+         : pno_select_width_form(entry, PNO_FORM_INVALID, reg_width);
+    if ((*form) == PNO_FORM_INVALID)
+        return 0;
+
+    modrm = p[1];
+    mod = (uint8_t)(modrm >> 6);
+    reg = (uint8_t)((modrm >> 3) & 7);
+    rm = (uint8_t)(modrm & 7);
+    tx->cur = p + 2;
+
+    if (mod == 3) {
+        if (!is_probe) {
+            pno_reg_t rm_reg = (reg_width == 8) ? pno_reg8(pfx, rm, rex & PNO_REX_B)
+                                                : pno_gpr(rex & PNO_REX_B, rm);
+            pno_reg_t reg_reg = (reg_width == 8) ? pno_reg8(pfx, reg, rex & PNO_REX_R)
+                                                 : pno_gpr(rex & PNO_REX_R, reg);
+            out->opd_kind[0] = PNO_OPD_REG;
+            out->opd_kind[1] = PNO_OPD_REG;
+            out->reg[0] = reg_first ? reg_reg : rm_reg;
+            out->reg[1] = reg_first ? rm_reg : reg_reg;
+        }
+        return PNO_SIMPLE_2;
+    } else {
+        if (is_probe) {
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
+            if (rc)
+                return rc;
+        } else {
+            pno_reg_t reg_reg;
+            uint8_t addr_width = pno_address_width(mode, pfx);
+            int rc = pno_modrm_mem(tx, pfx, mode, mod, rm, addr_width, out);
+            if (rc)
+                return rc;
+            pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
+            reg_reg = (reg_width == 8) ? pno_reg8(pfx, reg, rex & PNO_REX_R)
+                                       : pno_gpr(rex & PNO_REX_R, reg);
+            out->opd_kind[reg_first ? 0 : 1] = PNO_OPD_REG;
+            out->reg[reg_first ? 0 : 1] = reg_reg;
+            out->opd_kind[reg_first ? 1 : 0] = PNO_OPD_MEM;
+        }
+        return PNO_SIMPLE_2;
+    }
+}
+
+static inline __attribute__((always_inline)) int pno_parse_stack_reg(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, void *PNO_RESTRICT dst_ptr,
+    const bool is_probe, const uint8_t *PNO_RESTRICT p, uint8_t opcode,
+    const pno_pfx_t *PNO_RESTRICT pfx, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    /* Push r64 or Pop r64 - ~8% frequency */
+    if (mode != PNO_DEC_MODE_64)
+        return 0;
+    (*form) = (opcode < PNO_OPCODE_POP_R64_BASE) ? PNO_FORM_PUSH_R64 : PNO_FORM_POP_R64;
+    tx->cur = p + 1;
+    if (!is_probe) {
+        out->opd_kind[0] = PNO_OPD_REG;
+        out->reg[0] = pno_gpr(rex & PNO_REX_B, (uint8_t)(opcode & 7));
+    }
+    return PNO_SIMPLE_1;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_rel8(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p, uint8_t opcode,
+    uint8_t dispatch, pno_form_t *PNO_RESTRICT form, pno_cc_t *PNO_RESTRICT cc) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    /* Jcc rel8 or Jmp rel8 - ~10% frequency */
+    (*cc) = (dispatch == 5) ? (pno_cc_t)(opcode - PNO_OPCODE_JCC_REL8_BASE) : PNO_CC_NONE;
+    (*form) = (dispatch == 5) ? PNO_FORM_JCC_REL8 : PNO_FORM_JMP_REL8;
+    if ((size_t)(tx->end - p) < 2)
+        return 0;
+    tx->cur = p + 2;
+    if (!is_probe) {
+        int8_t disp = (int8_t)p[1];
+        out->opd_kind[0] = PNO_OPD_REL;
+        out->imm = pno_wrap_ip(start_ip + (uint8_t)(tx->cur - tx->start) + (uint64_t)(int64_t)disp, mode);
+    }
+    return PNO_SIMPLE_1;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_group1_simm8(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    /* Group 1: rm, imm8s - ~6% frequency */
+    uint8_t modrm, mod, digit, rm, op_width;
+    const pno_opcode_entry_t *g;
+    if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 3)
+        return 0;
+    modrm = p[1];
+    mod = (uint8_t)(modrm >> 6);
+    digit = (uint8_t)((modrm >> 3) & 7);
+    rm = (uint8_t)(modrm & 7);
+    g = &pno_grp1_imm8s[digit];
+    op_width = (rex & PNO_REX_W) ? 64 : 32;
+    (*form) = (op_width == 64) ? g->form_w : g->form;
+
+    if (mod == 3) {
+        if (!is_probe) {
+            int8_t imm8 = (int8_t)p[2];
+            out->opd_kind[0] = PNO_OPD_REG;
+            out->reg[0] = pno_gpr(rex & PNO_REX_B, rm);
+            out->opd_kind[1] = PNO_OPD_IMM;
+            out->imm = pno_imm_normalize((uint64_t)(int64_t)imm8, op_width);
+        }
+        tx->cur = p + 3;
+        return PNO_SIMPLE_2;
+    } else {
+        tx->cur = p + 2;
+        if (is_probe) {
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
+            if (rc)
+                return rc;
+            if (tx->cur == tx->end)
+                return 0;
+            tx->cur++;
+        } else {
+            uint8_t addr_width = pno_address_width(mode, pfx);
+            int rc = pno_modrm_mem_tail(tx, pfx, mode, mod, rm, addr_width, 1, out);
+            if (rc)
+                return rc;
+            int8_t imm8 = (int8_t)*tx->cur++;
+            pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
+            out->opd_kind[0] = PNO_OPD_MEM;
+            out->opd_kind[1] = PNO_OPD_IMM;
+            out->imm = pno_imm_normalize((uint64_t)(int64_t)imm8, op_width);
+        }
+        return PNO_SIMPLE_2;
+    }
+}
+
+static inline __attribute__((always_inline)) int pno_parse_reg_imm(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, void *PNO_RESTRICT dst_ptr,
+    const bool is_probe, const uint8_t *PNO_RESTRICT p, uint8_t opcode,
+    const pno_pfx_t *PNO_RESTRICT pfx, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    /* Mov r, imm - ~5% frequency */
+    size_t imm_sz;
+    if (mode != PNO_DEC_MODE_64)
+        return 0;
+    if (rex & PNO_REX_W) {
+        imm_sz = 8;
+        if ((size_t)(tx->end - p) < 1 + imm_sz)
+            return 0;
+        (*form) = PNO_FORM_MOV_R64_IMM64;
+        if (!is_probe) {
+            uint64_t val;
+            memcpy(&val, p + 1, sizeof(val));
+            out->imm = val;
+        }
+    } else {
+        imm_sz = 4;
+        if ((size_t)(tx->end - p) < 1 + imm_sz)
+            return 0;
+        (*form) = PNO_FORM_MOV_R32_IMM32;
+        if (!is_probe) {
+            uint32_t val;
+            memcpy(&val, p + 1, sizeof(val));
+            out->imm = val;
+        }
+    }
+    tx->cur = p + 1 + imm_sz;
+    if (!is_probe) {
+        out->opd_kind[0] = PNO_OPD_REG;
+        out->reg[0] = pno_gpr(
+            rex & PNO_REX_B, (uint8_t)(opcode - PNO_OPCODE_MOV_R32_IMM32_BASE));
+        out->opd_kind[1] = PNO_OPD_IMM;
+    }
+    return PNO_SIMPLE_2;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_rm_imm32(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, uint8_t dispatch, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    /* Mov/Grp1 rm, imm32 - ~4% frequency */
+    uint8_t modrm, mod, digit, rm, op_width;
+    if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 6)
+        return 0; /* at least opcode + modrm + imm32 */
+    modrm = p[1];
+    mod = (uint8_t)(modrm >> 6);
+    digit = (uint8_t)((modrm >> 3) & 7);
+    rm = (uint8_t)(modrm & 7);
+    op_width = (rex & PNO_REX_W) ? 64 : 32;
+
+    if (dispatch == 12) {
+        if (digit != 0)
+            return 0;
+        (*form) = (op_width == 64) ? PNO_FORM_MOV_RM64_IMM32 : PNO_FORM_MOV_RM32_IMM32;
+    } else {
+        const pno_opcode_entry_t *g = &pno_grp1_imm32[digit];
+        (*form) = (op_width == 64) ? g->form_w : g->form;
+    }
+
+    if (mod == 3) {
+        if (!is_probe) {
+            uint32_t val32;
+            memcpy(&val32, p + 2, sizeof(val32));
+            uint64_t imm = (op_width == 64) ? (uint64_t)(int64_t)(int32_t)val32 : val32;
+            pno_write_gpr_imm(out, rex, rm, imm);
+        }
+        tx->cur = p + 6;
+        return PNO_SIMPLE_2;
+    } else {
+        tx->cur = p + 2;
+        if (is_probe) {
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
+            if (rc)
+                return rc;
+            if ((size_t)(tx->end - tx->cur) < 4)
+                return 0;
+            tx->cur += 4;
+        } else {
+            uint8_t addr_width = pno_address_width(mode, pfx);
+            int rc = pno_modrm_mem_tail(tx, pfx, mode, mod, rm, addr_width, 4, out);
+            if (rc)
+                return rc;
+            uint32_t val32;
+            memcpy(&val32, tx->cur, sizeof(val32));
+            tx->cur += 4;
+            uint64_t imm = (op_width == 64) ? (uint64_t)(int64_t)(int32_t)val32 : val32;
+            pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
+            out->opd_kind[0] = PNO_OPD_MEM;
+            out->opd_kind[1] = PNO_OPD_IMM;
+            out->imm = imm;
+        }
+        return PNO_SIMPLE_2;
+    }
+}
+
+static inline __attribute__((always_inline)) int pno_parse_rel32(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p, uint8_t opcode,
+    pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    /* Call rel32 or Jmp rel32 - ~3% frequency */
+    if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 5)
+        return 0;
+    (*form) = (opcode == PNO_OPCODE_CALL_REL32) ? PNO_FORM_CALL_REL32 : PNO_FORM_JMP_REL32;
+    tx->cur = p + 5;
+    if (!is_probe) {
+        pno_write_rel32(out, p + 1, start_ip, (uint8_t)(tx->cur - tx->start), mode);
+    }
+    return PNO_SIMPLE_1;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_fixed(
+    pno_dec_tx_t *PNO_RESTRICT tx, const uint8_t *PNO_RESTRICT p, uint8_t opcode,
+    const pno_opcode_entry_t *PNO_RESTRICT entry, const pno_pfx_t *PNO_RESTRICT pfx,
+    pno_form_t *PNO_RESTRICT form) {
+    uint8_t rex = pfx->rex;
+    /* NOP / INT3 / RET - ~3% frequency */
+    if (opcode == PNO_OPCODE_NOP && rex)
+        return 0;
+    (*form) = entry->form;
+    tx->cur = p + 1;
+    return PNO_SIMPLE_0;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_lea(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, uint8_t opcode,
+    const pno_opcode_entry_t *PNO_RESTRICT entry, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    uint8_t reg_width;
+    uint8_t modrm, mod, reg, rm;
+    /* LEA r, m - ~2.5% frequency */
+    if ((size_t)(tx->end - p) < 2)
+        return 0;
+    if ((p[1] >> 6) == 3)
+        return 0;
+    reg_width = pno_operand_width(mode, pfx);
+    (*form) = (reg_width == 16) ? pno_map_onebyte_16[opcode]
+         : pno_select_width_form(entry, PNO_FORM_INVALID, reg_width);
+    if ((*form) == PNO_FORM_INVALID)
+        return 0;
+    modrm = p[1];
+    mod = (uint8_t)(modrm >> 6);
+    reg = (uint8_t)((modrm >> 3) & 7);
+    rm = (uint8_t)(modrm & 7);
+    tx->cur = p + 2;
+    if (is_probe) {
+        int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
+        if (rc)
+            return rc;
+    } else {
+        uint8_t addr_width = pno_address_width(mode, pfx);
+        int rc = pno_modrm_mem(tx, pfx, mode, mod, rm, addr_width, out);
+        if (rc)
+            return rc;
+        pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
+        out->opd_kind[0] = PNO_OPD_REG;
+        out->reg[0] = pno_gpr(rex & PNO_REX_R, reg);
+        out->opd_kind[1] = PNO_OPD_MEM;
+    }
+    return PNO_SIMPLE_2;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_group5(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    /* Group 5: INC/DEC/CALL/JMP/PUSH rm (0xFF /digit) - ~2.3% frequency */
+    uint8_t modrm, mod, digit, rm, rm_width;
+    if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 2)
+        return 0;
+    modrm = p[1];
+    mod = (uint8_t)(modrm >> 6);
+    digit = (uint8_t)((modrm >> 3) & 7);
+    rm = (uint8_t)(modrm & 7);
+
+    if (digit == 0 || digit == 1) {
+        rm_width = (rex & PNO_REX_W) ? 64 : 32;
+        if (digit == 0)
+            (*form) = (rm_width == 64) ? PNO_FORM_INC_RM64 : PNO_FORM_INC_RM32;
+        else
+            (*form) = (rm_width == 64) ? PNO_FORM_DEC_RM64 : PNO_FORM_DEC_RM32;
+    } else if (digit == 2) {
+        (*form) = PNO_FORM_CALL_RM64;
+    } else if (digit == 4) {
+        (*form) = PNO_FORM_JMP_RM64;
+    } else if (digit == 6) {
+        (*form) = PNO_FORM_PUSH_RM64;
+    } else {
+        return 0;
+    }
+
+    tx->cur = p + 2;
+    if (mod == 3) {
+        if (!is_probe) {
+            out->opd_kind[0] = PNO_OPD_REG;
+            out->reg[0] = pno_gpr(rex & PNO_REX_B, rm);
+        }
+        return PNO_SIMPLE_1;
+    } else {
+        if (is_probe) {
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
+            if (rc)
+                return rc;
+        } else {
+            uint8_t addr_width = pno_address_width(mode, pfx);
+            int rc = pno_modrm_mem(tx, pfx, mode, mod, rm, addr_width, out);
+            if (rc)
+                return rc;
+            pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
+            out->opd_kind[0] = PNO_OPD_MEM;
+        }
+        return PNO_SIMPLE_1;
+    }
+}
+
+static inline __attribute__((always_inline)) int pno_parse_rm_imm8(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, uint8_t dispatch, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    /* 14: GRP1 rm8, imm8; 15: MOV rm8, imm8 - ~1.9% frequency */
+    uint8_t modrm, mod, digit, rm;
+    if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 3)
+        return 0;
+    modrm = p[1];
+    mod = (uint8_t)(modrm >> 6);
+    digit = (uint8_t)((modrm >> 3) & 7);
+    rm = (uint8_t)(modrm & 7);
+
+    if (dispatch == 15) {
+        if (digit != 0)
+            return 0;
+        (*form) = PNO_FORM_MOV_RM8_IMM8;
+    } else {
+        (*form) = pno_grp1_imm8[digit].form;
+    }
+
+    if (mod == 3) {
+        if (!is_probe) {
+            pno_write_reg8_imm8(out, pfx, rex, rm, p + 2);
+        }
+        tx->cur = p + 3;
+        return PNO_SIMPLE_2;
+    } else {
+        tx->cur = p + 2;
+        if (is_probe) {
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
+            if (rc)
+                return rc;
+            if (tx->cur == tx->end)
+                return 0;
+            tx->cur++;
+        } else {
+            uint8_t addr_width = pno_address_width(mode, pfx);
+            int rc = pno_modrm_mem_tail(tx, pfx, mode, mod, rm, addr_width, 1, out);
+            if (rc)
+                return rc;
+            uint8_t imm8 = *tx->cur++;
+            pno_write_mem_imm8(out, start_ip, (uint8_t)(tx->cur - tx->start), imm8);
+        }
+        return PNO_SIMPLE_2;
+    }
+}
+
+static inline __attribute__((always_inline)) int pno_parse_shift_imm8(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    /* 0xC1: Group 2 rm{32,64}, imm8 - ~0.43% frequency */
+    uint8_t modrm, mod, digit, rm, op_width;
+    if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 3)
+        return 0;
+    modrm = p[1];
+    mod = (uint8_t)(modrm >> 6);
+    digit = (uint8_t)((modrm >> 3) & 7);
+    rm = (uint8_t)(modrm & 7);
+    op_width = (rex & PNO_REX_W) ? 64 : 32;
+    (*form) = pno_group2_form(digit, 2, op_width);
+    if ((*form) == PNO_FORM_INVALID)
+        return 0;
+
+    if (mod == 3) {
+        if (!is_probe) {
+            uint8_t imm8 = p[2];
+            out->opd_kind[0] = PNO_OPD_REG;
+            out->reg[0] = pno_gpr(rex & PNO_REX_B, rm);
+            out->opd_kind[1] = PNO_OPD_IMM;
+            out->imm = imm8;
+        }
+        tx->cur = p + 3;
+        return PNO_SIMPLE_2;
+    } else {
+        tx->cur = p + 2;
+        if (is_probe) {
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
+            if (rc)
+                return rc;
+            if (tx->cur == tx->end)
+                return 0;
+            tx->cur++;
+        } else {
+            uint8_t addr_width = pno_address_width(mode, pfx);
+            int rc = pno_modrm_mem_tail(tx, pfx, mode, mod, rm, addr_width, 1, out);
+            if (rc)
+                return rc;
+            uint8_t imm8 = *tx->cur++;
+            pno_write_mem_imm8(out, start_ip, (uint8_t)(tx->cur - tx->start), imm8);
+        }
+        return PNO_SIMPLE_2;
+    }
+}
+
+static inline __attribute__((always_inline)) int pno_parse_acc_imm8(
+    pno_dec_tx_t *PNO_RESTRICT tx, void *PNO_RESTRICT dst_ptr, const bool is_probe,
+    const uint8_t *PNO_RESTRICT p, const pno_opcode_entry_t *PNO_RESTRICT entry,
+    pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    /* IMM8_ACC: AL, imm8 (0x04, 0x0C, 0x14, 0x1C, 0x24, 0x2C, 0x34, 0x3C, 0xA8) - ~0.4% frequency */
+    if ((size_t)(tx->end - p) < 2)
+        return 0;
+    (*form) = entry->form;
+    tx->cur = p + 2;
+    if (!is_probe) {
+        out->opd_kind[0] = PNO_OPD_REG;
+        out->reg[0] = PNO_REG_AL;
+        out->opd_kind[1] = PNO_OPD_IMM;
+        out->imm = p[1];
+    }
+    return PNO_SIMPLE_2;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_acc_imm32(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, void *PNO_RESTRICT dst_ptr,
+    const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_opcode_entry_t *PNO_RESTRICT entry, const pno_pfx_t *PNO_RESTRICT pfx,
+    pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    /* IMM32_ACC: EAX/RAX, imm32 - ~0.3% frequency */
+    if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 5)
+        return 0;
+    (*form) = (rex & PNO_REX_W) ? entry->form_w : entry->form;
+    tx->cur = p + 5;
+    if (!is_probe) {
+        uint32_t val32;
+        memcpy(&val32, p + 1, sizeof(val32));
+        out->opd_kind[0] = PNO_OPD_REG;
+        out->reg[0] = PNO_REG_RAX;
+        out->opd_kind[1] = PNO_OPD_IMM;
+        out->imm = (rex & PNO_REX_W) ? (uint64_t)(int64_t)(int32_t)val32 : val32;
+    }
+    return PNO_SIMPLE_2;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_group3(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, uint8_t dispatch, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    /* 18: TEST/GRP3 rm{32,64}; 19: TEST/GRP3 rm8 - ~1.5% frequency */
+    uint8_t modrm, mod, digit, rm, op_width;
+    if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 2)
+        return 0;
+    modrm = p[1];
+    mod = (uint8_t)(modrm >> 6);
+    digit = (uint8_t)((modrm >> 3) & 7);
+    rm = (uint8_t)(modrm & 7);
+    op_width = (dispatch == 19) ? 8 : ((rex & PNO_REX_W) ? 64 : 32);
+
+    if (digit <= 1) {
+        if (dispatch == 19) {
+            (*form) = PNO_FORM_TEST_RM8_IMM8;
+            if (mod == 3) {
+                if ((size_t)(tx->end - p) < 3)
+                    return 0;
+                if (!is_probe) {
+                    pno_write_reg8_imm8(out, pfx, rex, rm, p + 2);
+                }
+                tx->cur = p + 3;
+                return PNO_SIMPLE_2;
+            } else {
+                tx->cur = p + 2;
+                if (is_probe) {
+                    int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
+                    if (rc)
+                        return rc;
+                    if (tx->cur == tx->end)
+                        return 0;
+                    tx->cur++;
+                } else {
+                    uint8_t addr_width = pno_address_width(mode, pfx);
+                    int rc = pno_modrm_mem_tail(tx, pfx, mode, mod, rm, addr_width, 1, out);
+                    if (rc)
+                        return rc;
+                    uint8_t imm8 = *tx->cur++;
+                    pno_write_mem_imm8(out, start_ip, (uint8_t)(tx->cur - tx->start), imm8);
+                }
+                return PNO_SIMPLE_2;
+            }
+        } else {
+            (*form) = (op_width == 64) ? PNO_FORM_TEST_RM64_IMM32 : PNO_FORM_TEST_RM32_IMM32;
+            if (mod == 3) {
+                if ((size_t)(tx->end - p) < 6)
+                    return 0;
+                if (!is_probe) {
+                    uint32_t val32;
+                    memcpy(&val32, p + 2, sizeof(val32));
+                    uint64_t imm = (op_width == 64) ? (uint64_t)(int64_t)(int32_t)val32 : val32;
+                    pno_write_gpr_imm(out, rex, rm, imm);
+                }
+                tx->cur = p + 6;
+                return PNO_SIMPLE_2;
+            } else {
+                tx->cur = p + 2;
+                if (is_probe) {
+                    int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
+                    if (rc)
+                        return rc;
+                    if ((size_t)(tx->end - tx->cur) < 4)
+                        return 0;
+                    tx->cur += 4;
+                } else {
+                    uint8_t addr_width = pno_address_width(mode, pfx);
+                    int rc = pno_modrm_mem_tail(tx, pfx, mode, mod, rm, addr_width, 4, out);
+                    if (rc)
+                        return rc;
+                    uint32_t val32;
+                    memcpy(&val32, tx->cur, sizeof(val32));
+                    tx->cur += 4;
+                    uint64_t imm = (op_width == 64) ? (uint64_t)(int64_t)(int32_t)val32 : val32;
+                    pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
+                    out->opd_kind[0] = PNO_OPD_MEM;
+                    out->opd_kind[1] = PNO_OPD_IMM;
+                    out->imm = imm;
+                }
+                return PNO_SIMPLE_2;
+            }
+        }
+    } else {
+        (*form) = pno_group3_form(digit, op_width);
+        if ((*form) == PNO_FORM_INVALID)
+            return 0;
+        tx->cur = p + 2;
+        if (mod == 3) {
+            if (!is_probe) {
+                out->opd_kind[0] = PNO_OPD_REG;
+                out->reg[0] = (op_width == 8)
+                    ? pno_reg8(pfx, rm, rex & PNO_REX_B)
+                    : pno_gpr(rex & PNO_REX_B, rm);
+            }
+            return PNO_SIMPLE_1;
+        } else {
+            if (is_probe) {
+                int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
+                if (rc)
+                    return rc;
+            } else {
+                uint8_t addr_width = pno_address_width(mode, pfx);
+                int rc = pno_modrm_mem(tx, pfx, mode, mod, rm, addr_width, out);
+                if (rc)
+                    return rc;
+                pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
+                out->opd_kind[0] = PNO_OPD_MEM;
+            }
+            return PNO_SIMPLE_1;
+        }
+    }
+}
+
+static inline __attribute__((always_inline)) int pno_parse_leave(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, const uint8_t *PNO_RESTRICT p,
+    pno_form_t *PNO_RESTRICT form) {
+    /* LEAVE: 64-bit mode only in simple path - ~0.9% frequency */
+    if (mode != PNO_DEC_MODE_64)
+        return 0;
+    (*form) = PNO_FORM_LEAVE64;
+    tx->cur = p + 1;
+    return PNO_SIMPLE_0;
+}
+
+static inline __attribute__((always_inline)) int pno_parse_movsxd(
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const uint8_t *PNO_RESTRICT p,
+    const pno_pfx_t *PNO_RESTRICT pfx, pno_form_t *PNO_RESTRICT form) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    uint8_t rex = pfx->rex;
+    /* MOVSXD r, rm32 - ~0.7% frequency */
+    uint8_t modrm, mod, reg, rm;
+    if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 2)
+        return 0;
+    modrm = p[1];
+    mod = (uint8_t)(modrm >> 6);
+    reg = (uint8_t)((modrm >> 3) & 7);
+    rm = (uint8_t)(modrm & 7);
+    (*form) = (rex & PNO_REX_W) ? PNO_FORM_MOVSXD_R64_RM32 : PNO_FORM_MOVSXD_R32_RM32;
+    tx->cur = p + 2;
+    if (mod == 3) {
+        if (!is_probe)
+            pno_write_extend_regs(out, pfx, rex, reg, rm, 32);
+        return PNO_SIMPLE_2;
+    } else {
+        if (is_probe) {
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
+            if (rc)
+                return rc;
+        } else {
+            uint8_t addr_width = pno_address_width(mode, pfx);
+            int rc = pno_modrm_mem(tx, pfx, mode, mod, rm, addr_width, out);
+            if (rc)
+                return rc;
+            pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
+            out->opd_kind[0] = PNO_OPD_REG;
+            out->reg[0] = pno_gpr(rex & PNO_REX_R, reg);
+            out->opd_kind[1] = PNO_OPD_MEM;
+        }
+        return PNO_SIMPLE_2;
+    }
+}
+
+/* Compile-time eligibility only, never a per-instruction dispatch value.
+ * Specialized policies require the public nonempty/mode checks and the
+ * selected first-byte family; REX+0F also owns the bounded second-byte check.
+ * Probe and legacy use ANY. */
+typedef enum {
+    PNO_CORE_ANY, PNO_CORE_DIRECT64,
+    PNO_CORE_F3_64, PNO_CORE_C5_64, PNO_CORE_ADDR64, PNO_CORE_CS64,
+    PNO_CORE_FS64, PNO_CORE_MAP0F64, PNO_CORE_REX0F64
+} pno_core_policy_t;
+
 /*
- * Fused path for the dominant instruction shapes: no legacy prefix or a single
- * REX byte, one-byte opcode map, and one of the forms pno_simple_tab marks
- * eligible (rm/r operand pair, or a fixed single-byte instruction).
+ * Entry routing for checked prefix/map and scalar-shape parsers. Families own
+ * eligibility and input reads; only the shared success tail clears unused
+ * operands and publishes the common header.
  *
  * Returning 0 means "not eligible" and the caller runs the general path
  * unchanged; returning a negative classified error means the instruction was
@@ -562,1201 +1943,256 @@ static int pno_probe_f3_0f64(pno_dec_tx_t *tx, uint64_t ip,
  * pno_fixup_ip_rel for IP-relative displacements. Eligibility and operand
  * order come from pno_simple_tab, generated from the same rows as the opcode
  * tables.
+ * Address parsing must stay fused across family calls; intentional noinline
+ * fallback helpers remain separate.
  */
-static inline __attribute__((always_inline)) int pno_decode_core(
+static inline __attribute__((always_inline, flatten)) int pno_decode_core(
     pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
-    void *PNO_RESTRICT dst_ptr, const bool is_probe) {
-    pno_ins_t *PNO_RESTRICT out = (pno_ins_t *)dst_ptr;
-    pno_view_t *PNO_RESTRICT view = (pno_view_t *)dst_ptr;
+    void *PNO_RESTRICT dst_ptr, const bool is_probe, const pno_core_policy_t policy) {
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
+    pno_view_t *view = (pno_view_t *)dst_ptr;
     const uint8_t *start = tx->start;
     const uint8_t *p = tx->cur;
     const pno_opcode_entry_t *entry;
-    pno_pfx_t pfx = { .seg = PNO_REG_NONE };
+    pno_reg_t seg = PNO_REG_NONE;
     uint8_t rex = 0;
-    uint8_t opcode, dispatch, modrm, mod, reg, rm;
-    uint8_t reg_width;
-    int reg_first; /* 1 when the register operand is opd[0] */
+    uint8_t opcode, dispatch;
     pno_form_t form;
     pno_cc_t cc = PNO_CC_NONE;
+    int finish;
 
-    if (p == tx->end)
+    if (policy == PNO_CORE_ANY && p == tx->end)
         return 0;
+    switch (policy) {
+    case PNO_CORE_F3_64: goto decode_f3;
+    case PNO_CORE_C5_64: goto decode_c5;
+    case PNO_CORE_ADDR64: goto decode_addr;
+    case PNO_CORE_CS64: goto decode_opsize;
+    case PNO_CORE_FS64: goto decode_fs;
+    case PNO_CORE_MAP0F64: goto decode_0f;
+    case PNO_CORE_REX0F64: goto decode_rex;
+    default: break;
+    }
 
     /* A bare NOP needs no prefix probes or operand parsing. */
-    if (*p == PNO_OPCODE_NOP) {
+    if ((policy == PNO_CORE_ANY || policy == PNO_CORE_DIRECT64) && *p == PNO_OPCODE_NOP) {
         form = pno_map_onebyte[PNO_OPCODE_NOP].form;
         tx->cur = p + 1;
         goto commit_0;
     }
 
     /* CET ENDBR64: f3 0f 1e fa; MOVDQU: f3 [rex] 0f 6f/7f */
-    if (*p == 0xF3) {
-        if (mode == PNO_DEC_MODE_64 && (size_t)(tx->end - p) >= 4) {
-            if (p[1] == 0x0F && p[2] == 0x1E && p[3] == 0xFA) {
-                form = PNO_FORM_ENDBR64;
-                tx->cur = p + 4;
-                goto commit_0;
-            }
-            const uint8_t *sp = p + 1;
-            uint8_t s_rex = 0;
-            if (*sp >= PNO_PFX_REX_FIRST && *sp <= PNO_PFX_REX_LAST) {
-                s_rex = *sp++;
-            }
-            if ((size_t)(tx->end - sp) >= 3 && sp[0] == 0x0F) {
-                uint8_t op2 = sp[1];
-                if (op2 == 0x6F || op2 == 0x7F) {
-                    uint8_t modrm2 = sp[2];
-                    uint8_t mod2 = (uint8_t)(modrm2 >> 6);
-                    uint8_t reg2 = (uint8_t)((modrm2 >> 3) & 7);
-                    uint8_t rm2 = (uint8_t)(modrm2 & 7);
-                    int reg_first = (op2 == 0x6F);
-
-                    form = reg_first ? PNO_FORM_VEC_MOVDQU_RV_MV : PNO_FORM_VEC_MOVDQU_MV_RV;
-                    tx->cur = sp + 3;
-                    if (mod2 == 3) {
-                        if (!is_probe) {
-                            uint8_t reg_idx = (uint8_t)(reg2 + ((s_rex & PNO_REX_R) ? 8 : 0));
-                            uint8_t rm_idx = (uint8_t)(rm2 + ((s_rex & PNO_REX_B) ? 8 : 0));
-                            pno_reg_t xmm_reg = (pno_reg_t)(PNO_REG_XMM0 + reg_idx);
-                            pno_reg_t xmm_rm = (pno_reg_t)(PNO_REG_XMM0 + rm_idx);
-                            out->mask = PNO_MASK_NONE;
-                            out->zero = 0;
-                            out->opd_kind[0] = PNO_OPD_REG;
-                            out->opd_kind[1] = PNO_OPD_REG;
-                            out->reg[reg_first ? 0 : 1] = xmm_reg;
-                            out->reg[reg_first ? 1 : 0] = xmm_rm;
-                        }
-                        goto commit_sse_2;
-                    } else {
-                        if (is_probe) {
-                            int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
-                            if (rc)
-                                return rc;
-                        } else {
-                            uint8_t reg_idx = (uint8_t)(reg2 + ((s_rex & PNO_REX_R) ? 8 : 0));
-                            pno_reg_t xmm_reg = (pno_reg_t)(PNO_REG_XMM0 + reg_idx);
-                            pno_pfx_t s_pfx = { .rex = s_rex, .seg = PNO_REG_NONE };
-                            int rc = pno_modrm_mem(tx, &s_pfx, mode, mod2, rm2, 64, out);
-                            if (rc)
-                                return rc;
-                            pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - start));
-                            out->mask = PNO_MASK_NONE;
-                            out->zero = 0;
-                            out->opd_kind[reg_first ? 0 : 1] = PNO_OPD_REG;
-                            out->reg[reg_first ? 0 : 1] = xmm_reg;
-                            out->opd_kind[reg_first ? 1 : 0] = PNO_OPD_MEM;
-                        }
-                        goto commit_sse_2;
-                    }
-                }
-                tx->cur = sp + 2;
-                if (is_probe)
-                    return pno_probe_f3_0f64(tx, start_ip, view, s_rex, op2);
-                return pno_decode_f3_0f64(tx, start_ip, out, s_rex, op2);
-            }
-        }
-        return 0;
+    if (policy != PNO_CORE_DIRECT64 && *p == 0xF3) {
+decode_f3:
+        finish = pno_parse_f3(tx, mode, start_ip, dst_ptr, is_probe, p, &form);
+        if (finish >= PNO_SIMPLE_COMMITTED)
+            return finish - PNO_SIMPLE_COMMITTED;
+        if (finish == PNO_SIMPLE_0)
+            goto commit_0;
+        if (finish == PNO_SIMPLE_SSE2)
+            goto commit_sse_2;
+        return finish;
     }
 
     /* VZEROALL: c5 fc 77 */
-    if (__builtin_expect(*p == 0xC5, 0)) {
-        if (mode == PNO_DEC_MODE_64 && (size_t)(tx->end - p) >= 3 && p[1] == 0xFC && p[2] == 0x77) {
-            form = PNO_FORM_VEC_VZEROALL;
-            tx->cur = p + 3;
+    if (policy != PNO_CORE_DIRECT64 && __builtin_expect(*p == 0xC5, 0)) {
+decode_c5:
+        finish = pno_parse_vzero(tx, mode, p, &form);
+        if (finish == PNO_SIMPLE_VZERO)
             goto commit_vzero;
-        }
-        return 0;
+        return finish;
     }
 
     /* 67 E8: CALL rel32 with address-size override in 64-bit mode (common in libc) */
-    if (__builtin_expect(*p == 0x67, 0)) {
-        if (mode == PNO_DEC_MODE_64 && (size_t)(tx->end - p) >= 6 && p[1] == 0xE8) {
-            form = PNO_FORM_CALL_REL32;
-            tx->cur = p + 6;
-            if (!is_probe) {
-                int32_t disp;
-                memcpy(&disp, p + 2, sizeof(disp));
-                out->opd_kind[0] = PNO_OPD_REL;
-                out->imm = pno_wrap_ip(start_ip + (uint8_t)(tx->cur - start) + (uint64_t)(int64_t)disp, mode);
-            }
+    if (policy != PNO_CORE_DIRECT64 && __builtin_expect(*p == 0x67, 0)) {
+decode_addr:
+        finish = pno_parse_addr_call(tx, mode, start_ip, dst_ptr, is_probe, p, &form);
+        if (finish == PNO_SIMPLE_1)
             goto commit_1;
-        }
-        return 0;
+        return finish;
     }
 
-    if (*p == 0x66 || (mode == PNO_DEC_MODE_64 && *p == 0x2E)) {
-        /* The entry test already identified the first prefix. Consume it
-         * once, then scan only additional operand/CS prefixes. */
-        if ((size_t)(p - tx->start) >= PNO_MAX_INSN_LEN)
-            return PNO_DEC_TOO_LONG;
-        const uint8_t *cur_p = p + 1;
-        uint8_t has_66 = *p == 0x66;
-        pno_reg_t seg = has_66 ? PNO_REG_NONE : PNO_REG_CS;
-        while (cur_p < tx->end && (*cur_p == 0x66 || *cur_p == 0x2E)) {
-            if ((size_t)(cur_p - tx->start) >= PNO_MAX_INSN_LEN)
-                return PNO_DEC_TOO_LONG;
-            if (*cur_p == 0x66)
-                has_66 = 1;
-            if (*cur_p == 0x2E)
-                seg = PNO_REG_CS;
-            cur_p++;
-        }
-        if ((size_t)(cur_p - tx->start) >= PNO_MAX_INSN_LEN)
-            return PNO_DEC_TOO_LONG;
-        if (has_66 && cur_p < tx->end && *cur_p == 0x90) {
-            form = PNO_FORM_NOP;
-            tx->cur = cur_p + 1;
+    if (((policy == PNO_CORE_ANY || policy == PNO_CORE_DIRECT64) && *p == 0x66)
+        || (policy != PNO_CORE_DIRECT64 && mode == PNO_DEC_MODE_64 && *p == 0x2E)) {
+decode_opsize:
+        finish = pno_parse_opsize(tx, mode, start_ip, dst_ptr, is_probe, p, &form);
+        if (finish == PNO_SIMPLE_0)
             goto commit_0;
-        }
-        if (mode == PNO_DEC_MODE_64 && has_66 && (size_t)(tx->end - cur_p) >= 3
-            && cur_p[0] == 0x0F && cur_p[1] == 0x1F) {
-            uint8_t modrm2 = cur_p[2];
-            uint8_t digit2 = (uint8_t)((modrm2 >> 3) & 7);
-            if (digit2 == 0) {
-                uint8_t mod2 = (uint8_t)(modrm2 >> 6);
-                uint8_t rm2 = (uint8_t)(modrm2 & 7);
-                tx->cur = cur_p + 3;
-                if (mod2 == 3) {
-                    form = PNO_FORM_NOP_RM16;
-                    if (!is_probe) {
-                        out->opd_kind[0] = PNO_OPD_REG;
-                        out->reg[0] = pno_gpr(0, rm2);
-                    }
-                    goto commit_1;
-                } else {
-                    if (is_probe) {
-                        int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
-                        if (rc)
-                            return rc;
-                    } else {
-                        pno_pfx_t nop_pfx = { .seg = seg, .opsz = 1 };
-                        int rc = pno_modrm_mem(tx, &nop_pfx, mode, mod2, rm2, 64, out);
-                        if (rc)
-                            return rc;
-                        pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                        out->opd_kind[0] = PNO_OPD_MEM;
-                    }
-                    form = PNO_FORM_NOP_RM16;
-                    goto commit_1;
-                }
-            }
-        }
-        if (mode == PNO_DEC_MODE_64 && has_66) {
-            const uint8_t *sp = cur_p;
-            uint8_t s_rex = 0;
-            if (sp < tx->end && *sp >= PNO_PFX_REX_FIRST && *sp <= PNO_PFX_REX_LAST) {
-                s_rex = *sp++;
-            }
-            if ((size_t)(tx->end - sp) >= 3 && sp[0] == 0x0F) {
-                uint8_t op2 = sp[1];
-                uint8_t modrm2 = sp[2];
-                uint8_t mod2 = (uint8_t)(modrm2 >> 6);
-                uint8_t reg2 = (uint8_t)((modrm2 >> 3) & 7);
-                uint8_t rm2 = (uint8_t)(modrm2 & 7);
-
-                if (op2 == 0xD7 && mod2 == 3) {
-                    /* PMOVMSKB rg, rv */
-                    form = PNO_FORM_VEC_PMOVMSKB_RG_RV;
-                    tx->cur = sp + 3;
-                    if (!is_probe) {
-                        uint8_t reg_idx = (uint8_t)(reg2 + ((s_rex & PNO_REX_R) ? 8 : 0));
-                        uint8_t rm_idx = (uint8_t)(rm2 + ((s_rex & PNO_REX_B) ? 8 : 0));
-                        out->mask = PNO_MASK_NONE;
-                        out->zero = 0;
-                        out->opd_kind[0] = PNO_OPD_REG;
-                        out->reg[0] = pno_gpr(0, reg_idx);
-                        out->opd_kind[1] = PNO_OPD_REG;
-                        out->reg[1] = (pno_reg_t)(PNO_REG_XMM0 + rm_idx);
-                    }
-                    goto commit_sse_2;
-                }
-                if ((op2 == 0x6E || op2 == 0x7E) && mod2 == 3) {
-                    /* MOVD/MOVQ xmm<->r32/r64; REX.W promotes to 64-bit. */
-                    int w64 = (s_rex & PNO_REX_W) != 0;
-                    int xmm_first = (op2 == 0x6E);
-                    form = w64
-                        ? (xmm_first ? PNO_FORM_VEC_MOVQ_RV_MG : PNO_FORM_VEC_MOVQ_MG_RV)
-                        : (xmm_first ? PNO_FORM_VEC_MOVD_RV_MG : PNO_FORM_VEC_MOVD_MG_RV);
-                    tx->cur = sp + 3;
-                    if (!is_probe) {
-                        /* Both opcodes: XMM from ModRM.reg, GPR from ModRM.rm;
-                         * only the operand order differs. */
-                        out->mask = PNO_MASK_NONE;
-                        out->zero = 0;
-                        out->opd_kind[0] = PNO_OPD_REG;
-                        out->opd_kind[1] = PNO_OPD_REG;
-                        out->reg[xmm_first ? 0 : 1] = (pno_reg_t)(PNO_REG_XMM0 + reg2
-                                + ((s_rex & PNO_REX_R) ? 8 : 0));
-                        out->reg[xmm_first ? 1 : 0] = pno_gpr(s_rex & PNO_REX_B, rm2);
-                    }
-                    goto commit_sse_2;
-                }
-                if (op2 == 0x70 && mod2 == 3) {
-                    /* PSHUFD xmm, xmm, imm8 */
-                    if ((size_t)(tx->end - sp) >= 4) {
-                        form = PNO_FORM_VEC_PSHUFD_RV_MV_II;
-                        tx->cur = sp + 4;
-                        if (!is_probe) {
-                            /* The shared success header supplies mask and zero. */
-                            out->opd_kind[0] = PNO_OPD_REG;
-                            out->reg[0] = (pno_reg_t)(PNO_REG_XMM0 + reg2
-                                + ((s_rex & PNO_REX_R) ? 8 : 0));
-                            out->opd_kind[1] = PNO_OPD_REG;
-                            out->reg[1] = (pno_reg_t)(PNO_REG_XMM0 + rm2
-                                + ((s_rex & PNO_REX_B) ? 8 : 0));
-                            out->opd_kind[2] = PNO_OPD_IMM;
-                            out->imm = sp[3];
-                        }
-                        goto commit_sse_3;
-                    }
-                    return PNO_DEC_TRUNCATED;
-                }
-
-                uint16_t sse_ent = pno_fast_sse2_tab[op2];
-                if (sse_ent) {
-                    form = (pno_form_t)(sse_ent & 0x7FFF);
-                    int reg_first = (sse_ent >> 15);
-                    tx->cur = sp + 3;
-                    if (mod2 == 3) {
-                        if (!is_probe) {
-                            uint8_t reg_idx = (uint8_t)(reg2 + ((s_rex & PNO_REX_R) ? 8 : 0));
-                            uint8_t rm_idx = (uint8_t)(rm2 + ((s_rex & PNO_REX_B) ? 8 : 0));
-                            pno_reg_t xmm_reg = (pno_reg_t)(PNO_REG_XMM0 + reg_idx);
-                            pno_reg_t xmm_rm = (pno_reg_t)(PNO_REG_XMM0 + rm_idx);
-                            out->mask = PNO_MASK_NONE;
-                            out->zero = 0;
-                            /* Direction selects values, keeping output addresses fixed. */
-                            out->opd_kind[0] = PNO_OPD_REG;
-                            out->opd_kind[1] = PNO_OPD_REG;
-                            out->reg[0] = reg_first ? xmm_reg : xmm_rm;
-                            out->reg[1] = reg_first ? xmm_rm : xmm_reg;
-                        }
-                        goto commit_sse_2;
-                    } else {
-                        if (is_probe) {
-                            int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
-                            if (rc)
-                                return rc;
-                        } else {
-                            uint8_t reg_idx = (uint8_t)(reg2 + ((s_rex & PNO_REX_R) ? 8 : 0));
-                            pno_reg_t xmm_reg = (pno_reg_t)(PNO_REG_XMM0 + reg_idx);
-                            pno_pfx_t s_pfx = { .rex = s_rex, .seg = seg, .opsz = 1 };
-                            int rc = pno_modrm_mem(tx, &s_pfx, mode, mod2, rm2, 64, out);
-                            if (rc)
-                                return rc;
-                            pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                            out->mask = PNO_MASK_NONE;
-                            out->zero = 0;
-                            out->opd_kind[reg_first ? 0 : 1] = PNO_OPD_REG;
-                            out->reg[reg_first ? 0 : 1] = xmm_reg;
-                            out->opd_kind[reg_first ? 1 : 0] = PNO_OPD_MEM;
-                        }
-                        goto commit_sse_2;
-                    }
-                }
-            }
-        }
-        return 0;
+        if (finish == PNO_SIMPLE_1)
+            goto commit_1;
+        if (finish == PNO_SIMPLE_SSE2)
+            goto commit_sse_2;
+        if (finish == PNO_SIMPLE_SSE3)
+            goto commit_sse_3;
+        return finish;
     }
 
     /* FS segment override prefix (e.g. stack canary / TLS) */
-    if (*p == PNO_PFX_FS) {
-        pfx.seg = PNO_REG_FS;
+    if (policy != PNO_CORE_DIRECT64 && *p == PNO_PFX_FS) {
+decode_fs:
+        seg = PNO_REG_FS;
         p++;
         if (p == tx->end)
             return 0;
     }
 
     if (*p >= PNO_PFX_REX_FIRST && *p <= PNO_PFX_REX_LAST) {
+decode_rex:
         if (mode != PNO_DEC_MODE_64)
             return 0;
         rex = *p++;
-        if (p == tx->end)
+        if (policy != PNO_CORE_REX0F64 && p == tx->end)
             return 0;
-        pfx.rex = rex;
     }
+    if (policy == PNO_CORE_REX0F64)
+        goto decode_0f;
     opcode = *p;
-    if (opcode == PNO_OPCODE_ESCAPE_0F) {
-        if (mode == PNO_DEC_MODE_64 && (size_t)(tx->end - p) >= 2) {
-            uint8_t opcode2 = p[1];
-            if (opcode2 >= 0x80 && opcode2 <= 0x8F && (size_t)(tx->end - p) >= 6) {
-                cc = (pno_cc_t)(opcode2 - 0x80);
-                form = PNO_FORM_JCC_REL32;
-                tx->cur = p + 6;
-                if (!is_probe) {
-                    int32_t disp;
-                    memcpy(&disp, p + 2, sizeof(disp));
-                    out->opd_kind[0] = PNO_OPD_REL;
-                    out->imm = pno_wrap_ip(start_ip + (uint8_t)(tx->cur - tx->start) + (uint64_t)(int64_t)disp, mode);
-                }
-                goto commit_1;
-            }
-            if (opcode2 == PNO_OPCODE_SYSCALL) {
-                form = PNO_FORM_SYSCALL;
-                tx->cur = p + 2;
-                goto commit_0;
-            }
-            if (opcode2 == PNO_OPCODE_NOP_RM) {
-                if ((size_t)(tx->end - p) >= 3) {
-                    uint8_t modrm2 = p[2];
-                    uint8_t digit2 = (uint8_t)((modrm2 >> 3) & 7);
-                    if (digit2 == 0) {
-                        uint8_t mod2 = (uint8_t)(modrm2 >> 6);
-                        uint8_t rm2 = (uint8_t)(modrm2 & 7);
-                        uint8_t op_w = (rex & PNO_REX_W) ? 64 : 32;
-                        form = (op_w == 64) ? PNO_FORM_NOP_RM64 : PNO_FORM_NOP_RM32;
-                        tx->cur = p + 3;
-                        if (mod2 == 3) {
-                            if (!is_probe) {
-                                out->opd_kind[0] = PNO_OPD_REG;
-                                out->reg[0] = pno_gpr(rex & PNO_REX_B, rm2);
-                            }
-                            goto commit_1;
-                        } else {
-                            if (is_probe) {
-                                int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
-                                if (rc)
-                                    return rc;
-                            } else {
-                                int rc = pno_modrm_mem(tx, &pfx, mode, mod2, rm2, 64, out);
-                                if (rc)
-                                    return rc;
-                                pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                                out->opd_kind[0] = PNO_OPD_MEM;
-                            }
-                            goto commit_1;
-                        }
-                    }
-                }
-            }
-            if ((opcode2 >= 0x40 && opcode2 <= 0x4F) || opcode2 == 0xAF || opcode2 == 0xBC || opcode2 == 0xBD) {
-                if ((size_t)(tx->end - p) >= 3) {
-                    uint8_t modrm2 = p[2];
-                    uint8_t mod2 = (uint8_t)(modrm2 >> 6);
-                    uint8_t reg2 = (uint8_t)((modrm2 >> 3) & 7);
-                    uint8_t rm2 = (uint8_t)(modrm2 & 7);
-                    uint8_t op_w = (rex & PNO_REX_W) ? 64 : 32;
-                    if (opcode2 == 0xAF) {
-                        form = (op_w == 64) ? PNO_FORM_IMUL_R64_RM64 : PNO_FORM_IMUL_R32_RM32;
-                    } else if (opcode2 == 0xBC) {
-                        form = (op_w == 64) ? PNO_FORM_BSF_R64_RM64 : PNO_FORM_BSF_R32_RM32;
-                    } else if (opcode2 == 0xBD) {
-                        form = (op_w == 64) ? PNO_FORM_BSR_R64_RM64 : PNO_FORM_BSR_R32_RM32;
-                    } else {
-                        form = (op_w == 64) ? PNO_FORM_CMOV_R64_RM64 : PNO_FORM_CMOV_R32_RM32;
-                        cc = (pno_cc_t)(opcode2 - 0x40);
-                    }
-                    tx->cur = p + 3;
-                    if (mod2 == 3) {
-                        if (!is_probe) {
-                            out->opd_kind[0] = PNO_OPD_REG;
-                            out->reg[0] = pno_gpr(rex & PNO_REX_R, reg2);
-                            out->opd_kind[1] = PNO_OPD_REG;
-                            out->reg[1] = pno_gpr(rex & PNO_REX_B, rm2);
-                        }
-                        goto commit_2;
-                    } else {
-                        if (is_probe) {
-                            int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
-                            if (rc)
-                                return rc;
-                        } else {
-                            int rc = pno_modrm_mem(tx, &pfx, mode, mod2, rm2, 64, out);
-                            if (rc)
-                                return rc;
-                            pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                            out->opd_kind[0] = PNO_OPD_REG;
-                            out->reg[0] = pno_gpr(rex & PNO_REX_R, reg2);
-                            out->opd_kind[1] = PNO_OPD_MEM;
-                        }
-                        goto commit_2;
-                    }
-                }
-            }
-            if (opcode2 == 0x28 || opcode2 == 0x29 || opcode2 == 0x10 || opcode2 == 0x11) {
-                if ((size_t)(tx->end - p) >= 3) {
-                    uint8_t modrm2 = p[2];
-                    uint8_t mod2 = (uint8_t)(modrm2 >> 6);
-                    uint8_t reg2 = (uint8_t)((modrm2 >> 3) & 7);
-                    uint8_t rm2 = (uint8_t)(modrm2 & 7);
-                    int reg_first = (opcode2 == 0x10 || opcode2 == 0x28);
-
-                    if (opcode2 == 0x28) form = PNO_FORM_VEC_MOVAPS_RV_MV;
-                    else if (opcode2 == 0x29) form = PNO_FORM_VEC_MOVAPS_MV_RV;
-                    else if (opcode2 == 0x10) form = PNO_FORM_VEC_MOVUPS_RV_MV;
-                    else form = PNO_FORM_VEC_MOVUPS_MV_RV;
-
-                    tx->cur = p + 3;
-                    if (mod2 == 3) {
-                        if (!is_probe) {
-                            uint8_t reg_idx = (uint8_t)(reg2 + ((rex & PNO_REX_R) ? 8 : 0));
-                            uint8_t rm_idx = (uint8_t)(rm2 + ((rex & PNO_REX_B) ? 8 : 0));
-                            pno_reg_t xmm_reg = (pno_reg_t)(PNO_REG_XMM0 + reg_idx);
-                            pno_reg_t xmm_rm = (pno_reg_t)(PNO_REG_XMM0 + rm_idx);
-                            if (opcode2 == 0x28 || opcode2 == 0x29) {
-                                uint8_t len = (uint8_t)(tx->cur - tx->start);
-                                pno_movaps_reg_result(out, start_ip, len, form,
-                                    reg_first ? xmm_reg : xmm_rm,
-                                    reg_first ? xmm_rm : xmm_reg);
-                                return len;
-                            }
-                            out->mask = PNO_MASK_NONE;
-                            out->zero = 0;
-                            out->opd_kind[0] = PNO_OPD_REG;
-                            out->opd_kind[1] = PNO_OPD_REG;
-                            out->reg[reg_first ? 0 : 1] = xmm_reg;
-                            out->reg[reg_first ? 1 : 0] = xmm_rm;
-                        }
-                        goto commit_sse_2;
-                    } else {
-                        if (is_probe) {
-                            int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
-                            if (rc)
-                                return rc;
-                        } else {
-                            uint8_t reg_idx = (uint8_t)(reg2 + ((rex & PNO_REX_R) ? 8 : 0));
-                            pno_reg_t xmm_reg = (pno_reg_t)(PNO_REG_XMM0 + reg_idx);
-                            int rc = pno_modrm_mem(tx, &pfx, mode, mod2, rm2, 64, out);
-                            if (rc)
-                                return rc;
-                            pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                            if (opcode2 == 0x29) {
-                                uint8_t len = (uint8_t)(tx->cur - tx->start);
-                                pno_movaps_store_result(out, start_ip, len, xmm_reg);
-                                return len;
-                            }
-                            out->mask = PNO_MASK_NONE;
-                            out->zero = 0;
-                            out->opd_kind[reg_first ? 0 : 1] = PNO_OPD_REG;
-                            out->reg[reg_first ? 0 : 1] = xmm_reg;
-                            out->opd_kind[reg_first ? 1 : 0] = PNO_OPD_MEM;
-                        }
-                        goto commit_sse_2;
-                    }
-                }
-            }
-            if (opcode2 >= 0x90 && opcode2 <= 0x9F) {
-                if ((size_t)(tx->end - p) >= 3) {
-                    uint8_t modrm2 = p[2];
-                    uint8_t mod2 = (uint8_t)(modrm2 >> 6);
-                    uint8_t rm2 = (uint8_t)(modrm2 & 7);
-                    form = PNO_FORM_SETCC_RM8;
-                    cc = (pno_cc_t)(opcode2 - 0x90);
-                    tx->cur = p + 3;
-                    if (mod2 == 3) {
-                        if (!is_probe) {
-                            out->opd_kind[0] = PNO_OPD_REG;
-                            out->reg[0] = pno_reg8(&pfx, rm2, rex & PNO_REX_B);
-                        }
-                        goto commit_1;
-                    } else {
-                        if (is_probe) {
-                            int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
-                            if (rc)
-                                return rc;
-                        } else {
-                            int rc = pno_modrm_mem(tx, &pfx, mode, mod2, rm2, 64, out);
-                            if (rc)
-                                return rc;
-                            pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                            out->opd_kind[0] = PNO_OPD_MEM;
-                        }
-                        goto commit_1;
-                    }
-                }
-            }
-            if (opcode2 == PNO_OPCODE_MOVZX_RM8 || opcode2 == PNO_OPCODE_MOVZX_RM16
-                || opcode2 == PNO_OPCODE_MOVSX_RM8 || opcode2 == PNO_OPCODE_MOVSX_RM16) {
-                if ((size_t)(tx->end - p) >= 3) {
-                    uint8_t modrm2 = p[2];
-                    uint8_t mod2 = (uint8_t)(modrm2 >> 6);
-                    uint8_t reg2 = (uint8_t)((modrm2 >> 3) & 7);
-                    uint8_t rm2 = (uint8_t)(modrm2 & 7);
-                    uint8_t src_w = (opcode2 == PNO_OPCODE_MOVZX_RM8 || opcode2 == PNO_OPCODE_MOVSX_RM8) ? 8 : 16;
-                    uint8_t op_w = (rex & PNO_REX_W) ? 64 : 32;
-                    pno_form_t f;
-
-                    if (opcode2 == PNO_OPCODE_MOVZX_RM8)
-                        f = (op_w == 64) ? PNO_FORM_MOVZX_R64_RM8 : PNO_FORM_MOVZX_R32_RM8;
-                    else if (opcode2 == PNO_OPCODE_MOVZX_RM16)
-                        f = (op_w == 64) ? PNO_FORM_MOVZX_R64_RM16 : PNO_FORM_MOVZX_R32_RM16;
-                    else if (opcode2 == PNO_OPCODE_MOVSX_RM8)
-                        f = (op_w == 64) ? PNO_FORM_MOVSX_R64_RM8 : PNO_FORM_MOVSX_R32_RM8;
-                    else
-                        f = (op_w == 64) ? PNO_FORM_MOVSX_R64_RM16 : PNO_FORM_MOVSX_R32_RM16;
-
-                    form = f;
-                    tx->cur = p + 3;
-                    if (mod2 == 3) {
-                        if (!is_probe) {
-                            out->opd_kind[0] = PNO_OPD_REG;
-                            out->reg[0] = pno_gpr(rex & PNO_REX_R, reg2);
-                            out->opd_kind[1] = PNO_OPD_REG;
-                            out->reg[1] = (src_w == 8) ? pno_reg8(&pfx, rm2, rex & PNO_REX_B)
-                                                       : pno_gpr(rex & PNO_REX_B, rm2);
-                        }
-                        goto commit_2;
-                    } else {
-                        if (is_probe) {
-                            int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
-                            if (rc)
-                                return rc;
-                        } else {
-                            int rc = pno_modrm_mem(tx, &pfx, mode, mod2, rm2, 64, out);
-                            if (rc)
-                                return rc;
-                            pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                            out->opd_kind[0] = PNO_OPD_REG;
-                            out->reg[0] = pno_gpr(rex & PNO_REX_R, reg2);
-                            out->opd_kind[1] = PNO_OPD_MEM;
-                        }
-                        goto commit_2;
-                    }
-                }
-            }
-        }
-        return 0;
+    if (policy != PNO_CORE_DIRECT64 && opcode == PNO_OPCODE_ESCAPE_0F) {
+decode_0f: ;
+        pno_pfx_t pfx = { .seg = seg, .rex = rex };
+        finish = pno_parse_0f(tx, mode, start_ip, dst_ptr, is_probe, p, &form, &pfx, &cc);
+        if (finish >= PNO_SIMPLE_COMMITTED)
+            return finish - PNO_SIMPLE_COMMITTED;
+        if (finish == PNO_SIMPLE_0)
+            goto commit_0;
+        if (finish == PNO_SIMPLE_1)
+            goto commit_1;
+        if (finish == PNO_SIMPLE_2)
+            goto commit_2;
+        if (finish == PNO_SIMPLE_SSE2)
+            goto commit_sse_2;
+        return finish;
     }
     dispatch = pno_simple_tab[opcode];
     if (dispatch == 0)
         return 0; /* ineligible, or a 0F/VEX escape: the general path */
-    pfx.rex = rex;
+    pno_pfx_t pfx = { .seg = seg, .rex = rex };
     entry = &pno_map_onebyte[opcode];
 
     /* 40.8% frequency: dispatch 1 & 2 */
     if (__builtin_expect(dispatch <= 2, 1)) {
-        if ((size_t)(tx->end - p) < 2)
-            return 0;
-        reg_first = (dispatch == 2);
-        reg_width = (entry->kind == PNO_ENC_RM8_R8 || entry->kind == PNO_ENC_R8_RM8)
-            ? 8 : pno_operand_width(mode, &pfx);
-        form = (reg_width == 8) ? entry->form
-             : pno_select_width_form(entry, PNO_FORM_INVALID, reg_width);
-        if (form == PNO_FORM_INVALID)
-            return 0;
-
-        modrm = p[1];
-        mod = (uint8_t)(modrm >> 6);
-        reg = (uint8_t)((modrm >> 3) & 7);
-        rm = (uint8_t)(modrm & 7);
-        tx->cur = p + 2;
-
-        if (mod == 3) {
-            if (!is_probe) {
-                pno_reg_t rm_reg = (reg_width == 8) ? pno_reg8(&pfx, rm, rex & PNO_REX_B)
-                                                    : pno_gpr(rex & PNO_REX_B, rm);
-                pno_reg_t reg_reg = (reg_width == 8) ? pno_reg8(&pfx, reg, rex & PNO_REX_R)
-                                                     : pno_gpr(rex & PNO_REX_R, reg);
-                out->opd_kind[0] = PNO_OPD_REG;
-                out->opd_kind[1] = PNO_OPD_REG;
-                out->reg[0] = reg_first ? reg_reg : rm_reg;
-                out->reg[1] = reg_first ? rm_reg : reg_reg;
-            }
+        finish = pno_parse_rm_reg(tx, mode, start_ip, dst_ptr, is_probe, p, &pfx, dispatch, entry, &form);
+        if (finish == PNO_SIMPLE_2)
             goto commit_2;
-        } else {
-            if (is_probe) {
-                int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, &pfx));
-                if (rc)
-                    return rc;
-            } else {
-                pno_reg_t reg_reg;
-                uint8_t addr_width = pno_address_width(mode, &pfx);
-                int rc = pno_modrm_mem(tx, &pfx, mode, mod, rm, addr_width, out);
-                if (rc)
-                    return rc;
-                pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                reg_reg = (reg_width == 8) ? pno_reg8(&pfx, reg, rex & PNO_REX_R)
-                                           : pno_gpr(rex & PNO_REX_R, reg);
-                out->opd_kind[reg_first ? 0 : 1] = PNO_OPD_REG;
-                out->reg[reg_first ? 0 : 1] = reg_reg;
-                out->opd_kind[reg_first ? 1 : 0] = PNO_OPD_MEM;
-            }
-            goto commit_2;
-        }
+        return finish;
     }
 
     if (dispatch == 8) {
-        /* Push r64 or Pop r64 - ~8% frequency */
-        if (mode != PNO_DEC_MODE_64)
-            return 0;
-        form = (opcode < PNO_OPCODE_POP_R64_BASE) ? PNO_FORM_PUSH_R64 : PNO_FORM_POP_R64;
-        tx->cur = p + 1;
-        if (!is_probe) {
-            out->opd_kind[0] = PNO_OPD_REG;
-            out->reg[0] = pno_gpr(rex & PNO_REX_B, (uint8_t)(opcode & 7));
-        }
-        goto commit_1;
+        finish = pno_parse_stack_reg(tx, mode, dst_ptr, is_probe, p, opcode, &pfx, &form);
+        if (finish == PNO_SIMPLE_1)
+            goto commit_1;
+        return finish;
     }
 
     if (dispatch == 5 || dispatch == 6) {
-        /* Jcc rel8 or Jmp rel8 - ~10% frequency */
-        cc = (dispatch == 5) ? (pno_cc_t)(opcode - PNO_OPCODE_JCC_REL8_BASE) : PNO_CC_NONE;
-        form = (dispatch == 5) ? PNO_FORM_JCC_REL8 : PNO_FORM_JMP_REL8;
-        if ((size_t)(tx->end - p) < 2)
-            return 0;
-        tx->cur = p + 2;
-        if (!is_probe) {
-            int8_t disp = (int8_t)p[1];
-            out->opd_kind[0] = PNO_OPD_REL;
-            out->imm = pno_wrap_ip(start_ip + (uint8_t)(tx->cur - tx->start) + (uint64_t)(int64_t)disp, mode);
-        }
-        goto commit_1;
+        finish = pno_parse_rel8(tx, mode, start_ip, dst_ptr, is_probe, p, opcode, dispatch, &form, &cc);
+        if (finish == PNO_SIMPLE_1)
+            goto commit_1;
+        return finish;
     }
 
     if (dispatch == 10) {
-        /* Group 1: rm, imm8s - ~6% frequency */
-        uint8_t modrm, mod, digit, rm, op_width;
-        const pno_opcode_entry_t *g;
-        if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 3)
-            return 0;
-        modrm = p[1];
-        mod = (uint8_t)(modrm >> 6);
-        digit = (uint8_t)((modrm >> 3) & 7);
-        rm = (uint8_t)(modrm & 7);
-        g = &pno_grp1_imm8s[digit];
-        op_width = (rex & PNO_REX_W) ? 64 : 32;
-        form = (op_width == 64) ? g->form_w : g->form;
-
-        if (mod == 3) {
-            if (!is_probe) {
-                int8_t imm8 = (int8_t)p[2];
-                out->opd_kind[0] = PNO_OPD_REG;
-                out->reg[0] = pno_gpr(rex & PNO_REX_B, rm);
-                out->opd_kind[1] = PNO_OPD_IMM;
-                out->imm = pno_imm_normalize((uint64_t)(int64_t)imm8, op_width);
-            }
-            tx->cur = p + 3;
+        finish = pno_parse_group1_simm8(tx, mode, start_ip, dst_ptr, is_probe, p, &pfx, &form);
+        if (finish == PNO_SIMPLE_2)
             goto commit_2;
-        } else {
-            tx->cur = p + 2;
-            if (is_probe) {
-                int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, &pfx));
-                if (rc)
-                    return rc;
-                if (tx->cur == tx->end)
-                    return 0;
-                tx->cur++;
-            } else {
-                uint8_t addr_width = pno_address_width(mode, &pfx);
-                int rc = pno_modrm_mem_tail(tx, &pfx, mode, mod, rm, addr_width, 1, out);
-                if (rc)
-                    return rc;
-                int8_t imm8 = (int8_t)*tx->cur++;
-                pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                out->opd_kind[0] = PNO_OPD_MEM;
-                out->opd_kind[1] = PNO_OPD_IMM;
-                out->imm = pno_imm_normalize((uint64_t)(int64_t)imm8, op_width);
-            }
-            goto commit_2;
-        }
+        return finish;
     }
 
     if (dispatch == 9) {
-        /* Mov r, imm - ~5% frequency */
-        size_t imm_sz;
-        if (mode != PNO_DEC_MODE_64)
-            return 0;
-        if (rex & PNO_REX_W) {
-            imm_sz = 8;
-            if ((size_t)(tx->end - p) < 1 + imm_sz)
-                return 0;
-            form = PNO_FORM_MOV_R64_IMM64;
-            if (!is_probe) {
-                uint64_t val;
-                memcpy(&val, p + 1, sizeof(val));
-                out->imm = val;
-            }
-        } else {
-            imm_sz = 4;
-            if ((size_t)(tx->end - p) < 1 + imm_sz)
-                return 0;
-            form = PNO_FORM_MOV_R32_IMM32;
-            if (!is_probe) {
-                uint32_t val;
-                memcpy(&val, p + 1, sizeof(val));
-                out->imm = val;
-            }
-        }
-        tx->cur = p + 1 + imm_sz;
-        if (!is_probe) {
-            out->opd_kind[0] = PNO_OPD_REG;
-            out->reg[0] = pno_gpr(
-                rex & PNO_REX_B, (uint8_t)(opcode - PNO_OPCODE_MOV_R32_IMM32_BASE));
-            out->opd_kind[1] = PNO_OPD_IMM;
-        }
-        goto commit_2;
+        finish = pno_parse_reg_imm(tx, mode, dst_ptr, is_probe, p, opcode, &pfx, &form);
+        if (finish == PNO_SIMPLE_2)
+            goto commit_2;
+        return finish;
     }
 
     if (dispatch == 12 || dispatch == 13) {
-        /* Mov/Grp1 rm, imm32 - ~4% frequency */
-        uint8_t modrm, mod, digit, rm, op_width;
-        if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 6)
-            return 0; /* at least opcode + modrm + imm32 */
-        modrm = p[1];
-        mod = (uint8_t)(modrm >> 6);
-        digit = (uint8_t)((modrm >> 3) & 7);
-        rm = (uint8_t)(modrm & 7);
-        op_width = (rex & PNO_REX_W) ? 64 : 32;
-
-        if (dispatch == 12) {
-            if (digit != 0)
-                return 0;
-            form = (op_width == 64) ? PNO_FORM_MOV_RM64_IMM32 : PNO_FORM_MOV_RM32_IMM32;
-        } else {
-            const pno_opcode_entry_t *g = &pno_grp1_imm32[digit];
-            form = (op_width == 64) ? g->form_w : g->form;
-        }
-
-        if (mod == 3) {
-            if (!is_probe) {
-                uint32_t val32;
-                memcpy(&val32, p + 2, sizeof(val32));
-                uint64_t imm = (op_width == 64) ? (uint64_t)(int64_t)(int32_t)val32 : val32;
-                out->opd_kind[0] = PNO_OPD_REG;
-                out->reg[0] = pno_gpr(rex & PNO_REX_B, rm);
-                out->opd_kind[1] = PNO_OPD_IMM;
-                out->imm = imm;
-            }
-            tx->cur = p + 6;
+        finish = pno_parse_rm_imm32(tx, mode, start_ip, dst_ptr, is_probe, p, &pfx, dispatch, &form);
+        if (finish == PNO_SIMPLE_2)
             goto commit_2;
-        } else {
-            tx->cur = p + 2;
-            if (is_probe) {
-                int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, &pfx));
-                if (rc)
-                    return rc;
-                if ((size_t)(tx->end - tx->cur) < 4)
-                    return 0;
-                tx->cur += 4;
-            } else {
-                uint8_t addr_width = pno_address_width(mode, &pfx);
-                int rc = pno_modrm_mem_tail(tx, &pfx, mode, mod, rm, addr_width, 4, out);
-                if (rc)
-                    return rc;
-                uint32_t val32;
-                memcpy(&val32, tx->cur, sizeof(val32));
-                tx->cur += 4;
-                uint64_t imm = (op_width == 64) ? (uint64_t)(int64_t)(int32_t)val32 : val32;
-                pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                out->opd_kind[0] = PNO_OPD_MEM;
-                out->opd_kind[1] = PNO_OPD_IMM;
-                out->imm = imm;
-            }
-            goto commit_2;
-        }
+        return finish;
     }
 
     if (dispatch == 7) {
-        /* Call rel32 or Jmp rel32 - ~3% frequency */
-        if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 5)
-            return 0;
-        form = (opcode == PNO_OPCODE_CALL_REL32) ? PNO_FORM_CALL_REL32 : PNO_FORM_JMP_REL32;
-        tx->cur = p + 5;
-        if (!is_probe) {
-            int32_t disp;
-            memcpy(&disp, p + 1, sizeof(disp));
-            out->opd_kind[0] = PNO_OPD_REL;
-            out->imm = pno_wrap_ip(start_ip + (uint8_t)(tx->cur - tx->start) + (uint64_t)(int64_t)disp, mode);
-        }
-        goto commit_1;
+        finish = pno_parse_rel32(tx, mode, start_ip, dst_ptr, is_probe, p, opcode, &form);
+        if (finish == PNO_SIMPLE_1)
+            goto commit_1;
+        return finish;
     }
 
     if (dispatch == 3) {
-        /* NOP / INT3 / RET - ~3% frequency */
-        if (opcode == PNO_OPCODE_NOP && rex)
-            return 0;
-        form = entry->form;
-        tx->cur = p + 1;
-        goto commit_0;
+        finish = pno_parse_fixed(tx, p, opcode, entry, &pfx, &form);
+        if (finish == PNO_SIMPLE_0)
+            goto commit_0;
+        return finish;
     }
 
     if (dispatch == 4) {
-        /* LEA r, m - ~2.5% frequency */
-        if ((size_t)(tx->end - p) < 2)
-            return 0;
-        if ((p[1] >> 6) == 3)
-            return 0;
-        reg_width = pno_operand_width(mode, &pfx);
-        form = (reg_width == 16) ? pno_map_onebyte_16[opcode]
-             : pno_select_width_form(entry, PNO_FORM_INVALID, reg_width);
-        if (form == PNO_FORM_INVALID)
-            return 0;
-        modrm = p[1];
-        mod = (uint8_t)(modrm >> 6);
-        reg = (uint8_t)((modrm >> 3) & 7);
-        rm = (uint8_t)(modrm & 7);
-        tx->cur = p + 2;
-        if (is_probe) {
-            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, &pfx));
-            if (rc)
-                return rc;
-        } else {
-            uint8_t addr_width = pno_address_width(mode, &pfx);
-            int rc = pno_modrm_mem(tx, &pfx, mode, mod, rm, addr_width, out);
-            if (rc)
-                return rc;
-            pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-            out->opd_kind[0] = PNO_OPD_REG;
-            out->reg[0] = pno_gpr(rex & PNO_REX_R, reg);
-            out->opd_kind[1] = PNO_OPD_MEM;
-        }
-        goto commit_2;
+        finish = pno_parse_lea(tx, mode, start_ip, dst_ptr, is_probe, p, &pfx, opcode, entry, &form);
+        if (finish == PNO_SIMPLE_2)
+            goto commit_2;
+        return finish;
     }
 
     if (dispatch == 17) {
-        /* Group 5: INC/DEC/CALL/JMP/PUSH rm (0xFF /digit) - ~2.3% frequency */
-        uint8_t modrm, mod, digit, rm, rm_width;
-        if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 2)
-            return 0;
-        modrm = p[1];
-        mod = (uint8_t)(modrm >> 6);
-        digit = (uint8_t)((modrm >> 3) & 7);
-        rm = (uint8_t)(modrm & 7);
-
-        if (digit == 0 || digit == 1) {
-            rm_width = (rex & PNO_REX_W) ? 64 : 32;
-            if (digit == 0)
-                form = (rm_width == 64) ? PNO_FORM_INC_RM64 : PNO_FORM_INC_RM32;
-            else
-                form = (rm_width == 64) ? PNO_FORM_DEC_RM64 : PNO_FORM_DEC_RM32;
-        } else if (digit == 2) {
-            rm_width = 64;
-            form = PNO_FORM_CALL_RM64;
-        } else if (digit == 4) {
-            rm_width = 64;
-            form = PNO_FORM_JMP_RM64;
-        } else if (digit == 6) {
-            rm_width = 64;
-            form = PNO_FORM_PUSH_RM64;
-        } else {
-            return 0;
-        }
-
-        tx->cur = p + 2;
-        if (mod == 3) {
-            if (!is_probe) {
-                out->opd_kind[0] = PNO_OPD_REG;
-                out->reg[0] = pno_gpr(rex & PNO_REX_B, rm);
-            }
+        finish = pno_parse_group5(tx, mode, start_ip, dst_ptr, is_probe, p, &pfx, &form);
+        if (finish == PNO_SIMPLE_1)
             goto commit_1;
-        } else {
-            if (is_probe) {
-                int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, &pfx));
-                if (rc)
-                    return rc;
-            } else {
-                uint8_t addr_width = pno_address_width(mode, &pfx);
-                int rc = pno_modrm_mem(tx, &pfx, mode, mod, rm, addr_width, out);
-                if (rc)
-                    return rc;
-                pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                out->opd_kind[0] = PNO_OPD_MEM;
-            }
-            goto commit_1;
-        }
+        return finish;
     }
 
     if (dispatch == 14 || dispatch == 15) {
-        /* 14: GRP1 rm8, imm8; 15: MOV rm8, imm8 - ~1.9% frequency */
-        uint8_t modrm, mod, digit, rm;
-        if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 3)
-            return 0;
-        modrm = p[1];
-        mod = (uint8_t)(modrm >> 6);
-        digit = (uint8_t)((modrm >> 3) & 7);
-        rm = (uint8_t)(modrm & 7);
-
-        if (dispatch == 15) {
-            if (digit != 0)
-                return 0;
-            form = PNO_FORM_MOV_RM8_IMM8;
-        } else {
-            form = pno_grp1_imm8[digit].form;
-        }
-
-        if (mod == 3) {
-            if (!is_probe) {
-                uint8_t imm8 = p[2];
-                out->opd_kind[0] = PNO_OPD_REG;
-                out->reg[0] = pno_reg8(&pfx, rm, rex & PNO_REX_B);
-                out->opd_kind[1] = PNO_OPD_IMM;
-                out->imm = imm8;
-            }
-            tx->cur = p + 3;
+        finish = pno_parse_rm_imm8(tx, mode, start_ip, dst_ptr, is_probe, p, &pfx, dispatch, &form);
+        if (finish == PNO_SIMPLE_2)
             goto commit_2;
-        } else {
-            tx->cur = p + 2;
-            if (is_probe) {
-                int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, &pfx));
-                if (rc)
-                    return rc;
-                if (tx->cur == tx->end)
-                    return 0;
-                tx->cur++;
-            } else {
-                uint8_t addr_width = pno_address_width(mode, &pfx);
-                int rc = pno_modrm_mem_tail(tx, &pfx, mode, mod, rm, addr_width, 1, out);
-                if (rc)
-                    return rc;
-                uint8_t imm8 = *tx->cur++;
-                pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                out->opd_kind[0] = PNO_OPD_MEM;
-                out->opd_kind[1] = PNO_OPD_IMM;
-                out->imm = imm8;
-            }
-            goto commit_2;
-        }
+        return finish;
     }
 
     if (dispatch == 20) {
-        /* 0xC1: Group 2 rm{32,64}, imm8 - ~0.43% frequency */
-        uint8_t modrm, mod, digit, rm, op_width;
-        if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 3)
-            return 0;
-        modrm = p[1];
-        mod = (uint8_t)(modrm >> 6);
-        digit = (uint8_t)((modrm >> 3) & 7);
-        rm = (uint8_t)(modrm & 7);
-        op_width = (rex & PNO_REX_W) ? 64 : 32;
-        form = pno_group2_form(digit, 2, op_width);
-        if (form == PNO_FORM_INVALID)
-            return 0;
-
-        if (mod == 3) {
-            if (!is_probe) {
-                uint8_t imm8 = p[2];
-                out->opd_kind[0] = PNO_OPD_REG;
-                out->reg[0] = pno_gpr(rex & PNO_REX_B, rm);
-                out->opd_kind[1] = PNO_OPD_IMM;
-                out->imm = imm8;
-            }
-            tx->cur = p + 3;
+        finish = pno_parse_shift_imm8(tx, mode, start_ip, dst_ptr, is_probe, p, &pfx, &form);
+        if (finish == PNO_SIMPLE_2)
             goto commit_2;
-        } else {
-            tx->cur = p + 2;
-            if (is_probe) {
-                int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, &pfx));
-                if (rc)
-                    return rc;
-                if (tx->cur == tx->end)
-                    return 0;
-                tx->cur++;
-            } else {
-                uint8_t addr_width = pno_address_width(mode, &pfx);
-                int rc = pno_modrm_mem_tail(tx, &pfx, mode, mod, rm, addr_width, 1, out);
-                if (rc)
-                    return rc;
-                uint8_t imm8 = *tx->cur++;
-                pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                out->opd_kind[0] = PNO_OPD_MEM;
-                out->opd_kind[1] = PNO_OPD_IMM;
-                out->imm = imm8;
-            }
-            goto commit_2;
-        }
+        return finish;
     }
 
     if (dispatch == 21) {
-        /* IMM8_ACC: AL, imm8 (0x04, 0x0C, 0x14, 0x1C, 0x24, 0x2C, 0x34, 0x3C, 0xA8) - ~0.4% frequency */
-        if ((size_t)(tx->end - p) < 2)
-            return 0;
-        form = entry->form;
-        tx->cur = p + 2;
-        if (!is_probe) {
-            out->opd_kind[0] = PNO_OPD_REG;
-            out->reg[0] = PNO_REG_AL;
-            out->opd_kind[1] = PNO_OPD_IMM;
-            out->imm = p[1];
-        }
-        goto commit_2;
+        finish = pno_parse_acc_imm8(tx, dst_ptr, is_probe, p, entry, &form);
+        if (finish == PNO_SIMPLE_2)
+            goto commit_2;
+        return finish;
     }
 
     if (dispatch == 22) {
-        /* IMM32_ACC: EAX/RAX, imm32 - ~0.3% frequency */
-        if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 5)
-            return 0;
-        form = (rex & PNO_REX_W) ? entry->form_w : entry->form;
-        tx->cur = p + 5;
-        if (!is_probe) {
-            uint32_t val32;
-            memcpy(&val32, p + 1, sizeof(val32));
-            out->opd_kind[0] = PNO_OPD_REG;
-            out->reg[0] = PNO_REG_RAX;
-            out->opd_kind[1] = PNO_OPD_IMM;
-            out->imm = (rex & PNO_REX_W) ? (uint64_t)(int64_t)(int32_t)val32 : val32;
-        }
-        goto commit_2;
+        finish = pno_parse_acc_imm32(tx, mode, dst_ptr, is_probe, p, entry, &pfx, &form);
+        if (finish == PNO_SIMPLE_2)
+            goto commit_2;
+        return finish;
     }
 
     if (dispatch == 18 || dispatch == 19) {
-        /* 18: TEST/GRP3 rm{32,64}; 19: TEST/GRP3 rm8 - ~1.5% frequency */
-        uint8_t modrm, mod, digit, rm, op_width;
-        if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 2)
-            return 0;
-        modrm = p[1];
-        mod = (uint8_t)(modrm >> 6);
-        digit = (uint8_t)((modrm >> 3) & 7);
-        rm = (uint8_t)(modrm & 7);
-        op_width = (dispatch == 19) ? 8 : ((rex & PNO_REX_W) ? 64 : 32);
-
-        if (digit <= 1) {
-            if (dispatch == 19) {
-                form = PNO_FORM_TEST_RM8_IMM8;
-                if (mod == 3) {
-                    if ((size_t)(tx->end - p) < 3)
-                        return 0;
-                    if (!is_probe) {
-                        uint8_t imm8 = p[2];
-                        out->opd_kind[0] = PNO_OPD_REG;
-                        out->reg[0] = pno_reg8(&pfx, rm, rex & PNO_REX_B);
-                        out->opd_kind[1] = PNO_OPD_IMM;
-                        out->imm = imm8;
-                    }
-                    tx->cur = p + 3;
-                    goto commit_2;
-                } else {
-                    tx->cur = p + 2;
-                    if (is_probe) {
-                        int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, &pfx));
-                        if (rc)
-                            return rc;
-                        if (tx->cur == tx->end)
-                            return 0;
-                        tx->cur++;
-                    } else {
-                        uint8_t addr_width = pno_address_width(mode, &pfx);
-                        int rc = pno_modrm_mem_tail(tx, &pfx, mode, mod, rm, addr_width, 1, out);
-                        if (rc)
-                            return rc;
-                        uint8_t imm8 = *tx->cur++;
-                        pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                        out->opd_kind[0] = PNO_OPD_MEM;
-                        out->opd_kind[1] = PNO_OPD_IMM;
-                        out->imm = imm8;
-                    }
-                    goto commit_2;
-                }
-            } else {
-                form = (op_width == 64) ? PNO_FORM_TEST_RM64_IMM32 : PNO_FORM_TEST_RM32_IMM32;
-                if (mod == 3) {
-                    if ((size_t)(tx->end - p) < 6)
-                        return 0;
-                    if (!is_probe) {
-                        uint32_t val32;
-                        memcpy(&val32, p + 2, sizeof(val32));
-                        uint64_t imm = (op_width == 64) ? (uint64_t)(int64_t)(int32_t)val32 : val32;
-                        out->opd_kind[0] = PNO_OPD_REG;
-                        out->reg[0] = pno_gpr(rex & PNO_REX_B, rm);
-                        out->opd_kind[1] = PNO_OPD_IMM;
-                        out->imm = imm;
-                    }
-                    tx->cur = p + 6;
-                    goto commit_2;
-                } else {
-                    tx->cur = p + 2;
-                    if (is_probe) {
-                        int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, &pfx));
-                        if (rc)
-                            return rc;
-                        if ((size_t)(tx->end - tx->cur) < 4)
-                            return 0;
-                        tx->cur += 4;
-                    } else {
-                        uint8_t addr_width = pno_address_width(mode, &pfx);
-                        int rc = pno_modrm_mem_tail(tx, &pfx, mode, mod, rm, addr_width, 4, out);
-                        if (rc)
-                            return rc;
-                        uint32_t val32;
-                        memcpy(&val32, tx->cur, sizeof(val32));
-                        tx->cur += 4;
-                        uint64_t imm = (op_width == 64) ? (uint64_t)(int64_t)(int32_t)val32 : val32;
-                        pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                        out->opd_kind[0] = PNO_OPD_MEM;
-                        out->opd_kind[1] = PNO_OPD_IMM;
-                        out->imm = imm;
-                    }
-                    goto commit_2;
-                }
-            }
-        } else {
-            form = pno_group3_form(digit, op_width);
-            if (form == PNO_FORM_INVALID)
-                return 0;
-            tx->cur = p + 2;
-            if (mod == 3) {
-                if (!is_probe) {
-                    out->opd_kind[0] = PNO_OPD_REG;
-                    out->reg[0] = (op_width == 8)
-                        ? pno_reg8(&pfx, rm, rex & PNO_REX_B)
-                        : pno_gpr(rex & PNO_REX_B, rm);
-                }
-                goto commit_1;
-            } else {
-                if (is_probe) {
-                    int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, &pfx));
-                    if (rc)
-                        return rc;
-                } else {
-                    uint8_t addr_width = pno_address_width(mode, &pfx);
-                    int rc = pno_modrm_mem(tx, &pfx, mode, mod, rm, addr_width, out);
-                    if (rc)
-                        return rc;
-                    pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                    out->opd_kind[0] = PNO_OPD_MEM;
-                }
-                goto commit_1;
-            }
-        }
+        finish = pno_parse_group3(tx, mode, start_ip, dst_ptr, is_probe, p, &pfx, dispatch, &form);
+        if (finish == PNO_SIMPLE_1)
+            goto commit_1;
+        if (finish == PNO_SIMPLE_2)
+            goto commit_2;
+        return finish;
     }
 
     if (dispatch == 11) {
-        /* LEAVE: 64-bit mode only in simple path - ~0.9% frequency */
-        if (mode != PNO_DEC_MODE_64)
-            return 0;
-        form = PNO_FORM_LEAVE64;
-        tx->cur = p + 1;
-        goto commit_0;
+        finish = pno_parse_leave(tx, mode, p, &form);
+        if (finish == PNO_SIMPLE_0)
+            goto commit_0;
+        return finish;
     }
 
     if (dispatch == 16) {
-        /* MOVSXD r, rm32 - ~0.7% frequency */
-        uint8_t modrm, mod, reg, rm;
-        if (mode != PNO_DEC_MODE_64 || (size_t)(tx->end - p) < 2)
-            return 0;
-        modrm = p[1];
-        mod = (uint8_t)(modrm >> 6);
-        reg = (uint8_t)((modrm >> 3) & 7);
-        rm = (uint8_t)(modrm & 7);
-        form = (rex & PNO_REX_W) ? PNO_FORM_MOVSXD_R64_RM32 : PNO_FORM_MOVSXD_R32_RM32;
-        tx->cur = p + 2;
-        if (mod == 3) {
-            if (!is_probe) {
-                out->opd_kind[0] = PNO_OPD_REG;
-                out->reg[0] = pno_gpr(rex & PNO_REX_R, reg);
-                out->opd_kind[1] = PNO_OPD_REG;
-                out->reg[1] = pno_gpr(rex & PNO_REX_B, rm);
-            }
+        finish = pno_parse_movsxd(tx, mode, start_ip, dst_ptr, is_probe, p, &pfx, &form);
+        if (finish == PNO_SIMPLE_2)
             goto commit_2;
-        } else {
-            if (is_probe) {
-                int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, &pfx));
-                if (rc)
-                    return rc;
-            } else {
-                uint8_t addr_width = pno_address_width(mode, &pfx);
-                int rc = pno_modrm_mem(tx, &pfx, mode, mod, rm, addr_width, out);
-                if (rc)
-                    return rc;
-                pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
-                out->opd_kind[0] = PNO_OPD_REG;
-                out->reg[0] = pno_gpr(rex & PNO_REX_R, reg);
-                out->opd_kind[1] = PNO_OPD_MEM;
-            }
-            goto commit_2;
-        }
+        return finish;
     }
 
     return 0;
+
 
 commit_0:
     if (!is_probe) out->opd_kind[0] = PNO_OPD_NONE;
@@ -1791,28 +2227,18 @@ commit_sse_3:
     pno_set_vec_attrs(view, 128, 0);
     if (!is_probe) out->opd_kind[3] = PNO_OPD_NONE;
 commit_header:
-    {
-    uint8_t len = (uint8_t)(tx->cur - start);
-    uint64_t meta = (uint64_t)len
-                  | ((uint64_t)(uint8_t)cc << 8)
-                  | ((uint64_t)(uint8_t)mode << 24)
-                  | ((uint64_t)(uint16_t)form << 32)
-                  | ((uint64_t)(uint8_t)PNO_MASK_NONE << 48);
-    view->ip = start_ip;
-    memcpy((char *)view + 8, &meta, sizeof(meta));
-
-    return (int)len;
-}
+    return pno_commit_simple_header((uint8_t)(tx->cur - start), mode, start_ip, view, form, cc);
 }
 
 static inline __attribute__((always_inline)) int pno_decode_simple(
-    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip, pno_ins_t *PNO_RESTRICT out) {
-    return pno_decode_core(tx, mode, start_ip, out, false);
+    pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip,
+    pno_ins_t *PNO_RESTRICT out, const pno_core_policy_t policy) {
+    return pno_decode_core(tx, mode, start_ip, out, false, policy);
 }
 
 static inline __attribute__((always_inline)) int pno_probe_simple(
     pno_dec_tx_t *PNO_RESTRICT tx, pno_dec_mode_t mode, uint64_t start_ip, pno_view_t *PNO_RESTRICT out) {
-    return pno_decode_core(tx, mode, start_ip, out, true);
+    return pno_decode_core(tx, mode, start_ip, out, true, PNO_CORE_ANY);
 }
 
 /* Complete this small form outside the large slow-integer switch. */
@@ -1862,9 +2288,7 @@ static __attribute__((noinline)) int pno_decode_general(
     if (entry->kind == PNO_ENC_NONE) {
         /* x87, string ops and the remaining one-byte holes are table rows.
          * Success returns a fully committed instruction. */
-        return pno_decode_vec_onebyte(tx, mode, &pfx, PNO_VEC_FAM_LEGACY,
-                              PNO_VEC_MAP_ONE, 0, (pfx.rex & PNO_REX_W) ? 1u : 0u,
-                              opcode, start_ip, out);
+        return pno_decode_vec_onebyte(tx, mode, &pfx, opcode, start_ip, out);
     }
     /*
      * A rep prefix is only meaningful before the 0F escape, PUSH/POP segment
@@ -3084,77 +3508,21 @@ static __attribute__((noinline, section(".pno_probe_ext"))) int pno_probe_f3_0f6
     return pno_f3_0f64_core(tx, ip, out, rex, opcode, true);
 }
 
-int pno_dec_decode(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out) {
-    if (__builtin_expect(!d || !out, 0))
-        return PNO_DEC_ERROR;
-    if (__builtin_expect(!d->p || d->p >= d->end, 0))
-        return PNO_DEC_END;
-
-    pno_dec_tx_t tx;
-    int rc;
+/* Legacy modes have their own register/width state. The public entries route
+ * here before creating a 64-bit transaction, allowing a tail call rather than
+ * carrying legacy-mode state through every 64-bit encoding family. */
+static __attribute__((noinline)) int pno_decode_legacy(
+    pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out) {
     pno_dec_mode_t mode = d->mode;
-
-    tx.cur = d->p;
-    tx.start = d->p;
-    tx.end = d->end;
-    tx.has_mem = 0;
-    const uint8_t *fast_cur = tx.cur;
-
-
-    if (__builtin_expect(mode == PNO_DEC_MODE_64, 1)) {
-        uint64_t start_ip = d->ip;
-        if (__builtin_expect(pno_fast_needs_staging(d), 0)) {
-            /* The fused success footer defines all meaningful fields. */
-            pno_ins_t fast_ins;
-            rc = pno_decode_simple(&tx, PNO_DEC_MODE_64, start_ip, &fast_ins);
-            if (rc > 0)
-                *out = fast_ins;
-        } else {
-            rc = pno_decode_simple(&tx, PNO_DEC_MODE_64, start_ip, out);
-        }
-        if (__builtin_expect(rc > 0, 1)) {
-            d->p += (uint64_t)rc;
-            d->ip = start_ip + (uint64_t)rc;
-            return rc;
-        }
-        if (rc < 0)
-            return rc;
-
-        /* The fast path may probe past a partial form before declining it. */
-        tx.cur = fast_cur;
-        if (*fast_cur == PNO_PFX_REPNE) {
-            rc = pno_decode_f2_sd64(&tx, start_ip, out);
-            if (rc) {
-                if (rc > 0) {
-                    d->p = tx.cur;
-                    d->ip = start_ip + (uint64_t)rc;
-                }
-                return rc;
-            }
-        }
-        /* Bare vectors finish every fallible read before the first result
-         * store. Other encodings retain their local transaction buffer. */
-        if (__builtin_expect(*fast_cur == 0xc4 || *fast_cur == 0xc5 || *fast_cur == 0x62, 0)) {
-            rc = pno_vec_decode_bare64(&tx, start_ip, PNO_DEC_MODE_64, out);
-        } else {
-            pno_ins_t general_ins;
-            rc = pno_decode_general(&tx, start_ip, PNO_DEC_MODE_64, &general_ins);
-            if (rc > 0)
-                *out = general_ins;
-        }
-        if (rc > 0) {
-            d->p = tx.cur;
-            d->ip = start_ip + (uint64_t)rc;
-        }
-        return rc;
-    }
-
     if (__builtin_expect(mode != PNO_DEC_MODE_16 && mode != PNO_DEC_MODE_32, 0))
         return PNO_DEC_UNSUPPORTED;
 
+    pno_dec_tx_t tx = { .cur = d->p, .start = d->p, .end = d->end, .has_mem = 0 };
+    const uint8_t *fast_cur = tx.cur;
+    int rc;
     uint64_t start_ip = pno_wrap_ip(d->ip, mode);
     pno_ins_t fast_ins = { .mask = PNO_MASK_NONE };
-    rc = pno_decode_simple(&tx, mode, start_ip, &fast_ins);
+    rc = pno_decode_simple(&tx, mode, start_ip, &fast_ins, PNO_CORE_ANY);
     if (rc == 0) {
         tx.cur = fast_cur;
         pno_ins_t general_ins = { .mask = PNO_MASK_NONE };
@@ -3173,67 +3541,15 @@ int pno_dec_decode(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out) {
     return rc;
 }
 
-int pno_dec_probe(pno_dec_t *PNO_RESTRICT d, pno_view_t *PNO_RESTRICT out) {
-    if (__builtin_expect(!d || !out, 0))
-        return PNO_DEC_ERROR;
-    if (__builtin_expect(!d->p || d->p >= d->end, 0))
-        return PNO_DEC_END;
-
-    pno_dec_tx_t tx;
-    int rc;
+static __attribute__((noinline)) int pno_probe_legacy(
+    pno_dec_t *PNO_RESTRICT d, pno_view_t *PNO_RESTRICT out) {
     pno_dec_mode_t mode = d->mode;
-
-    tx.cur = d->p;
-    tx.start = d->p;
-    tx.end = d->end;
-    tx.has_mem = 0;
-    const uint8_t *fast_cur = tx.cur;
-
-    if (__builtin_expect(mode == PNO_DEC_MODE_64, 1)) {
-        uint64_t start_ip = d->ip;
-        pno_view_t fast_view;
-        rc = pno_probe_simple(&tx, PNO_DEC_MODE_64, start_ip, &fast_view);
-        if (__builtin_expect(rc > 0, 1)) {
-            *out = fast_view;
-            d->p += (uint64_t)rc;
-            d->ip = start_ip + (uint64_t)rc;
-            return rc;
-        }
-        if (rc < 0)
-            return rc;
-
-        tx.cur = fast_cur;
-        if (*fast_cur == PNO_PFX_REPNE) {
-            rc = pno_probe_f2_sd64(&tx, start_ip, out);
-            if (rc) {
-                if (rc > 0) {
-                    d->p = tx.cur;
-                    d->ip = start_ip + (uint64_t)rc;
-                }
-                return rc;
-            }
-        }
-        if (__builtin_expect(*fast_cur == 0xc4 || *fast_cur == 0xc5 || *fast_cur == 0x62, 0)) {
-            rc = pno_vec_probe_bare64(&tx, start_ip, PNO_DEC_MODE_64, out);
-            if (rc > 0) {
-                d->p = tx.cur;
-                d->ip = start_ip + (uint64_t)rc;
-            }
-            return rc;
-        }
-        pno_ins_t full_ins = { .mask = PNO_MASK_NONE };
-        rc = pno_decode_general(&tx, start_ip, PNO_DEC_MODE_64, &full_ins);
-        if (rc > 0) {
-            d->p = tx.cur;
-            d->ip = start_ip + (uint64_t)rc;
-            memcpy(out, &full_ins, sizeof(pno_view_t));
-        }
-        return rc;
-    }
-
     if (__builtin_expect(mode != PNO_DEC_MODE_16 && mode != PNO_DEC_MODE_32, 0))
         return PNO_DEC_UNSUPPORTED;
 
+    pno_dec_tx_t tx = { .cur = d->p, .start = d->p, .end = d->end, .has_mem = 0 };
+    const uint8_t *fast_cur = tx.cur;
+    int rc;
     uint64_t start_ip = pno_wrap_ip(d->ip, mode);
     pno_view_t fast_view;
     rc = pno_probe_simple(&tx, mode, start_ip, &fast_view);
@@ -3256,4 +3572,185 @@ int pno_dec_probe(pno_dec_t *PNO_RESTRICT d, pno_view_t *PNO_RESTRICT out) {
     d->ip = pno_wrap_ip(start_ip + (uint64_t)rc, mode);
     memcpy(out, &full_ins, sizeof(pno_view_t));
     return rc;
+}
+
+/* Instantiate each staged transaction in the separate entry below, not in
+ * the direct-output integer function. The public entry has validated a
+ * nonempty 64-bit input belonging to this constant-policy family. */
+static inline __attribute__((always_inline)) int pno_decode_staged_family64(
+    pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out, const pno_core_policy_t policy) {
+    pno_dec_tx_t tx = { .cur = d->p, .start = d->p, .end = d->end, .has_mem = 0 };
+    const uint8_t *fast_cur = tx.cur;
+    uint64_t start_ip = d->ip;
+    int rc;
+    {
+        pno_ins_t fast_ins;
+        rc = pno_decode_simple(&tx, PNO_DEC_MODE_64, start_ip, &fast_ins, policy);
+        if (rc > 0) {
+            *out = fast_ins;
+            d->p += (uint64_t)rc;
+            d->ip = start_ip + (uint64_t)rc;
+            return rc;
+        }
+    }
+    if (rc < 0)
+        return rc;
+
+    tx.cur = fast_cur;
+    /* Only C5 among staged first bytes can enter the bare-vector fallback. */
+    if (policy == PNO_CORE_C5_64) {
+        rc = pno_vec_decode_bare64(&tx, start_ip, PNO_DEC_MODE_64, out);
+    } else {
+        pno_ins_t general_ins;
+        rc = pno_decode_general(&tx, start_ip, PNO_DEC_MODE_64, &general_ins);
+        if (rc > 0)
+            *out = general_ins;
+    }
+    if (rc > 0) {
+        d->p = tx.cur;
+        d->ip = start_ip + (uint64_t)rc;
+    }
+    return rc;
+}
+
+/* One first-byte dispatch selects an inlined, constant-policy transaction.
+ * Separate result objects keep opaque F3 emitters out of other families' data
+ * flow. The only remaining staged first bytes are prechecked REX+0F. */
+static __attribute__((noinline)) int pno_decode_staged64(
+    pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out) {
+    switch (*d->p) {
+    case PNO_OPCODE_ESCAPE_0F:
+        return pno_decode_staged_family64(d, out, PNO_CORE_MAP0F64);
+    case PNO_PFX_REP:
+        return pno_decode_staged_family64(d, out, PNO_CORE_F3_64);
+    case 0xC5:
+        return pno_decode_staged_family64(d, out, PNO_CORE_C5_64);
+    case PNO_PFX_ADRSZ:
+        return pno_decode_staged_family64(d, out, PNO_CORE_ADDR64);
+    case PNO_PFX_CS:
+        return pno_decode_staged_family64(d, out, PNO_CORE_CS64);
+    case PNO_PFX_FS:
+        return pno_decode_staged_family64(d, out, PNO_CORE_FS64);
+    default:
+        return pno_decode_staged_family64(d, out, PNO_CORE_REX0F64);
+    }
+}
+
+int pno_dec_decode(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out) {
+    if (__builtin_expect(!d || !out, 0))
+        return PNO_DEC_ERROR;
+    if (__builtin_expect(!d->p || d->p >= d->end, 0))
+        return PNO_DEC_END;
+    if (__builtin_expect(d->mode != PNO_DEC_MODE_64, 0))
+        return pno_decode_legacy(d, out);
+    if (__builtin_expect(pno_fast_needs_staging(d), 0))
+        return pno_decode_staged64(d, out);
+
+    pno_dec_tx_t tx;
+    int rc;
+
+    tx.cur = d->p;
+    tx.start = d->p;
+    tx.end = d->end;
+    tx.has_mem = 0;
+    const uint8_t *fast_cur = tx.cur;
+
+
+    uint64_t start_ip = d->ip;
+    rc = pno_decode_simple(&tx, PNO_DEC_MODE_64, start_ip, out, PNO_CORE_DIRECT64);
+    if (__builtin_expect(rc > 0, 1)) {
+        d->p += (uint64_t)rc;
+        d->ip = start_ip + (uint64_t)rc;
+        return rc;
+    }
+    if (rc < 0)
+        return rc;
+
+    /* The fast path may probe past a partial form before declining it. */
+    tx.cur = fast_cur;
+    if (*fast_cur == PNO_PFX_REPNE) {
+        rc = pno_decode_f2_sd64(&tx, start_ip, out);
+        if (rc) {
+            if (rc > 0) {
+                d->p = tx.cur;
+                d->ip = start_ip + (uint64_t)rc;
+            }
+            return rc;
+        }
+    }
+    /* Bare vectors finish every fallible read before the first result
+     * store. Other encodings retain their local transaction buffer. */
+    if (__builtin_expect(*fast_cur == 0xc4 || *fast_cur == 0xc5 || *fast_cur == 0x62, 0)) {
+        rc = pno_vec_decode_bare64(&tx, start_ip, PNO_DEC_MODE_64, out);
+    } else {
+        pno_ins_t general_ins;
+        rc = pno_decode_general(&tx, start_ip, PNO_DEC_MODE_64, &general_ins);
+        if (rc > 0)
+            *out = general_ins;
+    }
+    if (rc > 0) {
+        d->p = tx.cur;
+        d->ip = start_ip + (uint64_t)rc;
+    }
+    return rc;
+
+}
+
+int pno_dec_probe(pno_dec_t *PNO_RESTRICT d, pno_view_t *PNO_RESTRICT out) {
+    if (__builtin_expect(!d || !out, 0))
+        return PNO_DEC_ERROR;
+    if (__builtin_expect(!d->p || d->p >= d->end, 0))
+        return PNO_DEC_END;
+    if (__builtin_expect(d->mode != PNO_DEC_MODE_64, 0))
+        return pno_probe_legacy(d, out);
+
+    pno_dec_tx_t tx;
+    int rc;
+
+    tx.cur = d->p;
+    tx.start = d->p;
+    tx.end = d->end;
+    tx.has_mem = 0;
+    const uint8_t *fast_cur = tx.cur;
+
+    uint64_t start_ip = d->ip;
+    pno_view_t fast_view;
+    rc = pno_probe_simple(&tx, PNO_DEC_MODE_64, start_ip, &fast_view);
+    if (__builtin_expect(rc > 0, 1)) {
+        *out = fast_view;
+        d->p += (uint64_t)rc;
+        d->ip = start_ip + (uint64_t)rc;
+        return rc;
+    }
+    if (rc < 0)
+        return rc;
+
+    tx.cur = fast_cur;
+    if (*fast_cur == PNO_PFX_REPNE) {
+        rc = pno_probe_f2_sd64(&tx, start_ip, out);
+        if (rc) {
+            if (rc > 0) {
+                d->p = tx.cur;
+                d->ip = start_ip + (uint64_t)rc;
+            }
+            return rc;
+        }
+    }
+    if (__builtin_expect(*fast_cur == 0xc4 || *fast_cur == 0xc5 || *fast_cur == 0x62, 0)) {
+        rc = pno_vec_probe_bare64(&tx, start_ip, PNO_DEC_MODE_64, out);
+        if (rc > 0) {
+            d->p = tx.cur;
+            d->ip = start_ip + (uint64_t)rc;
+        }
+        return rc;
+    }
+    pno_ins_t full_ins = { .mask = PNO_MASK_NONE };
+    rc = pno_decode_general(&tx, start_ip, PNO_DEC_MODE_64, &full_ins);
+    if (rc > 0) {
+        d->p = tx.cur;
+        d->ip = start_ip + (uint64_t)rc;
+        memcpy(out, &full_ins, sizeof(pno_view_t));
+    }
+    return rc;
+
 }
