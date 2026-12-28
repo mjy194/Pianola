@@ -1,5 +1,6 @@
 add_library(pianola STATIC
     dec.c
+    dec_general.c
     dec_vec.c
     dec_vec_ext.c
     dec_tables.c

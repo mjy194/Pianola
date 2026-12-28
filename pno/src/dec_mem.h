@@ -106,6 +106,27 @@ static int pno_modrm_mem(
     return pno_modrm_addr32_64(tx, pfx, mode, mod, rm, addr_width, out);
 }
 
+/*
+ * Resolve the r/m operand directly into a flat instruction slot. The
+ * register case inlines at every call site; only the address decode is a
+ * real call.
+ */
+static inline int pno_modrm_rm_to(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode, uint8_t mod, uint8_t rm,
+    uint8_t reg_width, uint8_t addr_width, pno_ins_t *out, unsigned idx) {
+    if (mod == 3) {
+        out->opd_kind[idx] = PNO_OPD_REG;
+        out->reg[idx] = reg_width == 8 ? pno_reg8(pfx, rm, pfx->rex & PNO_REX_B)
+                                       : pno_gpr(pfx->rex & PNO_REX_B, rm);
+        return 0;
+    }
+    int rc = pno_modrm_mem(tx, pfx, mode, mod, rm, addr_width, out);
+    if (rc)
+        return rc;
+    out->opd_kind[idx] = PNO_OPD_MEM;
+    return 0;
+}
+
 /* The caller has established a RIP/EIP base. Use that classification
  * without reloading it from the memory payload. */
 static inline int64_t pno_ip_rel_disp(
