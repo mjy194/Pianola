@@ -782,7 +782,7 @@ typedef enum pno_opd_kind {
     PNO_OPD_REL,
 } pno_opd_kind_t;
 
-/* Dynamic memory addressing data for one instruction instance. */
+/* Dynamic memory addressing data decoded from one instruction instance. */
 typedef struct pno_mem {
     pno_reg_t base;
     pno_reg_t index;
@@ -794,18 +794,6 @@ typedef struct pno_mem {
     int64_t disp;
 } pno_mem_t;
 
-/* Dynamic value of one operand. Its interpretation is selected by kind. */
-typedef struct pno_opd {
-    pno_opd_kind_t kind;
-
-    union {
-        pno_reg_t reg;
-        pno_mem_t mem;
-        uint64_t imm;
-        uint64_t rel;
-    } value;
-} pno_opd_t;
-
 typedef struct pno_dec {
     const uint8_t *p;
     const uint8_t *end;
@@ -816,25 +804,52 @@ typedef struct pno_dec {
     uint32_t flg;
 } pno_dec_t;
 
-/* Reusable dynamic instance output shared by Decode and Lift. */
+/* Reusable 56-byte single-cache-line dynamic instance output shared by Decode and Lift. */
 typedef struct pno_ins {
+    /* Bytes 0..18: identical prefix to pno_view_t. */
     uint64_t ip;
     uint8_t len;
     pno_cc_t cc;
-    uint8_t lock;        /* F0 seen */
+    uint8_t lock;             /* F0 seen */
     pno_dec_mode_t code_size; /* Code bitness when decoded: 16/32/64. */
 
     pno_form_t form;
 
     /* EVEX write-mask. PNO_MASK_NONE without one, else k0-k7 index. */
     uint8_t mask;
-    uint8_t zero;        /* EVEX {z}: merge (0) or zero (1) the masked lanes */
+    uint8_t zero; /* EVEX {z}: merge (0) or zero (1) the masked lanes */
 
     /* Dynamic vector width: 0 for non-vector, otherwise 128/256/512 bits. */
     uint16_t vec_width;
-    uint8_t evex_b;      /* EVEX.b: broadcast or rounding/SAE encoding bit */
+    uint8_t evex_b; /* EVEX.b: broadcast or rounding/SAE encoding bit */
 
-    pno_opd_t opd[4];
+    /* Bytes 19..22: dynamic operand kinds (pno_opd_kind_t values). */
+    uint8_t opd_kind[4];
+
+    /*
+     * Byte 23: bit-packed memory operand attributes:
+     *   bits 0..1: addr_width    (0=16, 1=32, 2=64)
+     *   bits 2..3: scale         (0=1,  1=2,  2=4,  3=8)
+     *   bits 4..5: element_width (0=0,  1=16, 2=32, 3=64)
+     *   bit  6:    broadcast     (0/1)
+     *   bit  7:    reserved      (0)
+     */
+    uint8_t mem_flags;
+
+    /* Bytes 24..31: per-operand register IDs (valid when opd_kind[i] == PNO_OPD_REG). */
+    pno_reg_t reg[4];
+
+    /* Bytes 32..39: memory registers and secondary immediate (dual-imm forms). */
+    pno_reg_t mem_base;
+    pno_reg_t mem_index;
+    pno_reg_t mem_segment;
+    uint16_t imm2;
+
+    /* Bytes 40..47: memory displacement (absolute target for RIP/EIP-relative). */
+    int64_t mem_disp;
+
+    /* Bytes 48..55: primary immediate or branch target (PNO_OPD_IMM / PNO_OPD_REL). */
+    uint64_t imm;
 } pno_ins_t;
 
 /*
@@ -866,6 +881,117 @@ typedef struct pno_view {
     uint16_t vec_width;
     uint8_t evex_b;
 } pno_view_t;
+
+#if defined(__cplusplus)
+static_assert(sizeof(pno_ins_t) == 56, "pno_ins_t must be 56 bytes");
+static_assert(alignof(pno_ins_t) == 8, "pno_ins_t must be 8-byte aligned");
+static_assert(offsetof(pno_ins_t, vec_width) == offsetof(pno_view_t, vec_width),
+              "pno_ins_t prefix must match pno_view_t");
+static_assert(offsetof(pno_ins_t, evex_b) == offsetof(pno_view_t, evex_b),
+              "pno_ins_t prefix must match pno_view_t");
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(pno_ins_t) == 56, "pno_ins_t must be 56 bytes");
+_Static_assert(_Alignof(pno_ins_t) == 8, "pno_ins_t must be 8-byte aligned");
+_Static_assert(offsetof(pno_ins_t, vec_width) == offsetof(pno_view_t, vec_width),
+               "pno_ins_t prefix must match pno_view_t");
+_Static_assert(offsetof(pno_ins_t, evex_b) == offsetof(pno_view_t, evex_b),
+               "pno_ins_t prefix must match pno_view_t");
+#endif
+
+/* Bit-packing helpers for pno_ins_t.mem_flags. */
+static inline uint8_t pno_mem_flags_pack(
+    uint8_t addr_width, uint8_t scale, uint16_t element_width, uint8_t broadcast) {
+    uint8_t aw = (uint8_t)((addr_width >> 5) & 3u);
+    uint8_t sc = (uint8_t)(((scale >> 1) - (scale >> 3)) & 3u);
+    uint8_t ew = (uint8_t)(((element_width >> 4) - (element_width >> 6)) & 3u);
+    uint8_t bc = broadcast ? 1u : 0u;
+    return (uint8_t)(aw | (sc << 2) | (ew << 4) | (bc << 6));
+}
+
+static inline uint8_t pno_mem_flags_addr_width(uint8_t flags) {
+    return (uint8_t)(16u << (flags & 3u));
+}
+
+static inline uint8_t pno_mem_flags_scale(uint8_t flags) {
+    return (uint8_t)(1u << ((flags >> 2) & 3u));
+}
+
+static inline uint16_t pno_mem_flags_element_width(uint8_t flags) {
+    unsigned ew = (flags >> 4) & 3u;
+    return ew ? (uint16_t)(8u << ew) : 0u;
+}
+
+static inline uint8_t pno_mem_flags_broadcast(uint8_t flags) {
+    return (uint8_t)((flags >> 6) & 1u);
+}
+
+/* Inline operand accessors for the flat 56-byte pno_ins_t layout. */
+static inline pno_opd_kind_t pno_ins_opd_kind(const pno_ins_t *ins, unsigned idx) {
+    return idx < 4u ? (pno_opd_kind_t)ins->opd_kind[idx] : PNO_OPD_NONE;
+}
+
+static inline pno_reg_t pno_ins_opd_reg(const pno_ins_t *ins, unsigned idx) {
+    return idx < 4u ? ins->reg[idx] : (pno_reg_t)PNO_REG_NONE;
+}
+
+static inline uint64_t pno_ins_opd_imm(const pno_ins_t *ins, unsigned idx) {
+    if (idx >= 4u)
+        return 0;
+    for (unsigned i = 0; i < idx; i++) {
+        if (ins->opd_kind[i] == PNO_OPD_IMM)
+            return (uint64_t)ins->imm2;
+    }
+    return ins->imm;
+}
+
+static inline uint64_t pno_ins_opd_rel(const pno_ins_t *ins, unsigned idx) {
+    return idx < 4u ? ins->imm : 0;
+}
+
+static inline pno_reg_t pno_ins_mem_base(const pno_ins_t *ins) {
+    return ins->mem_base;
+}
+
+static inline pno_reg_t pno_ins_mem_index(const pno_ins_t *ins) {
+    return ins->mem_index;
+}
+
+static inline pno_reg_t pno_ins_mem_segment(const pno_ins_t *ins) {
+    return ins->mem_segment;
+}
+
+static inline int64_t pno_ins_mem_disp(const pno_ins_t *ins) {
+    return ins->mem_disp;
+}
+
+static inline uint8_t pno_ins_mem_addr_width(const pno_ins_t *ins) {
+    return pno_mem_flags_addr_width(ins->mem_flags);
+}
+
+static inline uint8_t pno_ins_mem_scale(const pno_ins_t *ins) {
+    return pno_mem_flags_scale(ins->mem_flags);
+}
+
+static inline uint16_t pno_ins_mem_element_width(const pno_ins_t *ins) {
+    return pno_mem_flags_element_width(ins->mem_flags);
+}
+
+static inline uint8_t pno_ins_mem_broadcast(const pno_ins_t *ins) {
+    return pno_mem_flags_broadcast(ins->mem_flags);
+}
+
+static inline pno_mem_t pno_ins_mem(const pno_ins_t *ins) {
+    pno_mem_t mem;
+    mem.base = ins->mem_base;
+    mem.index = ins->mem_index;
+    mem.segment = ins->mem_segment;
+    mem.addr_width = pno_mem_flags_addr_width(ins->mem_flags);
+    mem.scale = pno_mem_flags_scale(ins->mem_flags);
+    mem.element_width = pno_mem_flags_element_width(ins->mem_flags);
+    mem.broadcast = pno_mem_flags_broadcast(ins->mem_flags);
+    mem.disp = ins->mem_disp;
+    return mem;
+}
 
 /* Decode one instruction; returns 1..15 on success, non-positive on failure. */
 int pno_dec_decode(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out);

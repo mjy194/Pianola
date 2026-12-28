@@ -90,7 +90,7 @@ group /digit  80/81/83 的 ModRM.reg 字段查 grp 表选操作；FE/FF 的 Grou
 - `LOCK` 记录进 `pno_ins_t.lock`，不在 decode 层校验合法性；
 - 段覆盖记录进 `pno_mem_t.segment`；内存实例通过 `pno_mem_t.addr_width` 保留有效地址宽度；
 - 64 位模式下 `mod=00, rm=101` 始终按 IP 相对处理：默认地址宽度为 RIP 相对，`67` 前缀则为 EIP 相对，且有效地址截断到 32 位；32 位模式下同一编码是绝对 disp32；
-- 立即数按操作数宽度归一化后存入 `pno_opd_t.value.imm`：16/32 位操作数零扩展为对应宽度，64 位操作数保持 64 位。`83` 组 imm8 先符号扩展再按该宽度归一化；
+- 立即数按操作数宽度归一化后存入 `pno_ins_t.imm`（双立即数指令的第二个立即数存入 `imm2`，统一通过 `pno_ins_opd_imm()` 读取）：16/32 位操作数零扩展为对应宽度，64 位操作数保持 64 位。`83` 组 imm8 先符号扩展再按该宽度归一化；
 - REX 只在紧邻 opcode 时生效，其后出现的 legacy 前缀将其清零（SDM 规则）；
 - 近分支的 rel16/rel32 按有效操作数宽度选择，rel8 不受 `66` 影响；在 64 位模式下 `66` 不影响近分支，仍为 rel32；相对目标及 decoder IP 在 16/32 位模式按代码位宽回绕；
 - `REX.W` 对 Jcc rel32 当前被忽略而非报错——已知简化，后续加校验。
@@ -339,19 +339,7 @@ add [rbx+rsi*4+0x20], rcx
 - memory 的 base、index、scale、segment、displacement；
 - immediate 或 relative target 的实际数值。
 
-动态操作数由 `pno_opd_t` 表示，使用 `kind + union`：
-
-```c
-typedef struct pno_opd {
-    pno_opd_kind_t kind;
-    union {
-        pno_reg_t reg;
-        pno_mem_t mem;
-        uint64_t imm;
-        uint64_t rel;
-    } value;
-} pno_opd_t;
-```
+动态操作数以扁平单缓存行布局保存在 `pno_ins_t`（56 字节，8 字节对齐）中，通过 `pno/dec.h` 提供的内联访问器（`pno_ins_opd_kind`、`pno_ins_opd_reg`、`pno_ins_opd_imm`、`pno_ins_opd_rel`、`pno_ins_mem` 及分字段访问器）读取：
 
 `pno_op_role_t` 是静态 form 的角色；`pno_opd_kind_t` 是当前实例的实际形态。二者不能混用：
 
@@ -365,13 +353,13 @@ typedef struct pno_opd {
 
 - 方向、宽度、立即数编码规则属于静态 form；
 - 寄存器编号、立即数值、位移值属于动态实例；
-- `pno_opd_t` 的 `kind` 只表达当前实际编码形态；
+- `pno_ins_t.opd_kind[i]` 只表达当前实际编码形态；
 - `pno_ins_t` 不保存静态操作数角色的重复副本；
-- `pno_mem_t` 当前只定义最小寻址组成，最终 ABI 仍可调整。
+- `pno_mem_t` 用于解包后的内存寻址值视图，实例内部将 `addr_width`/`scale`/`element_width`/`broadcast` 压缩在单字节 `mem_flags` 中。
 
 ## `pno_ins_t`
 
-`pno_ins_t` 是 Decode 和 Lift 之间的实例数据协议。目标是固定大小、紧凑、POD 风格、无动态分配、可复用。
+`pno_ins_t` 是 Decode 和 Lift 之间的实例数据协议。目标是固定大小、紧凑、单缓存行（56 字节、8 字节对齐）、POD 风格、无动态分配、可复用。前 19 字节与 `pno_view_t` 完全一致。
 
 当前接口形态：
 
@@ -381,14 +369,26 @@ typedef struct pno_ins {
     uint8_t len;
     pno_cc_t cc;
     uint8_t lock;
-    pno_dec_mode_t code_size; /* Code bitness when decoded: 16/32/64. */
-
+    pno_dec_mode_t code_size;
     pno_form_t form;
-    pno_opd_t opd[4];
+    uint8_t mask;
+    uint8_t zero;
+    uint16_t vec_width;
+    uint8_t evex_b;
+
+    uint8_t opd_kind[4];
+    uint8_t mem_flags;
+    pno_reg_t reg[4];
+    pno_reg_t mem_base;
+    pno_reg_t mem_index;
+    pno_reg_t mem_segment;
+    uint16_t imm2;
+    int64_t mem_disp;
+    uint64_t imm;
 } pno_ins_t;
 ```
 
-这里的布局仍是阶段性接口，不是最终 ABI。首先验证语义和调用边界，再根据实际指令集合与基准压缩。
+消费者应通过 `pno/dec.h` 的 `static inline` 访问器读取操作数，避免直接依赖 `mem_flags` 位域编码或双立即数字段布局。
 
 ## 向量事务提交（2026-10-20）
 
@@ -1172,3 +1172,58 @@ iced 确认 66 与 F2/F3 混用时，0F 10/11 由 F2/F3 选择 MOVSD/MOVSS，两
 新增三个 libm 实例的最终 PNO/iced 耗时比分别为 FSUBR m64fp 2.92×、MOVUPD 加载 2.16×、VDIVSS 1.33×；MOVUPD 合成存储为 2.21×。本轮补齐覆盖并守住已有路径，尚未消除新形式的性能差距。
 
 [完整报告](../../research/decoder/bench/libm-subr-mov-div-coverage-2026-11-04.json)。
+
+## Core 分层重构契约
+
+`pno_decode_core` 的目标是入口分派，不是新的通用解码器。分层如下：
+
+| 层 | 职责 | 不得承担的职责 |
+|---|---|---|
+| 入口 | 判空、识别首字节编码族、解析既有 FS/REX 入口、选择族解析器 | 提前读取 ModRM/立即数，重新定义前缀优先级 |
+| 编码族 | F3、66/CS、0F、单字节整数各自完成资格检查、读取和操作数构造 | 更新公共 decoder 的 cursor/IP，擅自把回退改成错误 |
+| 成功提交 | 清除未使用操作数、写 vector 属性和公共头部 | 读取输入或进行任何可能失败的检查 |
+| 公共事务 | 按编码族选择直接输出/暂存策略，成功后发布输出和 cursor/IP | 在失败或回退后发布部分结果 |
+
+公共 core 保留三态返回：0 表示交回通用路径，负值为终止错误，正值为已完成的指令长度。
+内部族解析器额外使用大于 15 的 `pno_simple_finish_t` 表示已完成输入检查、等待共享尾部提交；
+已完整提交的结果携带 `PNO_SIMPLE_COMMITTED + len`，其数值范围与错误、回退和待提交类型分离；
+调用方直接复用已经计算的长度，不重新读取事务 cursor 计算一次。
+解析器按需通过 form/cc 标量输出参数传递结果，不构造完整指令中间对象；无关的模式、IP 和输出参数不进入族接口。
+事务、指令输出、form/cc 结果槽是不同对象；提取后的解析器保留 `PNO_RESTRICT` 契约，
+避免把局部结果写入误当作可能改写输入、前缀或操作码表的别名操作。
+`restrict` 放在参数边界上；同一作用域的 `out/view` 是从 `dst_ptr` 派生的普通类型视图，
+不再给这些局部别名重复附加 `restrict`。
+每个调用点只接收该编码族实际可能返回的提交类型，再跳到共享尾部；不把所有成功结果
+汇入第二次通用分派。已解析的前缀以只读指针传入，不能按值复制到族解析器的栈上。
+入口保留不可变的起始地址，成功长度由该地址与最终 cursor 计算；提交器不重新读取可变事务中的 start。
+FS/REX 入口先保留 rex/segment 标量，再为选中的 map 构造前缀对象；族解析器通过只读指针复用。
+16/32 位模式在公共入口校验参数和 END 后独立分派；保持原有 IP 回绕与事务发布规则。
+
+64 位 full 按原暂存资格分开编译：直接输出内核留在公共入口，需暂存的族进入
+`pno_decode_staged64`。后者用常量 `pno_core_policy_t` 实例化各族事务；每个实例拥有
+自己的结果对象，F3 的不透明扩展调用不再混入其他族的局部数据流。常量策略在内联时消除，
+不是额外的逐指令分类元数据。Probe 和 16/32 位入口使用 `PNO_CORE_ANY`，保留既有检查路径。
+
+
+入口沿用裸 NOP、F3、C5 VZEROALL、67 CALL、66/CS、FS/REX 与 opcode map 的原有资格和暂存要求。
+专用化只省去公共入口已经确认的头部条件；ModRM、地址和立即数检查不前移。不合格的族仍返回 0 并重置 cursor 后回退。
+既有裸 VEX/EVEX、F2、x87 扩展路径保留；不引入额外的入口分类元数据或查找表。
+Probe 保持原来的向量回退路径，不擅自抹平 full/probe 在既有非法输入上的返回差异。
+
+0F 按互斥 opcode 组路由到 rel32、NOP、GPR、SSE 搬运、SETcc、扩展加载解析器。
+core 的 `flatten` 属性固定热路径寻址内联契约，避免新增编码族改变编译器预算后，
+把 `pno_modrm_mem` 意外变成每条内存指令的额外调用；既有 noinline 扩展仍保持独立。
+
+回退允许局部 `tx.cur` 前移；公共入口仍从 `fast_cur` 重置后调用通用路径。
+普通直接输出必须完成全部可失败读取才写输出（内存带立即数路径通过 `pno_modrm_mem_tail` 在写入扁平内存字段前确认尾部预算并保留 15 字节错误优先级）；0F/F3 等既有暂存路径允许先写暂存，
+但不得发布。MOVAPS 和 F3 的专用完整提交器是同一成功契约的实现，不再重复提交头部。
+
+拆分使用静态内联函数和显式参数，不引入堆分配、全指令中间表示或额外 56 字节整结构复制。
+`is_probe` 继续是编译期常量；探测不得写操作数。各族保留原有检查顺序，尤其是
+15 字节上限、截断、非法前缀/ModRM 和地址/立即数读取之间的先后关系。
+
+实施顺序：先抽出不可失败的成功提交原语，为独立族解析器提供终点；再拆前缀和
+opcode map 入口；最后按编码形状拆单字节整数解析，使 core 仅保留路由。
+每一阶段单独运行测试、固定 iced 差分、错误/回滚基线比较，以及 CPU7/CPU9 上
+输出缓冲区相对 64 字节对齐基址偏移 0/8/32 的性能比较。输入位置不随偏移改变。
+完整 libm 和既有保护流均是接受门槛，不能用提取目标流加速替代整流结果。
