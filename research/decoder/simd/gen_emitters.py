@@ -305,7 +305,7 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
     else:
         scale = '(uint8_t)(vec_width / 8)' if known_vec_width else '(uint8_t)(vec_width ? vec_width / 8 : 1)'
     mem.extend(['pno_vec_scale_disp(pfx, pno_mod(modrm),',
-                f'    {scale}, {bcast_w}, {target});'])
+                f'    {scale}, {bcast_w}, (uint8_t)((info >> 40) & 1u), {target});'])
     indent = '' if c == 'PNO_RC_MEM' or memory_only else '    '
     parse.extend(indent + line for line in mem)
     if c != 'PNO_RC_MEM' and not memory_only:

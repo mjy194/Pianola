@@ -208,7 +208,8 @@ static inline __attribute__((always_inline)) int pno_vec_emit_ip_imm(
     out->opd_kind[2] = PNO_OPD_MEM;
     out->mem_base = base;
     out->mem_disp = pno_ip_rel_disp(start_ip, len, disp, base);
-    pno_vec_scale_disp(pfx, 0, (uint8_t)((uint16_t)info / 8), 0, out);
+    pno_vec_scale_disp(pfx, 0, (uint8_t)((uint16_t)info / 8), 0,
+                       (uint8_t)((info >> 40) & 1u), out);
     out->opd_kind[3] = PNO_OPD_IMM;
     out->imm = imm;
     return len;
@@ -245,7 +246,8 @@ static inline __attribute__((always_inline)) int pno_vec_commit_sib_imm(
     out->mem_segment = pfx->seg;
     out->mem_flags = m_flags;
     out->mem_disp = disp;
-    pno_vec_scale_disp(pfx, mod, (uint8_t)((uint16_t)info / 8), 0, out);
+    pno_vec_scale_disp(pfx, mod, (uint8_t)((uint16_t)info / 8), 0,
+                       (uint8_t)((info >> 40) & 1u), out);
     return len;
 }
 
@@ -279,6 +281,43 @@ static inline __attribute__((always_inline)) int pno_vec_emit_sib_imm(
 #include "vec_emitters.def"
 
 
+
+/* Validate per-form encoding constraints right after reading ModRM and before
+ * entering any operand emitter. Family checks fold away for constant `fam`. */
+static inline __attribute__((always_inline)) int pno_vec_check_constraints(
+    uint16_t vc, pno_dec_mode_t mode, const pno_pfx_t *pfx,
+    unsigned fam, uint8_t modrm, int has_modrm) {
+    int mod3 = pno_mod(modrm) == 3;
+    if (has_modrm && !(vc & (mod3 ? PNO_VC_MOD_REG : PNO_VC_MOD_MEM)))
+        return 0;
+    if (fam == PNO_VEC_FAM_VEX) {
+        if (!(vc & (PNO_VC_VEX_L0 << pfx->vex_l)))
+            return 0;
+        if ((vc & PNO_VC_VVVV_ZERO) && pfx->vex_vvvv != 0)
+            return 0;
+        if ((vc & PNO_VC_VVVV_ZERO_MEM) && !mod3 && pfx->vex_vvvv != 0)
+            return 0;
+        if ((vc & PNO_VC_VVVV_MASK) && (pno_vvvv(pfx, mode) & ~7u) != 0)
+            return 0;
+    } else if (fam == PNO_VEC_FAM_EVEX) {
+        if (pfx->evex_b && !(vc & (mod3 ? PNO_VC_EVEX_B_REG : PNO_VC_EVEX_B_MEM)))
+            return 0;
+        if (!(mod3 && pfx->evex_b) && !(vc & (PNO_VC_EVEX_L128 << pfx->vex_l)))
+            return 0;
+        if (pfx->evex_aaa && !(vc & PNO_VC_EVEX_MASK))
+            return 0;
+        if (pfx->evex_z && (!pfx->evex_aaa
+                            || !(vc & (mod3 ? PNO_VC_EVEX_ZERO_REG : PNO_VC_EVEX_ZERO_MEM))))
+            return 0;
+        if ((vc & PNO_VC_VVVV_ZERO) && pfx->vex_vvvv != 0)
+            return 0;
+        if ((vc & PNO_VC_VVVV_ZERO_MEM) && !mod3 && pfx->vex_vvvv != 0)
+            return 0;
+        if ((vc & PNO_VC_VVVV_MASK) && (pfx->vex_vvvv & ~7u) != 0)
+            return 0;
+    }
+    return 1;
+}
 
 /*
  * SIMD/vector decode driven entirely by the form's vec_src/vec_cls arrays.
@@ -321,6 +360,9 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
     if (!(emit & 0xffu))
         return PNO_DEC_UNSUPPORTED;
 
+    uint16_t vc = pno_vec_constraints[form];
+    uint64_t bcast_bit = (uint64_t)((vc & PNO_VC_EVEX_B_MEM) != 0) << 40;
+
     /* This generated shape always has ModRM and vector operands. Prepare it
      * before the generic flags/VZERO checks; fixed-128 width still uses the
      * shared width rule. VEX 0F (including C5) retains generic preparation
@@ -331,25 +373,30 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
         rc = pno_tx_read_u8(tx, &modrm);
         if (rc)
             return rc;
+        if (__builtin_expect(!pno_vec_check_constraints(vc, mode, pfx, fam, modrm, 1), 0))
+            return PNO_DEC_INVALID;
         vec_width = pno_vec_width(pfx, fam, (uint8_t)(emit >> 8));
         rc = PNO_VEC_IMM_EMITTER(tx, pfx, start_ip, out, modrm,
-                                ((uint64_t)mode << 16) | vec_width);
+                                ((uint64_t)mode << 16) | vec_width | bcast_bit);
     } else {
-        if (emit & (PNO_VEC_HAS_MODRM << 8)) {
+        int has_modrm = (emit & (PNO_VEC_HAS_MODRM << 8)) != 0;
+        if (has_modrm) {
             rc = pno_tx_read_u8(tx, &modrm);
             if (rc)
                 return rc;
         }
+        if (__builtin_expect(!pno_vec_check_constraints(vc, mode, pfx, fam, modrm, has_modrm), 0))
+            return PNO_DEC_INVALID;
         uint8_t vflags = (uint8_t)(emit >> 8);
         vec_width = (vflags & PNO_VEC_HAS_VEC)
             ? pno_vec_width(pfx, fam, vflags) : 0;
         if (form == PNO_FORM_VEC_VZEROUPPER || form == PNO_FORM_VEC_VZEROALL)
             vec_width = pno_vec_width(pfx, fam, vflags);
 
-        /* info[15:0] is width, followed by mode, family and opcode bytes. */
+        /* info[15:0] is width, followed by mode, family, opcode, and bcast bit. */
         uint32_t tag = (uint32_t)mode | (fam << 8) | ((uint32_t)opcode << 16);
         rc = pno_vec_emit_fn[(emit & 0xffu) - 1](tx, pfx, start_ip, out, modrm,
-                                               ((uint64_t)tag << 16) | vec_width);
+                                               ((uint64_t)tag << 16) | vec_width | bcast_bit);
     }
     if (rc <= 0)
         return rc;
