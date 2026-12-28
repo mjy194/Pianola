@@ -383,11 +383,9 @@ int pno_vec_prefix_path(pno_dec_tx_t *tx, pno_dec_mode_t mode,
                         const pno_pfx_t *pfx, uint8_t opcode,
                         uint64_t start_ip, pno_ins_t *out);
 
-/* One SIMD/vector instruction, driven by the generated tables (dec_vec.c). */
-/* Same vector ABI keeps the legacy scalar call site and its frame stable. */
+/* One-byte legacy rows in the generated vector tables. */
 int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
-                   unsigned fam, unsigned map, unsigned pp, unsigned w,
-                   uint8_t opcode, uint64_t start_ip, pno_ins_t *out);
+                           uint8_t opcode, uint64_t start_ip, pno_ins_t *out);
 
 int pno_decode_vec(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
                    unsigned fam, unsigned map, unsigned pp, unsigned w,
