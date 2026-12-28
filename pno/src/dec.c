@@ -19,8 +19,21 @@ bool pno_dec_init(pno_dec_t *d, const void *buf, size_t sz, uint64_t ip, pno_dec
 static inline int pno_tx_need(const pno_dec_tx_t *tx, size_t n) {
     if ((size_t)(tx->cur - tx->start) + n > PNO_MAX_INSN_LEN)
         return PNO_DEC_TOO_LONG;
-    if ((size_t)(tx->end - tx->cur) < n)
+    if (tx->cur > tx->end || (size_t)(tx->end - tx->cur) < n)
         return PNO_DEC_TRUNCATED;
+    return 0;
+}
+
+static inline int pno_tx_sub_tail(
+    const pno_dec_tx_t *tx, size_t tail_len, pno_dec_tx_t *mtx) {
+    if ((size_t)(tx->cur - tx->start) + tail_len > PNO_MAX_INSN_LEN)
+        return PNO_DEC_TOO_LONG;
+    if (tx->cur > tx->end || (size_t)(tx->end - tx->cur) < tail_len)
+        return PNO_DEC_TRUNCATED;
+    mtx->cur = tx->cur;
+    mtx->start = tx->start;
+    mtx->end = tx->end - tail_len;
+    mtx->has_mem = 0;
     return 0;
 }
 
@@ -89,7 +102,7 @@ static inline int pno_probe_skip_mem(pno_dec_tx_t *tx, uint8_t mod, uint8_t rm) 
         if (cur >= end) return PNO_DEC_TRUNCATED;
         cur++;
     } else if (mod == 2 || disp32) {
-        if ((size_t)(end - cur) < 4) return PNO_DEC_TRUNCATED;
+        if (end - cur < 4) return PNO_DEC_TRUNCATED;
         cur += 4;
     }
     tx->cur = cur;
@@ -1179,9 +1192,12 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                     return 0;
                 tx->cur++;
             } else {
+                pno_dec_tx_t mtx;
+                int rc = pno_tx_sub_tail(tx, 1, &mtx);
+                if (rc)
+                    return rc;
                 uint8_t addr_width = pno_address_width(mode, &pfx);
-                pno_dec_tx_t mtx = { tx->cur, tx->start, tx->end - 1, 0 };
-                int rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
+                rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
                 if (rc)
                     return rc;
                 tx->cur = mtx.cur;
@@ -1274,9 +1290,12 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                     return 0;
                 tx->cur += 4;
             } else {
+                pno_dec_tx_t mtx;
+                int rc = pno_tx_sub_tail(tx, 4, &mtx);
+                if (rc)
+                    return rc;
                 uint8_t addr_width = pno_address_width(mode, &pfx);
-                pno_dec_tx_t mtx = { tx->cur, tx->start, tx->end - 4, 0 };
-                int rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
+                rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
                 if (rc)
                     return rc;
                 tx->cur = mtx.cur;
@@ -1442,9 +1461,12 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                     return 0;
                 tx->cur++;
             } else {
+                pno_dec_tx_t mtx;
+                int rc = pno_tx_sub_tail(tx, 1, &mtx);
+                if (rc)
+                    return rc;
                 uint8_t addr_width = pno_address_width(mode, &pfx);
-                pno_dec_tx_t mtx = { tx->cur, tx->start, tx->end - 1, 0 };
-                int rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
+                rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
                 if (rc)
                     return rc;
                 tx->cur = mtx.cur;
@@ -1493,9 +1515,12 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                     return 0;
                 tx->cur++;
             } else {
+                pno_dec_tx_t mtx;
+                int rc = pno_tx_sub_tail(tx, 1, &mtx);
+                if (rc)
+                    return rc;
                 uint8_t addr_width = pno_address_width(mode, &pfx);
-                pno_dec_tx_t mtx = { tx->cur, tx->start, tx->end - 1, 0 };
-                int rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
+                rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
                 if (rc)
                     return rc;
                 tx->cur = mtx.cur;
@@ -1578,11 +1603,12 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                             return 0;
                         tx->cur++;
                     } else {
-                        if (tx->cur >= tx->end)
-                            return 0;
+                        pno_dec_tx_t mtx;
+                        int rc = pno_tx_sub_tail(tx, 1, &mtx);
+                        if (rc)
+                            return rc;
                         uint8_t addr_width = pno_address_width(mode, &pfx);
-                        pno_dec_tx_t mtx = { tx->cur, tx->start, tx->end - 1, 0 };
-                        int rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
+                        rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
                         if (rc)
                             return rc;
                         tx->cur = mtx.cur;
@@ -1621,11 +1647,12 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                             return 0;
                         tx->cur += 4;
                     } else {
-                        if ((size_t)(tx->end - tx->cur) < 4)
-                            return 0;
+                        pno_dec_tx_t mtx;
+                        int rc = pno_tx_sub_tail(tx, 4, &mtx);
+                        if (rc)
+                            return rc;
                         uint8_t addr_width = pno_address_width(mode, &pfx);
-                        pno_dec_tx_t mtx = { tx->cur, tx->start, tx->end - 4, 0 };
-                        int rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
+                        rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
                         if (rc)
                             return rc;
                         tx->cur = mtx.cur;

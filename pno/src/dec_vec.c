@@ -95,7 +95,7 @@ static __attribute__((cold, noinline)) int pno_vec_sib_disp8_error(pno_dec_tx_t 
 
 static inline int pno_vec_read_sib_disp8(pno_dec_tx_t *tx, uint16_t *out) {
     if (__builtin_expect((size_t)(tx->cur - tx->start) + 2 <= PNO_MAX_INSN_LEN
-                         && (size_t)(tx->end - tx->cur) >= 2, 1)) {
+                         && tx->end - tx->cur >= 2, 1)) {
         memcpy(out, tx->cur, 2);
         tx->cur += 2;
         return 0;
@@ -120,7 +120,7 @@ static __attribute__((cold, noinline)) int pno_vec_sib_disp32_error(pno_dec_tx_t
 static inline int pno_vec_read_sib_disp32(
     pno_dec_tx_t *tx, uint8_t *sib, int32_t *disp) {
     if (__builtin_expect((size_t)(tx->cur - tx->start) + 5 <= PNO_MAX_INSN_LEN
-                         && (size_t)(tx->end - tx->cur) >= 5, 1)) {
+                         && tx->end - tx->cur >= 5, 1)) {
         *sib = tx->cur[0];
         memcpy(disp, tx->cur + 1, 4);
         tx->cur += 5;
@@ -172,7 +172,7 @@ static __attribute__((noinline)) int pno_vec_emit_reg_imm(
 static __attribute__((noinline)) int pno_vec_disp_imm_error(pno_dec_tx_t *tx) {
     if ((size_t)(tx->cur - tx->start) + 4 > PNO_MAX_INSN_LEN)
         return PNO_DEC_TOO_LONG;
-    if ((size_t)(tx->end - tx->cur) < 4)
+    if (tx->end - tx->cur < 4)
         return PNO_DEC_TRUNCATED;
     tx->cur += 4;
     if ((size_t)(tx->cur - tx->start) >= PNO_MAX_INSN_LEN)
@@ -190,7 +190,7 @@ static inline __attribute__((always_inline)) int pno_vec_emit_ip_imm(
     uint8_t imm;
     tx->has_mem = 1;
     if (__builtin_expect((size_t)(tx->cur - tx->start) + 5 <= PNO_MAX_INSN_LEN
-                         && (size_t)(tx->end - tx->cur) >= 5, 1)) {
+                         && tx->end - tx->cur >= 5, 1)) {
         memcpy(&disp, tx->cur, 4);
         imm = tx->cur[4];
         tx->cur += 5;
