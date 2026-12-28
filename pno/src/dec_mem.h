@@ -4,32 +4,35 @@
 
 #include "dec_read.h"
 
-static int pno_modrm_addr16(
-    pno_dec_tx_t *tx, uint8_t mod, uint8_t rm, pno_mem_t *mem) {
+static __attribute__((noinline, cold)) int pno_modrm_addr16(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t mod, uint8_t rm, pno_ins_t *out) {
+    pno_reg_t m_base = PNO_REG_NONE;
+    pno_reg_t m_index = PNO_REG_NONE;
+    int64_t m_disp = 0;
     int rc;
 
     switch (rm) {
     case 0:
-        mem->base = PNO_REG_RBX;
-        mem->index = PNO_REG_RSI;
+        m_base = PNO_REG_RBX;
+        m_index = PNO_REG_RSI;
         break;
     case 1:
-        mem->base = PNO_REG_RBX;
-        mem->index = PNO_REG_RDI;
+        m_base = PNO_REG_RBX;
+        m_index = PNO_REG_RDI;
         break;
     case 2:
-        mem->base = PNO_REG_RBP;
-        mem->index = PNO_REG_RSI;
+        m_base = PNO_REG_RBP;
+        m_index = PNO_REG_RSI;
         break;
     case 3:
-        mem->base = PNO_REG_RBP;
-        mem->index = PNO_REG_RDI;
+        m_base = PNO_REG_RBP;
+        m_index = PNO_REG_RDI;
         break;
     case 4:
-        mem->base = PNO_REG_RSI;
+        m_base = PNO_REG_RSI;
         break;
     case 5:
-        mem->base = PNO_REG_RDI;
+        m_base = PNO_REG_RDI;
         break;
     case 6:
         if (mod == 0) {
@@ -38,13 +41,13 @@ static int pno_modrm_addr16(
             rc = pno_tx_read_u16(tx, &disp);
             if (rc)
                 return rc;
-            mem->disp = disp;
-            return 0;
+            m_disp = disp;
+            goto commit;
         }
-        mem->base = PNO_REG_RBP;
+        m_base = PNO_REG_RBP;
         break;
     case 7:
-        mem->base = PNO_REG_RBX;
+        m_base = PNO_REG_RBX;
         break;
     }
 
@@ -54,15 +57,23 @@ static int pno_modrm_addr16(
         rc = pno_tx_read_i8(tx, &disp);
         if (rc)
             return rc;
-        mem->disp = disp;
+        m_disp = disp;
     } else if (mod == 2) {
         int16_t disp;
 
         rc = pno_tx_read_i16(tx, &disp);
         if (rc)
             return rc;
-        mem->disp = disp;
+        m_disp = disp;
     }
+
+commit:
+    tx->has_mem = 1;
+    out->mem_base = m_base;
+    out->mem_index = m_index;
+    out->mem_segment = pfx->seg;
+    out->mem_flags = 0; /* addr_width=16 (0), scale=1 (0), element_width=0, broadcast=0 */
+    out->mem_disp = m_disp;
     return 0;
 }
 
@@ -74,38 +85,25 @@ static int pno_modrm_addr16(
 #undef PNO_SIB_PAIR8
 #undef PNO_ADDR32_FN
 
-static inline pno_mem_t *pno_modrm_mem_init(
-    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t addr_width, pno_opd_t *opd) {
-    pno_mem_t *mem;
-    opd->kind = PNO_OPD_MEM;
-    mem = &opd->value.mem;
+static inline void pno_modrm_mem_init(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t addr_width, pno_ins_t *out) {
     tx->has_mem = 1;
-    mem->base = PNO_REG_NONE;
-    mem->index = PNO_REG_NONE;
-    mem->segment = pfx->seg;
-    mem->addr_width = addr_width;
-    mem->scale = 1;
-    mem->element_width = 0;
-    mem->broadcast = 0;
-    mem->disp = 0;
-    return mem;
+    out->mem_base = PNO_REG_NONE;
+    out->mem_index = PNO_REG_NONE;
+    out->mem_segment = pfx->seg;
+    out->mem_flags = (uint8_t)((addr_width >> 5) & 3u);
+    out->mem_disp = 0;
 }
 
 /* Shared memory r/m parser. Scalar callers can keep it out of line; vector
- * emitters see the body so checked reads and temporary fields can fold. */
+ * emitters see the body so checked reads and temporary fields can fold.
+ * Commits directly to out->mem_* only after all fallible reads succeed. */
 static int pno_modrm_mem(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode, uint8_t mod, uint8_t rm,
-    uint8_t addr_width, pno_opd_t *opd) {
-    pno_mem_t *mem;
-    int rc;
-
-    mem = pno_modrm_mem_init(tx, pfx, addr_width, opd);
-
-    if (addr_width == 16)
-        rc = pno_modrm_addr16(tx, mod, rm, mem);
-    else
-        rc = pno_modrm_addr32_64(tx, pfx, mode, mod, rm, addr_width, mem);
-    return rc;
+    uint8_t addr_width, pno_ins_t *out) {
+    if (__builtin_expect(addr_width == 16, 0))
+        return pno_modrm_addr16(tx, pfx, mod, rm, out);
+    return pno_modrm_addr32_64(tx, pfx, mode, mod, rm, addr_width, out);
 }
 
 /* The caller has established a RIP/EIP base. Use that classification
@@ -133,7 +131,7 @@ static inline int pno_probe_skip_mem(
         if (need) {
             if ((size_t)(cur - start) + need > PNO_MAX_INSN_LEN)
                 return PNO_DEC_TOO_LONG;
-            if ((size_t)(end - cur) < need)
+            if (end - cur < (ptrdiff_t)need)
                 return PNO_DEC_TRUNCATED;
             tx->cur = cur + need;
         }
@@ -160,12 +158,19 @@ static inline int pno_probe_skip_mem(
     } else if (mod == 2 || disp32) {
         if ((size_t)(cur - start) + 4 > PNO_MAX_INSN_LEN)
             return PNO_DEC_TOO_LONG;
-        if ((size_t)(end - cur) < 4)
+        if (end - cur < 4)
             return PNO_DEC_TRUNCATED;
         cur += 4;
     }
     tx->cur = cur;
     return 0;
+}
+
+static inline __attribute__((always_inline)) void pno_fixup_ip_rel(
+    pno_ins_t *out, uint64_t start_ip, uint8_t len) {
+    pno_reg_t base = out->mem_base;
+    if (__builtin_expect(base == PNO_REG_RIP || base == PNO_REG_EIP, 0))
+        out->mem_disp = pno_ip_rel_disp(start_ip, len, out->mem_disp, base);
 }
 
 #endif
