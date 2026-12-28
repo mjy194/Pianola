@@ -1465,9 +1465,28 @@ static int test_ins_flat_layout_and_accessors(void) {
         ins.imm2 = 0x56u;
         if (pno_ins_opd_imm(&ins, 0) != 0x1234ULL
             || pno_ins_opd_imm(&ins, 1) != 0x56ULL
+            || pno_ins_opd_imm(&ins, 4) != 0ULL
+            || pno_ins_opd_imm(&ins, 5) != 0ULL
+            || pno_ins_opd_rel(&ins, 0) != 0x1234ULL
+            || pno_ins_opd_rel(&ins, 4) != 0ULL
             || pno_ins_opd_kind(&ins, 4) != PNO_OPD_NONE
             || pno_ins_opd_reg(&ins, 4) != PNO_REG_NONE) {
             fprintf(stderr, "[flat_layout] FAIL: dual-imm or bounds check failed\n");
+            return 1;
+        }
+
+        /* Non-zero ins.imm with NO preceding PNO_OPD_IMM must still return 0 for idx >= 4. */
+        memset(&ins, 0, sizeof(ins));
+        ins.opd_kind[0] = PNO_OPD_REG;
+        ins.opd_kind[1] = PNO_OPD_MEM;
+        ins.imm = 0xdeadbeefcafebabeULL;
+        ins.imm2 = 0x7777u;
+        if (pno_ins_opd_imm(&ins, 4) != 0ULL
+            || pno_ins_opd_imm(&ins, 100) != 0ULL
+            || pno_ins_opd_imm(&ins, ~0u) != 0ULL
+            || pno_ins_opd_rel(&ins, 4) != 0ULL
+            || pno_ins_opd_rel(&ins, ~0u) != 0ULL) {
+            fprintf(stderr, "[flat_layout] FAIL: out-of-bounds imm/rel returned non-zero\n");
             return 1;
         }
     }
@@ -1624,29 +1643,147 @@ static int test_mtx_truncated_mem_operands(void) {
         checks++;
     }
 
-    /* Verify PNO_DEC_TOO_LONG precedence over PNO_DEC_TRUNCATED (>15B with mem+imm). */
+    /* Verify PNO_DEC_TOO_LONG precedence over PNO_DEC_TRUNCATED across the 15-byte boundary. */
     {
-        static const uint8_t opcodes[] = { 0x81, 0xc7, 0xf7 };
-        for (size_t i = 0; i < sizeof(opcodes); i++) {
-            uint8_t *buf = (uint8_t *)malloc(15);
+        static const struct {
+            uint8_t bytes[17];
+            uint8_t full_len;
+            uint8_t input_len;
+            int expected_rc;
+            const char *name;
+        } boundary_cases[] = {
+            /* 11 prefixes + opcode + [rax] + imm32 => full 17B > 15B, 15B input => TOO_LONG */
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x00, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "grp1_imm32_mem_17b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xc7, 0x00, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "mov_rm_imm32_mem_17b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xf7, 0x00, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "test_rm_imm32_mem_17b_in15" },
+
+            /* 7 prefixes + opcode + [rax+disp32] + imm32 => full 17B > 15B:
+             * 15B input (disp32 complete, 2B imm32) => TOO_LONG;
+             * 13B input (disp32 complete, 0B imm32) => TOO_LONG;
+             * 12B input (disp32 truncated at 3B, <= 15B) => TRUNCATED. */
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "grp1_imm32_d32_17b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              17, 13, PNO_DEC_TOO_LONG, "grp1_imm32_d32_17b_in13" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              17, 12, PNO_DEC_TRUNCATED, "grp1_imm32_d32_17b_in12" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xc7, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "mov_rm_imm32_d32_17b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xf7, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "test_rm_imm32_d32_17b_in15" },
+
+            /* 6 prefixes + 0x81 + SIB + disp32 + imm32 => full 17B > 15B, 15B input => TOO_LONG */
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x84, 0x24, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "grp1_imm32_sib_d32_17b_in15" },
+
+            /* 9 prefixes + imm8 forms with disp32 => full 16B > 15B, 15B input => TOO_LONG */
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x83, 0x80, 0x01, 0x02, 0x03, 0x04, 0x7f, 0x00 },
+              16, 15, PNO_DEC_TOO_LONG, "grp1_imm8s_d32_16b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x80, 0x80, 0x01, 0x02, 0x03, 0x04, 0x7f, 0x00 },
+              16, 15, PNO_DEC_TOO_LONG, "grp1_imm8_d32_16b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xc6, 0x80, 0x01, 0x02, 0x03, 0x04, 0x7f, 0x00 },
+              16, 15, PNO_DEC_TOO_LONG, "mov_rm_imm8_d32_16b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xc1, 0xa0, 0x01, 0x02, 0x03, 0x04, 0x03, 0x00 },
+              16, 15, PNO_DEC_TOO_LONG, "grp2_imm8_d32_16b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xf6, 0x80, 0x01, 0x02, 0x03, 0x04, 0x55, 0x00 },
+              16, 15, PNO_DEC_TOO_LONG, "test_rm8_imm8_d32_16b_in15" },
+
+            /* 8 prefixes + 0x66 + 0x81 + disp32 + imm16 => full 17B > 15B, 15B input => TOO_LONG */
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x66,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22 },
+              17, 15, PNO_DEC_TOO_LONG, "grp1_imm16_d32_17b_in15" },
+
+            /* Full instruction == 15B (<= 15B) but input truncated => must still be TRUNCATED */
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44, 0x00, 0x00 },
+              15, 13, PNO_DEC_TRUNCATED, "grp1_imm32_d32_15b_in13" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44, 0x00, 0x00 },
+              15, 14, PNO_DEC_TRUNCATED, "grp1_imm32_d32_15b_in14" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44, 0x00, 0x00 },
+              15, 15, 15, "grp1_imm32_d32_15b_full" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x83, 0x80, 0x01, 0x02, 0x03, 0x04, 0x7f, 0x00, 0x00 },
+              15, 14, PNO_DEC_TRUNCATED, "grp1_imm8s_d32_15b_in14" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x83, 0x80, 0x01, 0x02, 0x03, 0x04, 0x7f, 0x00, 0x00 },
+              15, 15, 15, "grp1_imm8s_d32_15b_full" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x66,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x00, 0x00 },
+              15, 14, PNO_DEC_TRUNCATED, "grp1_imm16_d32_15b_in14" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x66,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x00, 0x00 },
+              15, 15, 15, "grp1_imm16_d32_15b_full" },
+        };
+        for (size_t i = 0; i < sizeof(boundary_cases) / sizeof(boundary_cases[0]); i++) {
+            size_t in_len = boundary_cases[i].input_len;
+            uint8_t *buf = (uint8_t *)malloc(in_len);
             if (!buf)
                 return 1;
-            memset(buf, 0x2e, 11); /* 11 CS prefixes */
-            buf[11] = opcodes[i];
-            buf[12] = 0x00; /* [rax], needs 4-byte imm => total 17 bytes > 15 */
-            buf[13] = 0x11;
-            buf[14] = 0x22;
+            memcpy(buf, boundary_cases[i].bytes, in_len);
 
             pno_dec_t dec;
             pno_ins_t ins, before;
             memset(&ins, 0xA5, sizeof(ins));
             before = ins;
-            if (!pno_dec_init(&dec, buf, 15, 0x5000, PNO_DEC_MODE_64)
-                || pno_dec_decode(&dec, &ins) != PNO_DEC_TOO_LONG
-                || dec.p != buf || dec.ip != 0x5000
-                || memcmp(&ins, &before, sizeof(ins)) != 0) {
+            if (!pno_dec_init(&dec, buf, in_len, 0x5000, PNO_DEC_MODE_64)) {
                 free(buf);
-                fprintf(stderr, "[mtx_trunc] FAIL: TOO_LONG check opcode=0x%02x\n", opcodes[i]);
+                return 1;
+            }
+            int rc = pno_dec_decode(&dec, &ins);
+            if (rc != boundary_cases[i].expected_rc) {
+                free(buf);
+                fprintf(stderr,
+                        "[mtx_trunc] FAIL: boundary decode %s rc=%d (expected %d)\n",
+                        boundary_cases[i].name, rc, boundary_cases[i].expected_rc);
+                return 1;
+            }
+            if (rc < 0 && (dec.p != buf || dec.ip != 0x5000
+                           || memcmp(&ins, &before, sizeof(ins)) != 0)) {
+                free(buf);
+                fprintf(stderr, "[mtx_trunc] FAIL: boundary decode rollback %s\n",
+                        boundary_cases[i].name);
+                return 1;
+            }
+
+            pno_view_t view, view_before;
+            memset(&view, 0xA5, sizeof(view));
+            view_before = view;
+            if (!pno_dec_init(&dec, buf, in_len, 0x5000, PNO_DEC_MODE_64)) {
+                free(buf);
+                return 1;
+            }
+            rc = pno_dec_probe(&dec, &view);
+            if (rc != boundary_cases[i].expected_rc) {
+                free(buf);
+                fprintf(stderr,
+                        "[mtx_trunc] FAIL: boundary probe %s rc=%d (expected %d)\n",
+                        boundary_cases[i].name, rc, boundary_cases[i].expected_rc);
+                return 1;
+            }
+            if (rc < 0 && (dec.p != buf || dec.ip != 0x5000
+                           || memcmp(&view, &view_before, sizeof(view)) != 0)) {
+                free(buf);
+                fprintf(stderr, "[mtx_trunc] FAIL: boundary probe rollback %s\n",
+                        boundary_cases[i].name);
                 return 1;
             }
             free(buf);

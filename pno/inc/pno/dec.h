@@ -935,7 +935,9 @@ static inline pno_reg_t pno_ins_opd_reg(const pno_ins_t *ins, unsigned idx) {
 }
 
 static inline uint64_t pno_ins_opd_imm(const pno_ins_t *ins, unsigned idx) {
-    for (unsigned i = 0; i < idx && i < 4u; i++) {
+    if (idx >= 4u)
+        return 0;
+    for (unsigned i = 0; i < idx; i++) {
         if (ins->opd_kind[i] == PNO_OPD_IMM)
             return (uint64_t)ins->imm2;
     }
@@ -943,8 +945,7 @@ static inline uint64_t pno_ins_opd_imm(const pno_ins_t *ins, unsigned idx) {
 }
 
 static inline uint64_t pno_ins_opd_rel(const pno_ins_t *ins, unsigned idx) {
-    (void)idx;
-    return ins->imm;
+    return idx < 4u ? ins->imm : 0;
 }
 
 static inline pno_reg_t pno_ins_mem_base(const pno_ins_t *ins) {

@@ -26,13 +26,16 @@ static inline int pno_tx_need(const pno_dec_tx_t *tx, size_t n) {
 
 static inline int pno_tx_sub_tail(
     const pno_dec_tx_t *tx, size_t tail_len, pno_dec_tx_t *mtx) {
-    if ((size_t)(tx->cur - tx->start) + tail_len > PNO_MAX_INSN_LEN)
+    size_t used = (size_t)(tx->cur - tx->start);
+    if (used + tail_len > PNO_MAX_INSN_LEN)
         return PNO_DEC_TOO_LONG;
     if (tx->cur > tx->end || (size_t)(tx->end - tx->cur) < tail_len)
         return PNO_DEC_TRUNCATED;
+    size_t max_end_off = PNO_MAX_INSN_LEN - tail_len;
+    size_t buf_end_off = (size_t)(tx->end - tx->start) - tail_len;
     mtx->cur = tx->cur;
     mtx->start = tx->start;
-    mtx->end = tx->end - tail_len;
+    mtx->end = tx->start + (buf_end_off < max_end_off ? buf_end_off : max_end_off);
     mtx->has_mem = 0;
     return 0;
 }
@@ -86,6 +89,69 @@ static inline uint64_t pno_wrap_ip(uint64_t ip, pno_dec_mode_t mode) {
 }
 
 #include "dec_mem.h"
+
+/*
+ * Reclassify a bounded-tail memory decode failure so PNO_DEC_TOO_LONG vs
+ * PNO_DEC_TRUNCATED precedence matches pno_decode_general across the 15-byte
+ * instruction length limit without mutating `out`.
+ */
+static __attribute__((noinline, cold)) int pno_tx_tail_err(
+    const pno_dec_tx_t *tx, size_t tail_len, uint8_t mod, uint8_t rm, uint8_t addr_width) {
+    size_t used = (size_t)(tx->cur - tx->start);
+    size_t avail = tx->cur <= tx->end ? (size_t)(tx->end - tx->cur) : 0;
+
+    if (addr_width == 16) {
+        size_t disp_len = (mod == 0 && rm == 6) ? 2u : (mod == 1 ? 1u : (mod == 2 ? 2u : 0u));
+        if (disp_len) {
+            if (used + disp_len > PNO_MAX_INSN_LEN)
+                return PNO_DEC_TOO_LONG;
+            if (avail < disp_len)
+                return PNO_DEC_TRUNCATED;
+            used += disp_len;
+        }
+    } else {
+        int disp32 = 0;
+        if (rm == 4) {
+            if (used + 1u > PNO_MAX_INSN_LEN)
+                return PNO_DEC_TOO_LONG;
+            if (avail < 1u)
+                return PNO_DEC_TRUNCATED;
+            uint8_t sib = tx->cur[0];
+            used += 1u;
+            avail -= 1u;
+            if ((sib & 7u) == 5u && mod == 0)
+                disp32 = 1;
+        } else if (rm == 5 && mod == 0) {
+            disp32 = 1;
+        }
+        size_t disp_len = (mod == 1) ? 1u : ((mod == 2 || disp32) ? 4u : 0u);
+        if (disp_len) {
+            if (used + disp_len > PNO_MAX_INSN_LEN)
+                return PNO_DEC_TOO_LONG;
+            if (avail < disp_len)
+                return PNO_DEC_TRUNCATED;
+            used += disp_len;
+        }
+    }
+
+    return (used + tail_len > PNO_MAX_INSN_LEN) ? PNO_DEC_TOO_LONG : PNO_DEC_TRUNCATED;
+}
+
+static inline int pno_modrm_mem_tail(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
+    uint8_t mod, uint8_t rm, uint8_t addr_width, size_t tail_len, pno_ins_t *out) {
+    pno_dec_tx_t mtx;
+    int rc = pno_tx_sub_tail(tx, tail_len, &mtx);
+    if (__builtin_expect(rc == 0, 1)) {
+        rc = pno_modrm_mem(&mtx, pfx, mode, mod, rm, addr_width, out);
+        if (__builtin_expect(rc == 0, 1)) {
+            tx->cur = mtx.cur;
+            tx->has_mem = 1;
+            return 0;
+        }
+    }
+    return pno_tx_tail_err(tx, tail_len, mod, rm, addr_width);
+}
 
 static inline int pno_probe_skip_mem(pno_dec_tx_t *tx, uint8_t mod, uint8_t rm) {
     const uint8_t *cur = tx->cur;
@@ -1192,16 +1258,10 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                     return 0;
                 tx->cur++;
             } else {
-                pno_dec_tx_t mtx;
-                int rc = pno_tx_sub_tail(tx, 1, &mtx);
-                if (rc)
-                    return rc;
                 uint8_t addr_width = pno_address_width(mode, &pfx);
-                rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
+                int rc = pno_modrm_mem_tail(tx, &pfx, mode, mod, rm, addr_width, 1, out);
                 if (rc)
                     return rc;
-                tx->cur = mtx.cur;
-                tx->has_mem = 1;
                 int8_t imm8 = (int8_t)*tx->cur++;
                 pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
                 out->opd_kind[0] = PNO_OPD_MEM;
@@ -1290,16 +1350,10 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                     return 0;
                 tx->cur += 4;
             } else {
-                pno_dec_tx_t mtx;
-                int rc = pno_tx_sub_tail(tx, 4, &mtx);
-                if (rc)
-                    return rc;
                 uint8_t addr_width = pno_address_width(mode, &pfx);
-                rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
+                int rc = pno_modrm_mem_tail(tx, &pfx, mode, mod, rm, addr_width, 4, out);
                 if (rc)
                     return rc;
-                tx->cur = mtx.cur;
-                tx->has_mem = 1;
                 uint32_t val32;
                 memcpy(&val32, tx->cur, sizeof(val32));
                 tx->cur += 4;
@@ -1461,16 +1515,10 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                     return 0;
                 tx->cur++;
             } else {
-                pno_dec_tx_t mtx;
-                int rc = pno_tx_sub_tail(tx, 1, &mtx);
-                if (rc)
-                    return rc;
                 uint8_t addr_width = pno_address_width(mode, &pfx);
-                rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
+                int rc = pno_modrm_mem_tail(tx, &pfx, mode, mod, rm, addr_width, 1, out);
                 if (rc)
                     return rc;
-                tx->cur = mtx.cur;
-                tx->has_mem = 1;
                 uint8_t imm8 = *tx->cur++;
                 pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
                 out->opd_kind[0] = PNO_OPD_MEM;
@@ -1515,16 +1563,10 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                     return 0;
                 tx->cur++;
             } else {
-                pno_dec_tx_t mtx;
-                int rc = pno_tx_sub_tail(tx, 1, &mtx);
-                if (rc)
-                    return rc;
                 uint8_t addr_width = pno_address_width(mode, &pfx);
-                rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
+                int rc = pno_modrm_mem_tail(tx, &pfx, mode, mod, rm, addr_width, 1, out);
                 if (rc)
                     return rc;
-                tx->cur = mtx.cur;
-                tx->has_mem = 1;
                 uint8_t imm8 = *tx->cur++;
                 pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
                 out->opd_kind[0] = PNO_OPD_MEM;
@@ -1603,16 +1645,10 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                             return 0;
                         tx->cur++;
                     } else {
-                        pno_dec_tx_t mtx;
-                        int rc = pno_tx_sub_tail(tx, 1, &mtx);
-                        if (rc)
-                            return rc;
                         uint8_t addr_width = pno_address_width(mode, &pfx);
-                        rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
+                        int rc = pno_modrm_mem_tail(tx, &pfx, mode, mod, rm, addr_width, 1, out);
                         if (rc)
                             return rc;
-                        tx->cur = mtx.cur;
-                        tx->has_mem = 1;
                         uint8_t imm8 = *tx->cur++;
                         pno_fixup_ip_rel(out, start_ip, (uint8_t)(tx->cur - tx->start));
                         out->opd_kind[0] = PNO_OPD_MEM;
@@ -1647,16 +1683,10 @@ static inline __attribute__((always_inline)) int pno_decode_core(
                             return 0;
                         tx->cur += 4;
                     } else {
-                        pno_dec_tx_t mtx;
-                        int rc = pno_tx_sub_tail(tx, 4, &mtx);
-                        if (rc)
-                            return rc;
                         uint8_t addr_width = pno_address_width(mode, &pfx);
-                        rc = pno_modrm_mem(&mtx, &pfx, mode, mod, rm, addr_width, out);
+                        int rc = pno_modrm_mem_tail(tx, &pfx, mode, mod, rm, addr_width, 4, out);
                         if (rc)
                             return rc;
-                        tx->cur = mtx.cur;
-                        tx->has_mem = 1;
                         uint32_t val32;
                         memcpy(&val32, tx->cur, sizeof(val32));
                         tx->cur += 4;
