@@ -8,7 +8,7 @@
 static inline int pno_tx_read_u16(pno_dec_tx_t *tx, uint16_t *out) {
     if ((size_t)(tx->cur - tx->start) + 2 > PNO_MAX_INSN_LEN)
         return PNO_DEC_TOO_LONG;
-    if ((size_t)(tx->end - tx->cur) < 2)
+    if (tx->end - tx->cur < 2)
         return PNO_DEC_TRUNCATED;
     memcpy(out, tx->cur, 2);
     tx->cur += 2;
@@ -18,7 +18,7 @@ static inline int pno_tx_read_u16(pno_dec_tx_t *tx, uint16_t *out) {
 static inline int pno_tx_read_u32(pno_dec_tx_t *tx, uint32_t *out) {
     if ((size_t)(tx->cur - tx->start) + 4 > PNO_MAX_INSN_LEN)
         return PNO_DEC_TOO_LONG;
-    if ((size_t)(tx->end - tx->cur) < 4)
+    if (tx->end - tx->cur < 4)
         return PNO_DEC_TRUNCATED;
     memcpy(out, tx->cur, 4);
     tx->cur += 4;
@@ -28,7 +28,7 @@ static inline int pno_tx_read_u32(pno_dec_tx_t *tx, uint32_t *out) {
 static inline int pno_tx_read_u64(pno_dec_tx_t *tx, uint64_t *out) {
     if ((size_t)(tx->cur - tx->start) + 8 > PNO_MAX_INSN_LEN)
         return PNO_DEC_TOO_LONG;
-    if ((size_t)(tx->end - tx->cur) < 8)
+    if (tx->end - tx->cur < 8)
         return PNO_DEC_TRUNCATED;
     memcpy(out, tx->cur, 8);
     tx->cur += 8;
@@ -47,7 +47,7 @@ static inline int pno_tx_read_i8(pno_dec_tx_t *tx, int8_t *out) {
 static inline int pno_tx_read_i16(pno_dec_tx_t *tx, int16_t *out) {
     if ((size_t)(tx->cur - tx->start) + 2 > PNO_MAX_INSN_LEN)
         return PNO_DEC_TOO_LONG;
-    if ((size_t)(tx->end - tx->cur) < 2)
+    if (tx->end - tx->cur < 2)
         return PNO_DEC_TRUNCATED;
     memcpy(out, tx->cur, 2);
     tx->cur += 2;
@@ -57,7 +57,7 @@ static inline int pno_tx_read_i16(pno_dec_tx_t *tx, int16_t *out) {
 static inline int pno_tx_read_i32(pno_dec_tx_t *tx, int32_t *out) {
     if ((size_t)(tx->cur - tx->start) + 4 > PNO_MAX_INSN_LEN)
         return PNO_DEC_TOO_LONG;
-    if ((size_t)(tx->end - tx->cur) < 4)
+    if (tx->end - tx->cur < 4)
         return PNO_DEC_TRUNCATED;
     memcpy(out, tx->cur, 4);
     tx->cur += 4;

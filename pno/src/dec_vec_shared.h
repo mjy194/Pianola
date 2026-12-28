@@ -26,17 +26,18 @@ static pno_reg_t pno_vec_reg(uint8_t cls, unsigned n) {
 }
 
 
-static void pno_vec_scale_disp(
+static inline void pno_vec_scale_disp(
     const pno_pfx_t *pfx, uint8_t mod, uint8_t scale, uint8_t broadcast_width,
-    pno_opd_t *opd) {
-    if (opd->kind != PNO_OPD_MEM)
-        return;
-    if (pfx->evex && mod == 1 && scale > 1)
-        opd->value.mem.disp *= scale;
-    if (pfx->evex && pfx->evex_b) {
-        opd->value.mem.broadcast = 1;
-        opd->value.mem.element_width = broadcast_width
-            ? broadcast_width : (uint16_t)(scale * 8u);
+    pno_ins_t *out) {
+    if (__builtin_expect(pfx->evex, 0)) {
+        if (mod == 1 && scale > 1)
+            out->mem_disp *= scale;
+        if (pfx->evex_b) {
+            uint16_t ew_bits = broadcast_width
+                ? (uint16_t)broadcast_width : (uint16_t)(scale * 8u);
+            uint8_t ew = (uint8_t)(((ew_bits >> 4) - (ew_bits >> 6)) & 3u);
+            out->mem_flags = (uint8_t)((out->mem_flags & 0x0Fu) | (ew << 4) | 0x40u);
+        }
     }
 }
 /* General memory-capable emitters call this shared out-of-line helper so
@@ -45,10 +46,10 @@ static void pno_vec_scale_disp(
  * flattened fast path. Both paths preserve original read/error ordering. */
 static __attribute__((noinline)) int pno_vec_modrm_mem(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
-    uint8_t mod, uint8_t rm, uint8_t addr_width, pno_opd_t *opd) {
+    uint8_t mod, uint8_t rm, uint8_t addr_width, pno_ins_t *out) {
     if (__builtin_expect(addr_width == 16, 0))
-        return pno_aux_modrm_mem(tx, pfx, mode, mod, rm, addr_width, opd);
-    return pno_modrm_mem(tx, pfx, mode, mod, rm, addr_width, opd);
+        return pno_aux_modrm_mem(tx, pfx, mode, mod, rm, addr_width, out);
+    return pno_modrm_mem(tx, pfx, mode, mod, rm, addr_width, out);
 }
 
 

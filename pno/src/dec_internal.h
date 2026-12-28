@@ -85,7 +85,8 @@ static inline pno_reg_t pno_gpr(uint8_t rex_bit, uint8_t n) {
     return (pno_reg_t)(PNO_REG_RAX + n + (rex_bit ? 8 : 0));
 }
 
-static inline uint8_t pno_address_width(pno_dec_mode_t mode, const pno_pfx_t *pfx) {
+static inline __attribute__((always_inline)) uint8_t pno_address_width(
+    pno_dec_mode_t mode, const pno_pfx_t *pfx) {
     if (mode == PNO_DEC_MODE_64)
         return pfx->adrsz ? 32 : 64;
     if (mode == PNO_DEC_MODE_32)
@@ -346,11 +347,8 @@ static inline unsigned pno_vec_key(
  * through these cold-path wrappers instead of forcing them extern.
  */
 pno_reg_t pno_aux_gpr(uint8_t rex_bit, uint8_t n);
-int pno_aux_modrm_rm(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
-                     uint8_t mod, uint8_t rm, uint8_t reg_width, uint8_t addr_width,
-                     pno_opd_t *opd);
 int pno_aux_modrm_mem(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
-                      uint8_t mod, uint8_t rm, uint8_t addr_width, pno_opd_t *opd);
+                      uint8_t mod, uint8_t rm, uint8_t addr_width, pno_ins_t *out);
 
 /* Mandatory-prefix index for a legacy encoding: 0 none, 1 66, 2 F3, 3 F2. */
 static inline unsigned pno_vec_pp(const pno_pfx_t *pfx) {
@@ -392,9 +390,6 @@ int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_
 int pno_decode_vec(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
                    unsigned fam, unsigned map, unsigned pp, unsigned w,
                    uint8_t opcode, uint64_t start_ip, pno_ins_t *out);
-
-/* RIP/EIP-relative displacement resolution (shared by fused and finish). */
-void pno_fixup_ip_rel(pno_mem_t *mem, uint64_t start_ip, uint8_t len);
 
 extern const uint8_t pno_vec_keyid[PNO_VEC_KEY_PACKED];
 /* Low 16 bits: form; high 16 bits: emitter+flags, or group+1 if form=0. */
