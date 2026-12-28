@@ -26,62 +26,11 @@ static pno_reg_t pno_vec_reg(uint8_t cls, unsigned n) {
 }
 
 
-static inline uint8_t pno_evex_disp8_scale(
-    uint8_t tt, uint16_t vec_width, uint8_t evex_b) {
-    uint8_t vw_bytes = (uint8_t)(vec_width >> 3);
-    switch (tt) {
-    case PNO_TT_N1:    return 1u;
-    case PNO_TT_N2:    return 2u;
-    case PNO_TT_N4:    return 4u;
-    case PNO_TT_N8:    return 8u;
-    case PNO_TT_N16:   return 16u;
-    case PNO_TT_N32:   return 32u;
-    case PNO_TT_N64:   return 64u;
-    case PNO_TT_FV:    return vw_bytes ? vw_bytes : 1u;
-    case PNO_TT_HV:    return (uint8_t)(vw_bytes >= 2u ? (vw_bytes >> 1) : 1u);
-    case PNO_TT_QV:    return (uint8_t)(vw_bytes >= 4u ? (vw_bytes >> 2) : 1u);
-    case PNO_TT_OV:    return (uint8_t)(vw_bytes >= 8u ? (vw_bytes >> 3) : 1u);
-    case PNO_TT_FV_B2: return evex_b ? 2u : (vw_bytes ? vw_bytes : 1u);
-    case PNO_TT_FV_B4: return evex_b ? 4u : (vw_bytes ? vw_bytes : 1u);
-    case PNO_TT_FV_B8: return evex_b ? 8u : (vw_bytes ? vw_bytes : 1u);
-    case PNO_TT_HV_B2: return evex_b ? 2u : (uint8_t)(vw_bytes >= 2u ? (vw_bytes >> 1) : 1u);
-    case PNO_TT_HV_B4: return evex_b ? 4u : (uint8_t)(vw_bytes >= 2u ? (vw_bytes >> 1) : 1u);
-    case PNO_TT_HV_B8: return evex_b ? 8u : (uint8_t)(vw_bytes >= 2u ? (vw_bytes >> 1) : 1u);
-    case PNO_TT_MOVDDUP: return vec_width == 128u ? 8u : (vw_bytes ? vw_bytes : 1u);
-    default:           return vw_bytes ? vw_bytes : 1u;
-    }
-}
-
-static inline void pno_vec_scale_disp(
-    const pno_pfx_t *pfx, uint8_t mod, uint8_t scale, uint8_t broadcast_width,
-    pno_ins_t *out) {
-    if (__builtin_expect(pfx->evex, 0)) {
-        if (mod == 1 && scale > 1)
-            out->mem_disp *= scale;
-        if (pfx->evex_b) {
-            uint16_t ew_bits = broadcast_width
-                ? (uint16_t)broadcast_width : (uint16_t)(scale * 8u);
-            uint8_t ew = (uint8_t)(((ew_bits >> 4) - (ew_bits >> 6)) & 3u);
-            out->mem_flags = (uint8_t)((out->mem_flags & 0x0Fu) | (ew << 4) | 0x40u);
-        }
-    }
-}
-
 static inline void pno_vec_scale_disp_form(
     const pno_pfx_t *pfx, uint8_t mod, uint16_t form, uint16_t vec_width,
     pno_ins_t *out) {
-    if (__builtin_expect(pfx->evex, 0)) {
-        const pno_form_desc_t *fd = &pno_form_descs[form];
-        uint8_t scale = pno_evex_disp8_scale(fd->vec_tuple_type, vec_width, pfx->evex_b);
-        if (mod == 1 && scale > 1)
-            out->mem_disp *= scale;
-        if (pfx->evex_b) {
-            uint16_t ew_bits = fd->vec_broadcast_width
-                ? (uint16_t)fd->vec_broadcast_width : (uint16_t)(scale * 8u);
-            uint8_t ew = (uint8_t)(((ew_bits >> 4) - (ew_bits >> 6)) & 3u);
-            out->mem_flags = (uint8_t)((out->mem_flags & 0x0Fu) | (ew << 4) | 0x40u);
-        }
-    }
+    if (__builtin_expect(pfx->evex, 0))
+        pno_vec_scale_disp_evex(pfx, mod, form, vec_width, out);
 }
 
 /*

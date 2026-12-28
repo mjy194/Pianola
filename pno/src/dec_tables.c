@@ -45,7 +45,6 @@
             | ((fixed128) ? PNO_VEC_WIDTH_FIXED128 : 0u)),                   \
         .vec_mem_width = (uint8_t)(mem_w),                                   \
         .vec_broadcast_width = (uint8_t)(bcast_w),                           \
-        .vec_tuple_type = (uint8_t)(tt),                                     \
     },
 const pno_form_desc_t pno_form_descs[PNO_FORM_COUNT] = {
 #include "dec_forms.def"
@@ -55,10 +54,10 @@ const pno_form_desc_t pno_form_descs[PNO_FORM_COUNT] = {
 #undef PNO_FORM_ROW
 #undef PNO_VEC_SRC_HAS_MODRM
 
-const pno_vec_meta_t pno_vec_meta[PNO_FORM_COUNT] = {
+const pno_vec_meta_t pno_vec_meta[PNO_VEC_FORM_COUNT] = {
 #define PNO_VEC_FORM(name, oper, nops, isa, gpr_w, fixed128, mem_w, bcast_w, \
                      tt, l_mask_v, vflags_v, s0, c0, s1, c1, s2, c2, s3, c3) \
-    [PNO_FORM_VEC_##name] = {                                                \
+    [PNO_FORM_VEC_##name - PNO_FORM_VEC_FIRST] = {                           \
         .tuple_type = (uint8_t)(tt),                                         \
         .l_mask = (uint8_t)(l_mask_v),                                       \
         .vflags = (uint16_t)(vflags_v),                                      \
@@ -87,16 +86,10 @@ const uint8_t pno_form_nops[PNO_FORM_COUNT] = {
 #undef PNO_VEC_FORM
 };
 
-/* Vector form -> emitter id | flags<<8 (0 = scalar form / none). */
+/* Vector form -> emitter id | flags<<8 (compile-time enum for dispatch tables). */
 #include <pno/vec_emit_count.h>
 enum {
 #define PNO_VEC_EMIT_ROW(name, hid, flags) PNO_VEC_EMIT_##name = (hid) | ((flags) << 8),
-#include "vec_emit_tab.def"
-#undef PNO_VEC_EMIT_ROW
-};
-const uint16_t pno_vec_emit_tab[PNO_FORM_COUNT] = {
-#define PNO_VEC_EMIT_ROW(name, hid, flags) \
-    [PNO_FORM_VEC_##name] = (uint16_t)((hid) | ((flags) << 8)),
 #include "vec_emit_tab.def"
 #undef PNO_VEC_EMIT_ROW
 };
@@ -112,11 +105,17 @@ const uint32_t pno_vec_tab[PNO_VEC_KEY_COUNT][PNO_MAP_SIZE] = {
 #define PNO_VEC_ROW(kid, opcode, form) [kid][opcode] = PNO_VEC_DISPATCH(form),
 #include "vec_tab.def"
 #undef PNO_VEC_ROW
-#define PNO_VEC_GROUP(kid, opcode, group) [kid][opcode] = ((uint32_t)((group) + 1) << 16),
-#define PNO_VEC_SELECT(group, slot, form)
+#define PNO_VEC_GROUP16(kid, opcode, group) \
+    [kid][opcode] = PNO_VEC_GROUP16_FLAG | ((uint32_t)((group) + 1) << 16),
+#define PNO_VEC_GROUP72(kid, opcode, group) \
+    [kid][opcode] = ((uint32_t)((group) + 1) << 16),
+#define PNO_VEC_SELECT16(group, slot, form)
+#define PNO_VEC_SELECT72(group, slot, form)
 #include "vec_groups.def"
-#undef PNO_VEC_GROUP
-#undef PNO_VEC_SELECT
+#undef PNO_VEC_GROUP16
+#undef PNO_VEC_GROUP72
+#undef PNO_VEC_SELECT16
+#undef PNO_VEC_SELECT72
 };
 /* Cache register commit shapes; override the emitter only for m80 cells.
  * Keep the existing table cells and alignment. */
@@ -137,35 +136,62 @@ const uint32_t pno_vec_tab[PNO_VEC_KEY_COUNT][PNO_MAP_SIZE] = {
 #include "vec_emit_tab.def"
 #undef PNO_VEC_EMIT_ROW
 enum { PNO_VEC_X87_M80_GROUP = 0
-#define PNO_VEC_GROUP(kid, opcode, group) + (((kid) == 0 && (opcode) == 0xdb) ? (group) : 0)
-#define PNO_VEC_SELECT(group, slot, form)
+#define PNO_VEC_GROUP16(kid, opcode, group)
+#define PNO_VEC_GROUP72(kid, opcode, group) + (((kid) == 0 && (opcode) == 0xdb) ? (group) : 0)
+#define PNO_VEC_SELECT16(group, slot, form)
+#define PNO_VEC_SELECT72(group, slot, form)
 #include "vec_groups.def"
-#undef PNO_VEC_GROUP
-#undef PNO_VEC_SELECT
+#undef PNO_VEC_GROUP16
+#undef PNO_VEC_GROUP72
+#undef PNO_VEC_SELECT16
+#undef PNO_VEC_SELECT72
 };
-#define PNO_VEC_GROUP(kid, opcode, group) \
+#define PNO_VEC_GROUP16(kid, opcode, group)
+#define PNO_VEC_GROUP72(kid, opcode, group) \
     _Static_assert((group) != PNO_VEC_X87_M80_GROUP \
                    || ((kid) == 0 && (opcode) == 0xdb), \
                    "m80 group must belong only to legacy DB");
-#define PNO_VEC_SELECT(group, slot, form) \
+#define PNO_VEC_SELECT16(group, slot, form) \
+    _Static_assert(!PNO_VEC_X87_HINT(form) || (slot) >= 8, \
+                   "packed x87 commits require a register selector");
+#define PNO_VEC_SELECT72(group, slot, form) \
     _Static_assert(!PNO_VEC_X87_HINT(form) || (slot) >= 8, \
                    "packed x87 commits require a register selector"); \
     _Static_assert(!PNO_VEC_X87_M80(form, slot) \
                    || ((group) == PNO_VEC_X87_M80_GROUP && (slot) < 8), \
                    "packed m80 commits require DB /5 or DB /7 memory selectors");
 #include "vec_groups.def"
-#undef PNO_VEC_GROUP
-#undef PNO_VEC_SELECT
+#undef PNO_VEC_GROUP16
+#undef PNO_VEC_GROUP72
+#undef PNO_VEC_SELECT16
+#undef PNO_VEC_SELECT72
 
-const uint32_t pno_vec_groups[PNO_VEC_GROUP_COUNT][72] = {
-#define PNO_VEC_GROUP(kid, opcode, group)
-#define PNO_VEC_SELECT(group, slot, form) \
+const uint32_t pno_vec_groups16[PNO_VEC_GROUP16_COUNT][16] = {
+#define PNO_VEC_GROUP16(kid, opcode, group)
+#define PNO_VEC_GROUP72(kid, opcode, group)
+#define PNO_VEC_SELECT16(group, slot, form) \
+    [group][slot] = PNO_VEC_DISPATCH(form) | PNO_VEC_X87_HINT(form),
+#define PNO_VEC_SELECT72(group, slot, form)
+#include "vec_groups.def"
+#undef PNO_VEC_GROUP16
+#undef PNO_VEC_GROUP72
+#undef PNO_VEC_SELECT16
+#undef PNO_VEC_SELECT72
+};
+
+const uint32_t pno_vec_groups72[PNO_VEC_GROUP72_COUNT][72] = {
+#define PNO_VEC_GROUP16(kid, opcode, group)
+#define PNO_VEC_GROUP72(kid, opcode, group)
+#define PNO_VEC_SELECT16(group, slot, form)
+#define PNO_VEC_SELECT72(group, slot, form) \
     [group][slot] = PNO_VEC_X87_M80(form, slot) \
         ? ((PNO_VEC_DISPATCH(form) & ~0x00ff0000u) | (PNO_VEC_EMIT_X87_M80 << 16)) \
         : PNO_VEC_DISPATCH(form) | PNO_VEC_X87_HINT(form),
 #include "vec_groups.def"
-#undef PNO_VEC_GROUP
-#undef PNO_VEC_SELECT
+#undef PNO_VEC_GROUP16
+#undef PNO_VEC_GROUP72
+#undef PNO_VEC_SELECT16
+#undef PNO_VEC_SELECT72
 };
 #undef PNO_VEC_DISPATCH
 #undef PNO_VEC_X87_HINT

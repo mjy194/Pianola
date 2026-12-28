@@ -144,16 +144,16 @@ static inline int PNO_COLLECT_NAME(
                 p1 = *cur++;
                 p2 = *cur++;
             }
-            if ((p0 & 0x0C) != 0 || (p1 & 0x04) == 0)
+            if ((p0 & 0x08) != 0 || (p1 & 0x04) == 0)
                 return PNO_DEC_INVALID;
 #if !PNO_COLLECT_BARE64
             if (pfx->lock || pfx->rep || pfx->opsz || pfx->rex)
                 return PNO_DEC_INVALID;
 #endif
             pfx->evex = 1;
-            pfx->vex_map = (uint8_t)(p0 & 3);
-            if (pfx->vex_map < 1)
-                return PNO_DEC_UNSUPPORTED;
+            pfx->vex_map = (uint8_t)(p0 & 7);
+            if (pfx->vex_map < 1 || pfx->vex_map > 3)
+                return PNO_DEC_UNSUPPORTED; /* unsupported/reserved EVEX map (0, 4..7 incl. FP16 MAP5/6) */
             pfx->vex_pp = (uint8_t)(p1 & 3);
             pfx->vex_w = (uint8_t)((p1 >> 7) & 1);
             pfx->vex_l = (uint8_t)((p2 >> 5) & 3);
@@ -182,11 +182,13 @@ static inline int PNO_COLLECT_NAME(
                                          | (pfx->vex_w ? PNO_REX_W : 0));
                 }
             } else {
-                /* 32-bit mode: EVEX.V' must be 1; R/X/B/R' and vvvv[3] are masked. */
+                /* 32-bit mode: EVEX.V' must be 1; R/X/B/R' are masked, while
+                 * vvvv[3] is preserved for VVVV_ZERO checks (and masked by
+                 * pno_vvvv() for register operands). */
                 if (!((p2 >> 3) & 1))
                     return PNO_DEC_INVALID;
                 pfx->evex_hi = 0;
-                pfx->vex_vvvv = (uint8_t)((~p1 >> 3) & 0x07);
+                pfx->vex_vvvv = (uint8_t)((~p1 >> 3) & 0x0F);
                 pfx->rex = 0;
             }
             *opcode = *cur++;

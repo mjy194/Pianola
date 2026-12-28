@@ -779,7 +779,6 @@ typedef struct pno_form_desc {
     uint8_t vec_flags;           /* ModRM, vector operand, and vector width flags. */
     uint8_t vec_mem_width;       /* Fixed memory element width in bytes, else 0. */
     uint8_t vec_broadcast_width; /* Fixed EVEX broadcast element width in bits. */
-    uint8_t vec_tuple_type;      /* EVEX compressed disp8 tuple type (0 = none). */
 
 } pno_form_desc_t;
 
@@ -797,15 +796,26 @@ typedef enum pno_opd_kind {
     PNO_OPD_REL,
 } pno_opd_kind_t;
 
-/* Dynamic memory addressing data decoded from one instruction instance. */
+/*
+ * Dynamic memory addressing data decoded from one instruction instance.
+ *
+ * VSIB and EVEX memory broadcast are architecturally mutually exclusive in x86:
+ *   - When vsib == 0: index is a GPR (or PNO_REG_NONE), vsib_width == 0,
+ *     and broadcast / element_width describe any EVEX.b broadcast.
+ *   - When vsib == 1: index is a vector register (PNO_REG_XMM0..XMM31),
+ *     vsib_width is 128, 256, or 512 bits, and broadcast == element_width == 0.
+ *
+ * vsib and vsib_width occupy padding bytes before disp, keeping sizeof(pno_mem_t)
+ * unchanged at 24 bytes and offsetof(pno_mem_t, disp) at 16.
+ */
 typedef struct pno_mem {
     pno_reg_t base;
     pno_reg_t index;
     pno_reg_t segment;
     uint8_t addr_width; /* Effective address size: 16, 32, or 64 bits. */
     uint8_t scale;
-    uint16_t element_width; /* Broadcast element width in bits, else 0. */
-    uint8_t broadcast;      /* EVEX.b selects a memory broadcast. */
+    uint16_t element_width; /* Broadcast element width in bits (0 when vsib==1). */
+    uint8_t broadcast;      /* EVEX.b selects a memory broadcast (0 when vsib==1). */
     uint8_t vsib;           /* 1 when index is a vector register (VSIB). */
     uint16_t vsib_width;    /* VSIB index vector width in bits (128/256/512), else 0. */
     int64_t disp;
@@ -844,12 +854,13 @@ typedef struct pno_ins {
     uint8_t opd_kind[4];
 
     /*
-     * Byte 23: bit-packed memory operand attributes:
+     * Byte 23: bit-packed memory operand attributes (use pno_mem_flags_* helpers):
      *   bits 0..1: addr_width    (0=16, 1=32, 2=64)
      *   bits 2..3: scale         (0=1,  1=2,  2=4,  3=8)
-     *   bits 4..5: when vsib==0: element_width (0=0, 1=16, 2=32, 3=64)
-     *              when vsib==1: vsib_width    (1=128, 2=256, 3=512)
-     *   bit  6:    broadcast     (0/1; always 0 when vsib==1)
+     *   bits 4..5: mutually exclusive width field selected by bit 7 (vsib):
+     *                when vsib==0: element_width (0=0, 1=16, 2=32, 3=64 bits)
+     *                when vsib==1: vsib_width    (1=128, 2=256, 3=512 bits)
+     *   bit  6:    broadcast     (0/1; architecturally 0 whenever vsib==1)
      *   bit  7:    vsib          (0/1; 1 = vector SIB index register)
      */
     uint8_t mem_flags;
@@ -903,17 +914,23 @@ typedef struct pno_view {
 #if defined(__cplusplus)
 static_assert(sizeof(pno_ins_t) == 56, "pno_ins_t must be 56 bytes");
 static_assert(alignof(pno_ins_t) == 8, "pno_ins_t must be 8-byte aligned");
+static_assert(offsetof(pno_ins_t, mem_flags) == 23, "pno_ins_t.mem_flags must stay at byte 23");
 static_assert(offsetof(pno_ins_t, vec_width) == offsetof(pno_view_t, vec_width),
               "pno_ins_t prefix must match pno_view_t");
 static_assert(offsetof(pno_ins_t, evex_b) == offsetof(pno_view_t, evex_b),
               "pno_ins_t prefix must match pno_view_t");
+static_assert(sizeof(pno_mem_t) == 24, "pno_mem_t must remain 24 bytes");
+static_assert(offsetof(pno_mem_t, disp) == 16, "pno_mem_t.disp offset must remain 16");
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(pno_ins_t) == 56, "pno_ins_t must be 56 bytes");
 _Static_assert(_Alignof(pno_ins_t) == 8, "pno_ins_t must be 8-byte aligned");
+_Static_assert(offsetof(pno_ins_t, mem_flags) == 23, "pno_ins_t.mem_flags must stay at byte 23");
 _Static_assert(offsetof(pno_ins_t, vec_width) == offsetof(pno_view_t, vec_width),
                "pno_ins_t prefix must match pno_view_t");
 _Static_assert(offsetof(pno_ins_t, evex_b) == offsetof(pno_view_t, evex_b),
                "pno_ins_t prefix must match pno_view_t");
+_Static_assert(sizeof(pno_mem_t) == 24, "pno_mem_t must remain 24 bytes");
+_Static_assert(offsetof(pno_mem_t, disp) == 16, "pno_mem_t.disp offset must remain 16");
 #endif
 
 /* Bit-packing helpers for pno_ins_t.mem_flags. */
@@ -942,7 +959,7 @@ static inline uint16_t pno_mem_flags_element_width(uint8_t flags) {
 }
 
 static inline uint8_t pno_mem_flags_broadcast(uint8_t flags) {
-    return (uint8_t)((flags >> 6) & 1u);
+    return (flags & 0x80u) ? 0u : (uint8_t)((flags >> 6) & 1u);
 }
 
 static inline uint8_t pno_mem_flags_vsib(uint8_t flags) {

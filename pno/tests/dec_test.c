@@ -1983,12 +1983,115 @@ static int test_evex32_and_extended_vec_forms(void) {
     return pno_test_run_suite("evex32_and_extended_vec", cases, sizeof(cases) / sizeof(cases[0]));
 }
 
+static int test_evex32_and_w_mismatch_boundaries(void) {
+    /* VEX/EVEX W-mismatch INVALID vs UNSUPPORTED, and 32-bit 0x62 EVEX vs BOUND boundaries. */
+    static const pno_test_case_t cases[] = {
+        /* W-mismatch: flat & group -> PNO_DEC_INVALID */
+        { .name = "evex64 W1 mismatch on W0-only vpbroadcastb", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0x62, 0xf2, 0xfd, 0x48, 0x78, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "evex32 W1 mismatch on W0-only vpbroadcastb", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0xf2, 0xfd, 0x48, 0x78, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "vex64 W1 mismatch on W0-only vpbroadcastb", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0xc4, 0xe2, 0xf9, 0x78, 0xc1 }, .len = 5, .expected_rc = PNO_DEC_INVALID },
+        { .name = "evex64 group W1 mismatch 0x72 /2", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0xfd, 0x48, 0x72, 0xd1, 0x01 }, .len = 7, .expected_rc = PNO_DEC_INVALID },
+        { .name = "evex64 group W0 mismatch 0x73 /2", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0x7d, 0x48, 0x73, 0xd1, 0x01 }, .len = 7, .expected_rc = PNO_DEC_INVALID },
+
+        /* Genuinely unsupported EVEX maps/opcodes -> PNO_DEC_UNSUPPORTED */
+        { .name = "evex64 MAP5 FP16 unsupported", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0x62, 0xf5, 0x7c, 0x48, 0x58, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "evex32 MAP5 FP16 unsupported", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0xf5, 0x7c, 0x48, 0x58, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "evex64 MAP6 FP16 unsupported", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0x62, 0xf6, 0x7c, 0x48, 0x58, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "evex32 MAP0 unsupported", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0xf0, 0x7c, 0x48, 0x58, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "evex64 unallocated opcode 0x00 unsupported", .mode = PNO_DEC_MODE_64, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0x7c, 0x48, 0x00, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_UNSUPPORTED },
+
+        /* 32-bit 0x62 BOUND vs EVEX bit discrimination & 16-bit BOUND */
+        { .name = "32-bit BOUND mod=01", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0x40, 0x00 }, .len = 3, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "32-bit BOUND mod=10", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0x80, 0x00, 0x00, 0x00, 0x00 }, .len = 6, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "16-bit BOUND 0x62", .mode = PNO_DEC_MODE_16, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0x7c, 0x48, 0x58, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "evex32 p0 B=0 Rprime=0 masked valid", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0xc1, 0x7c, 0x48, 0x58, 0xc1 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_VEC_VADDPS_RV_VV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 3, .opd = { OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM1) } },
+        { .name = "evex32 vvvv[3]=0 on 3-op vaddps masked valid", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0x3c, 0x48, 0x58, 0xc1 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_VEC_VADDPS_RV_VV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 3, .opd = { OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM1) } },
+        { .name = "evex32 vvvv[3]=0 on VVVV_ZERO vmovdqa32 invalid", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0x3d, 0x48, 0x6f, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "evex32 p0[3]=1 reserved invalid", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0xf9, 0x7c, 0x48, 0x58, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "evex32 p1[2]=0 invalid", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1, 0x78, 0x48, 0x58, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+
+        /* 32-bit 0x62 truncation vs TOO_LONG precedence */
+        { .name = "32-bit 0x62 bare truncated", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62 }, .len = 1, .expected_rc = PNO_DEC_TRUNCATED },
+        { .name = "32-bit 0x62 f1 EVEX truncated", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x62, 0xf1 }, .len = 2, .expected_rc = PNO_DEC_TRUNCATED },
+        { .name = "32-bit 10x67+62+f1+7c (13B, fits in 15B) truncated", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x62, 0xf1, 0x7c },
+          .len = 13, .expected_rc = PNO_DEC_TRUNCATED },
+        { .name = "32-bit 12x67+62+f1 (14B, EVEX tail >15B) too long", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67,
+                     0x62, 0xf1 },
+          .len = 14, .expected_rc = PNO_DEC_TOO_LONG },
+        { .name = "32-bit 13x67+62+00 (15B BOUND) unsupported", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67,
+                     0x62, 0x00 },
+          .len = 15, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "32-bit 14x67+62 (15B, p0 at byte 16) too long", .mode = PNO_DEC_MODE_32, .ip = 0x1000,
+          .bytes = { 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67, 0x67,
+                     0x62 },
+          .len = 15, .expected_rc = PNO_DEC_TOO_LONG },
+    };
+
+    /* 11x67 + 62 f1 7c 48 58 (16B): EVEX payload exceeds 15B -> TOO_LONG with rollback. */
+    {
+        uint8_t evex16[16];
+        pno_dec_t dec;
+        pno_ins_t ins, saved;
+        memset(evex16, 0x67, 11);
+        evex16[11] = 0x62; evex16[12] = 0xf1; evex16[13] = 0x7c;
+        evex16[14] = 0x48; evex16[15] = 0x58;
+        memset(&ins, 0xA5, sizeof(ins));
+        saved = ins;
+        if (!pno_dec_init(&dec, evex16, sizeof(evex16), 0x1000, PNO_DEC_MODE_32)
+            || pno_dec_decode(&dec, &ins) != PNO_DEC_TOO_LONG
+            || dec.p != evex16 || dec.ip != 0x1000
+            || memcmp(&ins, &saved, sizeof(ins)) != 0) {
+            fprintf(stderr, "[evex32_w_boundaries] FAIL: 16B 32-bit EVEX did not return TOO_LONG with rollback\n");
+            return 1;
+        }
+    }
+
+    /* Verify mem_flags VSIB vs broadcast/element_width mutual exclusion. */
+    uint8_t vsib_f = pno_mem_flags_pack_vsib(64, 4, 256);
+    if (pno_mem_flags_vsib(vsib_f) != 1 || pno_mem_flags_vsib_width(vsib_f) != 256
+        || pno_mem_flags_broadcast(vsib_f) != 0 || pno_mem_flags_element_width(vsib_f) != 0
+        || pno_mem_flags_broadcast((uint8_t)(vsib_f | 0x40u)) != 0) {
+        fprintf(stderr, "[evex32_w_boundaries] FAIL: mem_flags VSIB/broadcast mutual exclusion violated\n");
+        return 1;
+    }
+
+    return pno_test_run_suite("evex32_w_boundaries", cases, sizeof(cases) / sizeof(cases[0]));
+}
+
 int main(void) {
     int failures = 0;
 
     failures += pno_test_run_suite("simd_forms", SUITE_SIMD, SUITE_SIMD_N);
     failures += test_vsib_forms();
     failures += test_evex32_and_extended_vec_forms();
+    failures += test_evex32_and_w_mismatch_boundaries();
 
     failures += pno_test_run_suite("reg_width_rex", SUITE_REG,
         sizeof(SUITE_REG) / sizeof(SUITE_REG[0]));

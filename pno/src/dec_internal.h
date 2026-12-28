@@ -426,23 +426,30 @@ typedef struct pno_vec_meta {
     uint16_t vflags;
 } pno_vec_meta_t;
 
-extern const pno_vec_meta_t pno_vec_meta[PNO_FORM_COUNT];
+enum { PNO_VEC_FORM_COUNT = PNO_FORM_SYSEXIT64 - PNO_FORM_VEC_FIRST };
+extern const pno_vec_meta_t pno_vec_meta[PNO_VEC_FORM_COUNT];
+
+static inline const pno_vec_meta_t *pno_vec_meta_of(pno_form_t form) {
+    return &pno_vec_meta[form - PNO_FORM_VEC_FIRST];
+}
 
 /* Dispatch-row hints in unused flag bits. They do not change the emitter
- * index or the common ModRM/vector-width flags in pno_vec_emit_tab. */
+ * index or the common ModRM/vector-width flags. */
 enum {
     PNO_VEC_DISPATCH_X87_REG = 1u << 27,
     PNO_VEC_DISPATCH_X87_EXCHANGE = 1u << 28,
+    PNO_VEC_GROUP16_FLAG = 1u << 31,
 };
 
-/* Vector form -> emitter id | flags<<8; bit0 ModRM, bit1 vector, bit2 128. */
-extern const uint16_t pno_vec_emit_tab[PNO_FORM_COUNT];
-
-/* Pack a family/map/pp/W key into the index of pno_vec_keyid[]. */
+/* Pack a family/map/pp/W (w in 0..1) key into the index of pno_vec_keyid[]. */
 static inline unsigned pno_vec_key(
     unsigned fam, unsigned map, unsigned pp, unsigned w) {
-    return ((fam * 4u + map) * 4u + pp) * 3u + w;
+    return ((fam * 4u + map) * 4u + pp) * 2u + w;
 }
+
+/* Out-of-line EVEX compressed disp8 scaling and broadcast flag helper. */
+void pno_vec_scale_disp_evex(const pno_pfx_t *pfx, uint8_t mod, uint16_t form,
+                             uint16_t vec_width, pno_ins_t *out);
 
 /*
  * Bridge to the addressing helpers in dec.c. They stay `static inline` so the
@@ -507,7 +514,8 @@ _Static_assert(PNO_VEC_EMIT_X87_M80 <= 255, "emitter id must fit dispatch byte")
 int pno_x87_m80(pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t ip,
                 pno_ins_t *out, uint8_t modrm, uint64_t info);
 
-extern const uint32_t pno_vec_groups[PNO_VEC_GROUP_COUNT][72];
+extern const uint32_t pno_vec_groups16[PNO_VEC_GROUP16_COUNT][16];
+extern const uint32_t pno_vec_groups72[PNO_VEC_GROUP72_COUNT][72];
 
 
 extern const uint8_t pno_form_nops[PNO_FORM_COUNT];
