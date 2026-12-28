@@ -12,6 +12,7 @@
 #include "dec_test_cases_simd.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int test_truncation_rollback(void) {
@@ -464,8 +465,8 @@ static int test_vector_metadata(void) {
             || pno_dec_decode(&dec, &ins) != 6
             || !pno_form_info(ins.form) || pno_form_info(ins.form)->width != 0
             || ins.vec_width != 256
-            || ins.opd[0].value.reg != PNO_REG_XMM0
-            || ins.opd[1].value.reg != PNO_REG_XMM16) {
+            || pno_ins_opd_reg(&ins, 0) != PNO_REG_XMM0
+            || pno_ins_opd_reg(&ins, 1) != PNO_REG_XMM16) {
             fprintf(stderr, "[vector_metadata] FAIL: EVEX register extensions/width\n");
             return 1;
         }
@@ -475,7 +476,7 @@ static int test_vector_metadata(void) {
         if (!pno_dec_init(&dec, compressed, sizeof(compressed), 0, PNO_DEC_MODE_64)
             || pno_dec_decode(&dec, &ins) != 7
             || ins.vec_width != 512
-            || ins.opd[1].value.mem.disp != 0x40) {
+            || pno_ins_mem_disp(&ins) != 0x40) {
             fprintf(stderr, "[vector_metadata] FAIL: EVEX compressed displacement\n");
             return 1;
         }
@@ -485,7 +486,7 @@ static int test_vector_metadata(void) {
         if (!pno_dec_init(&dec, masked, sizeof(masked), 0, PNO_DEC_MODE_64)
             || pno_dec_decode(&dec, &ins) != 6
             || ins.mask != 2 || ins.zero != 1
-            || ins.opd[0].value.reg != PNO_REG_XMM18) {
+            || pno_ins_opd_reg(&ins, 0) != PNO_REG_XMM18) {
             fprintf(stderr, "[vector_metadata] FAIL: EVEX mask metadata\n");
             return 1;
         }
@@ -496,8 +497,8 @@ static int test_vector_metadata(void) {
         };
         if (!pno_dec_init(&dec, broadcast, sizeof(broadcast), 0, PNO_DEC_MODE_64)
             || pno_dec_decode(&dec, &ins) != 8
-            || ins.evex_b != 1 || !ins.opd[2].value.mem.broadcast
-            || ins.opd[2].value.mem.element_width != 32) {
+            || ins.evex_b != 1 || !pno_ins_mem_broadcast(&ins)
+            || pno_ins_mem_element_width(&ins) != 32) {
             fprintf(stderr, "[vector_metadata] FAIL: EVEX.b metadata\n");
             return 1;
         }
@@ -506,7 +507,7 @@ static int test_vector_metadata(void) {
         static const uint8_t vex_32[] = { 0xc4, 0xe1, 0xb8, 0x54, 0xc0 };
         if (!pno_dec_init(&dec, vex_32, sizeof(vex_32), 0, PNO_DEC_MODE_32)
             || pno_dec_decode(&dec, &ins) != 5
-            || ins.opd[1].value.reg != PNO_REG_XMM0) {
+            || pno_ins_opd_reg(&ins, 1) != PNO_REG_XMM0) {
             fprintf(stderr, "[vector_metadata] FAIL: non-64-bit VEX.vvvv masking\n");
             return 1;
         }
@@ -1531,6 +1532,407 @@ static int test_probe_fast_paths(void) {
     return 0;
 }
 
+static int test_ins_flat_layout_and_accessors(void) {
+    static const uint8_t addr_widths[] = { 16, 32, 64 };
+    static const uint8_t scales[] = { 1, 2, 4, 8 };
+    static const uint16_t elem_widths[] = { 0, 16, 32, 64 };
+    static const uint8_t broadcasts[] = { 0, 1 };
+    unsigned combos = 0;
+
+    for (size_t a = 0; a < sizeof(addr_widths) / sizeof(addr_widths[0]); a++) {
+        for (size_t s = 0; s < sizeof(scales) / sizeof(scales[0]); s++) {
+            for (size_t e = 0; e < sizeof(elem_widths) / sizeof(elem_widths[0]); e++) {
+                for (size_t b = 0; b < sizeof(broadcasts) / sizeof(broadcasts[0]); b++) {
+                    uint8_t flags = pno_mem_flags_pack(
+                        addr_widths[a], scales[s], elem_widths[e], broadcasts[b]);
+                    pno_ins_t ins;
+                    memset(&ins, 0, sizeof(ins));
+                    ins.opd_kind[0] = PNO_OPD_MEM;
+                    ins.mem_flags = flags;
+                    ins.mem_base = PNO_REG_RBX;
+                    ins.mem_index = PNO_REG_RSI;
+                    ins.mem_segment = PNO_REG_GS;
+                    ins.mem_disp = -0x12345678LL;
+
+                    if ((flags & 0x80u) != 0) {
+                        fprintf(stderr, "[flat_layout] FAIL: reserved bit 7 set (0x%02x)\n", flags);
+                        return 1;
+                    }
+                    if (pno_mem_flags_addr_width(flags) != addr_widths[a]
+                        || pno_mem_flags_scale(flags) != scales[s]
+                        || pno_mem_flags_element_width(flags) != elem_widths[e]
+                        || pno_mem_flags_broadcast(flags) != broadcasts[b]) {
+                        fprintf(stderr,
+                                "[flat_layout] FAIL: mem_flags round-trip mismatch "
+                                "(aw=%u sc=%u ew=%u bc=%u)\n",
+                                addr_widths[a], scales[s], elem_widths[e], broadcasts[b]);
+                        return 1;
+                    }
+                    pno_mem_t mem = pno_ins_mem(&ins);
+                    if (mem.base != PNO_REG_RBX || mem.index != PNO_REG_RSI
+                        || mem.segment != PNO_REG_GS || mem.disp != -0x12345678LL
+                        || mem.addr_width != addr_widths[a]
+                        || mem.scale != scales[s]
+                        || mem.element_width != elem_widths[e]
+                        || mem.broadcast != broadcasts[b]
+                        || pno_ins_mem_base(&ins) != PNO_REG_RBX
+                        || pno_ins_mem_index(&ins) != PNO_REG_RSI
+                        || pno_ins_mem_segment(&ins) != PNO_REG_GS
+                        || pno_ins_mem_disp(&ins) != -0x12345678LL
+                        || pno_ins_mem_addr_width(&ins) != addr_widths[a]
+                        || pno_ins_mem_scale(&ins) != scales[s]
+                        || pno_ins_mem_element_width(&ins) != elem_widths[e]
+                        || pno_ins_mem_broadcast(&ins) != broadcasts[b]) {
+                        fprintf(stderr, "[flat_layout] FAIL: pno_ins_mem accessor mismatch\n");
+                        return 1;
+                    }
+                    combos++;
+                }
+            }
+        }
+    }
+
+    /* Dual-immediate accessor and out-of-range index safety. */
+    {
+        pno_ins_t ins;
+        memset(&ins, 0, sizeof(ins));
+        ins.opd_kind[0] = PNO_OPD_IMM;
+        ins.opd_kind[1] = PNO_OPD_IMM;
+        ins.imm = 0x1234ULL;
+        ins.imm2 = 0x56u;
+        if (pno_ins_opd_imm(&ins, 0) != 0x1234ULL
+            || pno_ins_opd_imm(&ins, 1) != 0x56ULL
+            || pno_ins_opd_imm(&ins, 4) != 0ULL
+            || pno_ins_opd_imm(&ins, 5) != 0ULL
+            || pno_ins_opd_rel(&ins, 0) != 0x1234ULL
+            || pno_ins_opd_rel(&ins, 4) != 0ULL
+            || pno_ins_opd_kind(&ins, 4) != PNO_OPD_NONE
+            || pno_ins_opd_reg(&ins, 4) != PNO_REG_NONE) {
+            fprintf(stderr, "[flat_layout] FAIL: dual-imm or bounds check failed\n");
+            return 1;
+        }
+
+        /* Non-zero ins.imm with NO preceding PNO_OPD_IMM must still return 0 for idx >= 4. */
+        memset(&ins, 0, sizeof(ins));
+        ins.opd_kind[0] = PNO_OPD_REG;
+        ins.opd_kind[1] = PNO_OPD_MEM;
+        ins.imm = 0xdeadbeefcafebabeULL;
+        ins.imm2 = 0x7777u;
+        if (pno_ins_opd_imm(&ins, 4) != 0ULL
+            || pno_ins_opd_imm(&ins, 100) != 0ULL
+            || pno_ins_opd_imm(&ins, ~0u) != 0ULL
+            || pno_ins_opd_rel(&ins, 4) != 0ULL
+            || pno_ins_opd_rel(&ins, ~0u) != 0ULL) {
+            fprintf(stderr, "[flat_layout] FAIL: out-of-bounds imm/rel returned non-zero\n");
+            return 1;
+        }
+    }
+
+    printf("  [PASS] %-28s (%u mem_flags combos + dual-imm)\n",
+           "flat_layout_and_accessors", combos);
+    return 0;
+}
+
+/*
+ * Regression test for bounded sub-transactions (`mtx` with `tx->end - imm_len`)
+ * on fast-path memory+immediate forms. Allocates exact-sized heap buffers so
+ * ASan/UBSan detects any pointer-subtraction UB or out-of-bounds read when
+ * 0..3 bytes remain after ModRM, and verifies exact error codes and zero
+ * output mutation on rollback.
+ */
+static int test_mtx_truncated_mem_operands(void) {
+    static const struct {
+        uint8_t bytes[15];
+        uint8_t len;
+        const char *name;
+    } cases[] = {
+        /* GRP1_IMM8S (0x83): [rax], [rax+d8], [rax+d32], [rip+d32], SIB, SIB+d8, SIB+d32 */
+        { { 0x83, 0x00, 0x01 }, 3, "grp1_imm8s_mem" },
+        { { 0x83, 0x40, 0x08, 0x01 }, 4, "grp1_imm8s_d8" },
+        { { 0x83, 0x80, 0x11, 0x22, 0x33, 0x44, 0x01 }, 7, "grp1_imm8s_d32" },
+        { { 0x83, 0x05, 0x11, 0x22, 0x33, 0x44, 0x01 }, 7, "grp1_imm8s_rip" },
+        { { 0x48, 0x83, 0x04, 0x24, 0x01 }, 5, "grp1_imm8s_sib" },
+        { { 0x48, 0x83, 0x44, 0x24, 0x08, 0x01 }, 6, "grp1_imm8s_sib_d8" },
+        { { 0x48, 0x83, 0x84, 0x24, 0x11, 0x22, 0x33, 0x44, 0x01 }, 9, "grp1_imm8s_sib_d32" },
+
+        /* GRP1_IMM32 (0x81) */
+        { { 0x81, 0x00, 0x11, 0x22, 0x33, 0x44 }, 6, "grp1_imm32_mem" },
+        { { 0x81, 0x40, 0x08, 0x11, 0x22, 0x33, 0x44 }, 7, "grp1_imm32_d8" },
+        { { 0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 }, 10, "grp1_imm32_d32" },
+        { { 0x81, 0x05, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 }, 10, "grp1_imm32_rip" },
+        { { 0x48, 0x81, 0x04, 0x24, 0x11, 0x22, 0x33, 0x44 }, 8, "grp1_imm32_sib" },
+        { { 0x48, 0x81, 0x44, 0x24, 0x08, 0x11, 0x22, 0x33, 0x44 }, 9, "grp1_imm32_sib_d8" },
+        { { 0x48, 0x81, 0x84, 0x24, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 }, 12, "grp1_imm32_sib_d32" },
+
+        /* MOV_RM_IMM32 (0xC7 /0) */
+        { { 0xc7, 0x00, 0x11, 0x22, 0x33, 0x44 }, 6, "mov_rm_imm32_mem" },
+        { { 0xc7, 0x40, 0x08, 0x11, 0x22, 0x33, 0x44 }, 7, "mov_rm_imm32_d8" },
+        { { 0xc7, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 }, 10, "mov_rm_imm32_d32" },
+        { { 0x48, 0xc7, 0x04, 0x24, 0x11, 0x22, 0x33, 0x44 }, 8, "mov_rm_imm32_sib" },
+        { { 0x48, 0xc7, 0x44, 0x24, 0x08, 0x11, 0x22, 0x33, 0x44 }, 9, "mov_rm_imm32_sib_d8" },
+        { { 0x48, 0xc7, 0x84, 0x24, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 }, 12, "mov_rm_imm32_sib_d32" },
+
+        /* GRP1_IMM8 (0x80) and MOV_RM_IMM8 (0xC6 /0) */
+        { { 0x80, 0x00, 0x7f }, 3, "grp1_imm8_mem" },
+        { { 0x80, 0x44, 0x24, 0x08, 0x7f }, 5, "grp1_imm8_sib_d8" },
+        { { 0xc6, 0x00, 0x7f }, 3, "mov_rm_imm8_mem" },
+        { { 0xc6, 0x40, 0x08, 0x7f }, 4, "mov_rm_imm8_d8" },
+        { { 0xc6, 0x80, 0x01, 0x02, 0x03, 0x04, 0x7f }, 7, "mov_rm_imm8_d32" },
+        { { 0xc6, 0x04, 0x24, 0x7f }, 4, "mov_rm_imm8_sib" },
+        { { 0xc6, 0x84, 0x24, 0x01, 0x02, 0x03, 0x04, 0x7f }, 8, "mov_rm_imm8_sib_d32" },
+
+        /* GRP2_IMM8 (0xC1 /4) */
+        { { 0xc1, 0x20, 0x03 }, 3, "grp2_imm8_mem" },
+        { { 0xc1, 0x60, 0x08, 0x03 }, 4, "grp2_imm8_d8" },
+        { { 0x48, 0xc1, 0xa4, 0x24, 0x01, 0x02, 0x03, 0x04, 0x03 }, 9, "grp2_imm8_sib_d32" },
+
+        /* TEST_RM8_IMM8 (0xF6 /0) */
+        { { 0xf6, 0x00, 0x55 }, 3, "test_rm8_imm8_mem" },
+        { { 0xf6, 0x40, 0x08, 0x55 }, 4, "test_rm8_imm8_d8" },
+        { { 0xf6, 0x80, 0x01, 0x02, 0x03, 0x04, 0x55 }, 7, "test_rm8_imm8_d32" },
+        { { 0xf6, 0x04, 0x24, 0x55 }, 4, "test_rm8_imm8_sib" },
+        { { 0xf6, 0x84, 0x24, 0x01, 0x02, 0x03, 0x04, 0x55 }, 8, "test_rm8_imm8_sib_d32" },
+
+        /* TEST_RM_IMM (0xF7 /0) */
+        { { 0xf7, 0x00, 0x11, 0x22, 0x33, 0x44 }, 6, "test_rm_imm_mem" },
+        { { 0xf7, 0x40, 0x08, 0x11, 0x22, 0x33, 0x44 }, 7, "test_rm_imm_d8" },
+        { { 0xf7, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 }, 10, "test_rm_imm_d32" },
+        { { 0xf7, 0x05, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 }, 10, "test_rm_imm_rip" },
+        { { 0x48, 0xf7, 0x04, 0x24, 0x11, 0x22, 0x33, 0x44 }, 8, "test_rm_imm_sib" },
+        { { 0x48, 0xf7, 0x44, 0x24, 0x08, 0x11, 0x22, 0x33, 0x44 }, 9, "test_rm_imm_sib_d8" },
+        { { 0x48, 0xf7, 0x84, 0x24, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 }, 12, "test_rm_imm_sib_d32" },
+    };
+    unsigned checks = 0;
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        size_t full_len = cases[i].len;
+
+        /* Every truncated length n = 1 .. full_len - 1 in an exact-sized heap buffer. */
+        for (size_t n = 1; n < full_len; n++) {
+            uint8_t *buf = (uint8_t *)malloc(n);
+            if (!buf) {
+                fprintf(stderr, "[mtx_trunc] FAIL: malloc(%zu)\n", n);
+                return 1;
+            }
+            memcpy(buf, cases[i].bytes, n);
+
+            pno_dec_t dec;
+            pno_ins_t ins, before;
+            memset(&ins, 0xA5, sizeof(ins));
+            before = ins;
+            if (!pno_dec_init(&dec, buf, n, 0x5000, PNO_DEC_MODE_64)) {
+                free(buf);
+                fprintf(stderr, "[mtx_trunc] FAIL: init %s n=%zu\n", cases[i].name, n);
+                return 1;
+            }
+            int rc = pno_dec_decode(&dec, &ins);
+            if (rc != PNO_DEC_TRUNCATED || dec.p != buf || dec.ip != 0x5000
+                || memcmp(&ins, &before, sizeof(ins)) != 0) {
+                free(buf);
+                fprintf(stderr,
+                        "[mtx_trunc] FAIL: decode %s n=%zu rc=%d (expected %d)\n",
+                        cases[i].name, n, rc, PNO_DEC_TRUNCATED);
+                return 1;
+            }
+
+            pno_view_t view, view_before;
+            memset(&view, 0xA5, sizeof(view));
+            view_before = view;
+            if (!pno_dec_init(&dec, buf, n, 0x5000, PNO_DEC_MODE_64)) {
+                free(buf);
+                fprintf(stderr, "[mtx_trunc] FAIL: probe init %s n=%zu\n", cases[i].name, n);
+                return 1;
+            }
+            rc = pno_dec_probe(&dec, &view);
+            if (rc != PNO_DEC_TRUNCATED || dec.p != buf || dec.ip != 0x5000
+                || memcmp(&view, &view_before, sizeof(view)) != 0) {
+                free(buf);
+                fprintf(stderr,
+                        "[mtx_trunc] FAIL: probe %s n=%zu rc=%d (expected %d)\n",
+                        cases[i].name, n, rc, PNO_DEC_TRUNCATED);
+                return 1;
+            }
+
+            free(buf);
+            checks++;
+        }
+
+        /* Complete instruction in an exact-sized heap buffer must decode cleanly. */
+        uint8_t *full_buf = (uint8_t *)malloc(full_len);
+        if (!full_buf) {
+            fprintf(stderr, "[mtx_trunc] FAIL: malloc(%zu)\n", full_len);
+            return 1;
+        }
+        memcpy(full_buf, cases[i].bytes, full_len);
+        pno_dec_t dec;
+        pno_ins_t ins;
+        pno_view_t view;
+        if (!pno_dec_init(&dec, full_buf, full_len, 0x5000, PNO_DEC_MODE_64)
+            || pno_dec_decode(&dec, &ins) != (int)full_len
+            || !pno_dec_init(&dec, full_buf, full_len, 0x5000, PNO_DEC_MODE_64)
+            || pno_dec_probe(&dec, &view) != (int)full_len
+            || view.form != ins.form || view.len != ins.len) {
+            free(full_buf);
+            fprintf(stderr, "[mtx_trunc] FAIL: full decode %s\n", cases[i].name);
+            return 1;
+        }
+        free(full_buf);
+        checks++;
+    }
+
+    /* Verify PNO_DEC_TOO_LONG precedence over PNO_DEC_TRUNCATED across the 15-byte boundary. */
+    {
+        static const struct {
+            uint8_t bytes[17];
+            uint8_t full_len;
+            uint8_t input_len;
+            int expected_rc;
+            const char *name;
+        } boundary_cases[] = {
+            /* 11 prefixes + opcode + [rax] + imm32 => full 17B > 15B, 15B input => TOO_LONG */
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x00, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "grp1_imm32_mem_17b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xc7, 0x00, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "mov_rm_imm32_mem_17b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xf7, 0x00, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "test_rm_imm32_mem_17b_in15" },
+
+            /* 7 prefixes + opcode + [rax+disp32] + imm32 => full 17B > 15B:
+             * 15B input (disp32 complete, 2B imm32) => TOO_LONG;
+             * 13B input (disp32 complete, 0B imm32) => TOO_LONG;
+             * 12B input (disp32 truncated at 3B, <= 15B) => TRUNCATED. */
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "grp1_imm32_d32_17b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              17, 13, PNO_DEC_TOO_LONG, "grp1_imm32_d32_17b_in13" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              17, 12, PNO_DEC_TRUNCATED, "grp1_imm32_d32_17b_in12" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xc7, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "mov_rm_imm32_d32_17b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xf7, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "test_rm_imm32_d32_17b_in15" },
+
+            /* 6 prefixes + 0x81 + SIB + disp32 + imm32 => full 17B > 15B, 15B input => TOO_LONG */
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x84, 0x24, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              17, 15, PNO_DEC_TOO_LONG, "grp1_imm32_sib_d32_17b_in15" },
+
+            /* 9 prefixes + imm8 forms with disp32 => full 16B > 15B, 15B input => TOO_LONG */
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x83, 0x80, 0x01, 0x02, 0x03, 0x04, 0x7f, 0x00 },
+              16, 15, PNO_DEC_TOO_LONG, "grp1_imm8s_d32_16b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x80, 0x80, 0x01, 0x02, 0x03, 0x04, 0x7f, 0x00 },
+              16, 15, PNO_DEC_TOO_LONG, "grp1_imm8_d32_16b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xc6, 0x80, 0x01, 0x02, 0x03, 0x04, 0x7f, 0x00 },
+              16, 15, PNO_DEC_TOO_LONG, "mov_rm_imm8_d32_16b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xc1, 0xa0, 0x01, 0x02, 0x03, 0x04, 0x03, 0x00 },
+              16, 15, PNO_DEC_TOO_LONG, "grp2_imm8_d32_16b_in15" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0xf6, 0x80, 0x01, 0x02, 0x03, 0x04, 0x55, 0x00 },
+              16, 15, PNO_DEC_TOO_LONG, "test_rm8_imm8_d32_16b_in15" },
+
+            /* 8 prefixes + 0x66 + 0x81 + disp32 + imm16 => full 17B > 15B, 15B input => TOO_LONG */
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x66,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22 },
+              17, 15, PNO_DEC_TOO_LONG, "grp1_imm16_d32_17b_in15" },
+
+            /* Full instruction == 15B (<= 15B) but input truncated => must still be TRUNCATED */
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44, 0x00, 0x00 },
+              15, 13, PNO_DEC_TRUNCATED, "grp1_imm32_d32_15b_in13" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44, 0x00, 0x00 },
+              15, 14, PNO_DEC_TRUNCATED, "grp1_imm32_d32_15b_in14" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44, 0x00, 0x00 },
+              15, 15, 15, "grp1_imm32_d32_15b_full" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x83, 0x80, 0x01, 0x02, 0x03, 0x04, 0x7f, 0x00, 0x00 },
+              15, 14, PNO_DEC_TRUNCATED, "grp1_imm8s_d32_15b_in14" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e,
+                0x83, 0x80, 0x01, 0x02, 0x03, 0x04, 0x7f, 0x00, 0x00 },
+              15, 15, 15, "grp1_imm8s_d32_15b_full" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x66,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x00, 0x00 },
+              15, 14, PNO_DEC_TRUNCATED, "grp1_imm16_d32_15b_in14" },
+            { { 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x66,
+                0x81, 0x80, 0x01, 0x02, 0x03, 0x04, 0x11, 0x22, 0x00, 0x00 },
+              15, 15, 15, "grp1_imm16_d32_15b_full" },
+        };
+        for (size_t i = 0; i < sizeof(boundary_cases) / sizeof(boundary_cases[0]); i++) {
+            size_t in_len = boundary_cases[i].input_len;
+            uint8_t *buf = (uint8_t *)malloc(in_len);
+            if (!buf)
+                return 1;
+            memcpy(buf, boundary_cases[i].bytes, in_len);
+
+            pno_dec_t dec;
+            pno_ins_t ins, before;
+            memset(&ins, 0xA5, sizeof(ins));
+            before = ins;
+            if (!pno_dec_init(&dec, buf, in_len, 0x5000, PNO_DEC_MODE_64)) {
+                free(buf);
+                return 1;
+            }
+            int rc = pno_dec_decode(&dec, &ins);
+            if (rc != boundary_cases[i].expected_rc) {
+                free(buf);
+                fprintf(stderr,
+                        "[mtx_trunc] FAIL: boundary decode %s rc=%d (expected %d)\n",
+                        boundary_cases[i].name, rc, boundary_cases[i].expected_rc);
+                return 1;
+            }
+            if (rc < 0 && (dec.p != buf || dec.ip != 0x5000
+                           || memcmp(&ins, &before, sizeof(ins)) != 0)) {
+                free(buf);
+                fprintf(stderr, "[mtx_trunc] FAIL: boundary decode rollback %s\n",
+                        boundary_cases[i].name);
+                return 1;
+            }
+
+            pno_view_t view, view_before;
+            memset(&view, 0xA5, sizeof(view));
+            view_before = view;
+            if (!pno_dec_init(&dec, buf, in_len, 0x5000, PNO_DEC_MODE_64)) {
+                free(buf);
+                return 1;
+            }
+            rc = pno_dec_probe(&dec, &view);
+            if (rc != boundary_cases[i].expected_rc) {
+                free(buf);
+                fprintf(stderr,
+                        "[mtx_trunc] FAIL: boundary probe %s rc=%d (expected %d)\n",
+                        boundary_cases[i].name, rc, boundary_cases[i].expected_rc);
+                return 1;
+            }
+            if (rc < 0 && (dec.p != buf || dec.ip != 0x5000
+                           || memcmp(&view, &view_before, sizeof(view)) != 0)) {
+                free(buf);
+                fprintf(stderr, "[mtx_trunc] FAIL: boundary probe rollback %s\n",
+                        boundary_cases[i].name);
+                return 1;
+            }
+            free(buf);
+            checks++;
+        }
+    }
+
+    printf("  [PASS] %-28s (%u exact-boundary checks)\n",
+           "mtx_truncated_mem_operands", checks);
+    return 0;
+}
+
 int main(void) {
     int failures = 0;
 
@@ -1584,6 +1986,8 @@ int main(void) {
     failures += test_x87_selector_limit();
     failures += test_decoder_regressions();
     failures += test_probe_fast_paths();
+    failures += test_ins_flat_layout_and_accessors();
+    failures += test_mtx_truncated_mem_operands();
     failures += test_random_boundary_fuzz();
 
     if (failures != 0) {

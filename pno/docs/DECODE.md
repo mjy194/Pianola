@@ -90,7 +90,7 @@ group /digit  80/81/83 的 ModRM.reg 字段查 grp 表选操作；FE/FF 的 Grou
 - `LOCK` 记录进 `pno_ins_t.lock`，不在 decode 层校验合法性；
 - 段覆盖记录进 `pno_mem_t.segment`；内存实例通过 `pno_mem_t.addr_width` 保留有效地址宽度；
 - 64 位模式下 `mod=00, rm=101` 始终按 IP 相对处理：默认地址宽度为 RIP 相对，`67` 前缀则为 EIP 相对，且有效地址截断到 32 位；32 位模式下同一编码是绝对 disp32；
-- 立即数按操作数宽度归一化后存入 `pno_opd_t.value.imm`：16/32 位操作数零扩展为对应宽度，64 位操作数保持 64 位。`83` 组 imm8 先符号扩展再按该宽度归一化；
+- 立即数按操作数宽度归一化后存入 `pno_ins_t.imm`（双立即数指令的第二个立即数存入 `imm2`，统一通过 `pno_ins_opd_imm()` 读取）：16/32 位操作数零扩展为对应宽度，64 位操作数保持 64 位。`83` 组 imm8 先符号扩展再按该宽度归一化；
 - REX 只在紧邻 opcode 时生效，其后出现的 legacy 前缀将其清零（SDM 规则）；
 - 近分支的 rel16/rel32 按有效操作数宽度选择，rel8 不受 `66` 影响；在 64 位模式下 `66` 不影响近分支，仍为 rel32；相对目标及 decoder IP 在 16/32 位模式按代码位宽回绕；
 - `REX.W` 对 Jcc rel32 当前被忽略而非报错——已知简化，后续加校验。
@@ -339,19 +339,7 @@ add [rbx+rsi*4+0x20], rcx
 - memory 的 base、index、scale、segment、displacement；
 - immediate 或 relative target 的实际数值。
 
-动态操作数由 `pno_opd_t` 表示，使用 `kind + union`：
-
-```c
-typedef struct pno_opd {
-    pno_opd_kind_t kind;
-    union {
-        pno_reg_t reg;
-        pno_mem_t mem;
-        uint64_t imm;
-        uint64_t rel;
-    } value;
-} pno_opd_t;
-```
+动态操作数以扁平单缓存行布局保存在 `pno_ins_t`（56 字节，8 字节对齐）中，通过 `pno/dec.h` 提供的内联访问器（`pno_ins_opd_kind`、`pno_ins_opd_reg`、`pno_ins_opd_imm`、`pno_ins_opd_rel`、`pno_ins_mem` 及分字段访问器）读取：
 
 `pno_op_role_t` 是静态 form 的角色；`pno_opd_kind_t` 是当前实例的实际形态。二者不能混用：
 
@@ -365,13 +353,13 @@ typedef struct pno_opd {
 
 - 方向、宽度、立即数编码规则属于静态 form；
 - 寄存器编号、立即数值、位移值属于动态实例；
-- `pno_opd_t` 的 `kind` 只表达当前实际编码形态；
+- `pno_ins_t.opd_kind[i]` 只表达当前实际编码形态；
 - `pno_ins_t` 不保存静态操作数角色的重复副本；
-- `pno_mem_t` 当前只定义最小寻址组成，最终 ABI 仍可调整。
+- `pno_mem_t` 用于解包后的内存寻址值视图，实例内部将 `addr_width`/`scale`/`element_width`/`broadcast` 压缩在单字节 `mem_flags` 中。
 
 ## `pno_ins_t`
 
-`pno_ins_t` 是 Decode 和 Lift 之间的实例数据协议。目标是固定大小、紧凑、POD 风格、无动态分配、可复用。
+`pno_ins_t` 是 Decode 和 Lift 之间的实例数据协议。目标是固定大小、紧凑、单缓存行（56 字节、8 字节对齐）、POD 风格、无动态分配、可复用。前 19 字节与 `pno_view_t` 完全一致。
 
 当前接口形态：
 
@@ -381,14 +369,26 @@ typedef struct pno_ins {
     uint8_t len;
     pno_cc_t cc;
     uint8_t lock;
-    pno_dec_mode_t code_size; /* Code bitness when decoded: 16/32/64. */
-
+    pno_dec_mode_t code_size;
     pno_form_t form;
-    pno_opd_t opd[4];
+    uint8_t mask;
+    uint8_t zero;
+    uint16_t vec_width;
+    uint8_t evex_b;
+
+    uint8_t opd_kind[4];
+    uint8_t mem_flags;
+    pno_reg_t reg[4];
+    pno_reg_t mem_base;
+    pno_reg_t mem_index;
+    pno_reg_t mem_segment;
+    uint16_t imm2;
+    int64_t mem_disp;
+    uint64_t imm;
 } pno_ins_t;
 ```
 
-这里的布局仍是阶段性接口，不是最终 ABI。首先验证语义和调用边界，再根据实际指令集合与基准压缩。
+消费者应通过 `pno/dec.h` 的 `static inline` 访问器读取操作数，避免直接依赖 `mem_flags` 位域编码或双立即数字段布局。
 
 ## 向量事务提交（2026-10-20）
 
