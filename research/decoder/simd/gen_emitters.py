@@ -31,7 +31,7 @@ SPECIAL_OPS = {
     'FFREEP',
     'FNSTSW_MEM',
     'F2XM1', 'FDIVR', 'UNPCKHPD',
-    'MOVMSKPS', 'MOVMSKPD', 'MOVHLPS', 'PMOVMSKB',
+    'MOVMSKPS', 'MOVMSKPD', 'MOVHLPS', 'MOVHPS_RV_ME', 'PMOVMSKB',
     'FXCH', 'FUCOMI', 'FUCOMIP', 'FCOMI', 'FCOMIP', 'FCMOVE',
     'FADD', 'FDIV', 'FMUL', 'FADDP', 'FMULP', 'FSUBP', 'FSUBRP', 'FDIVP',
 }
@@ -101,6 +101,8 @@ def cluster(forms):
             emission_op = 'FDIVR_REVERSE'
         if name in ('FDIV_M64', 'FDIVR_M32', 'FDIVR_M64', 'FSUBR_M64', 'FNSTSW_M16'):
             emission_op = 'FNSTSW_MEM'
+        if name == 'MOVHPS_RV_ME':
+            emission_op = 'MOVHPS_RV_ME'
 
         is_vsib = bool(vflags & VM_VSIB)
         gather_no_alias = bool(vflags & VM_GATHER_NO_ALIAS)
@@ -467,7 +469,9 @@ def render_emitter_body(op, sc, is_vsib, gather_no_alias, vsib_half,
         lines.append('    if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;\n')
     if op == 'MOVHLPS':
         lines.append('    if (pno_mod(modrm) != 3) return PNO_DEC_UNSUPPORTED;\n')
-
+    if op == 'MOVHPS_RV_ME':
+        lines.append('    if (pfx->lock) return PNO_DEC_INVALID;\n')
+        lines.append('    if (pno_mod(modrm) == 3) return PNO_DEC_UNSUPPORTED;\n')
     stores = []
     stage_mem = any(src in ('PNO_SRC_IMM', 'PNO_SRC_IS4') for src, _ in sc)
     # /is4 is physically after ModRM/SIB/displacement even for W1 forms.

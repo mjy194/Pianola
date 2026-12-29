@@ -195,7 +195,9 @@ typedef enum pno_enc_kind {
     PNO_ENC_JCXZ,
     PNO_ENC_MAP_0F38,
     PNO_ENC_VEX,
-    PNO_ENC_REG_IMM8  /* B0-B7: MOV byte register, imm8 */
+    PNO_ENC_REG_IMM8,    /* B0-B7: MOV byte register, imm8 */
+    PNO_ENC_INC_DEC_REG, /* 40-4F: INC/DEC r16/r32 (16/32-bit mode) */
+    PNO_ENC_LOAD_FAR_PTR /* C4/C5: LES/LDS r16/r32, m (16/32-bit mode) */
 } pno_enc_kind_t;
 
 /*
@@ -227,6 +229,8 @@ typedef enum pno_opcode {
     PNO_OPCODE_XOR_R_RM = 0x33,
     PNO_OPCODE_CMP_RM_R = 0x39,
     PNO_OPCODE_CMP_R_RM = 0x3B,
+    PNO_OPCODE_INC_R_BASE = 0x40,
+    PNO_OPCODE_DEC_R_BASE = 0x48,
     PNO_OPCODE_PUSH_R64_BASE = 0x50,
     PNO_OPCODE_POP_R64_BASE = 0x58,
     PNO_OPCODE_JCC_REL8_BASE = 0x70,
@@ -245,6 +249,8 @@ typedef enum pno_opcode {
     PNO_OPCODE_MOV_RM_IMM32 = 0xC7,
     PNO_OPCODE_RET_IMM16 = 0xC2,
     PNO_OPCODE_RET = 0xC3,
+    PNO_OPCODE_LES = 0xC4,
+    PNO_OPCODE_LDS = 0xC5,
     PNO_OPCODE_INT3 = 0xCC,
     PNO_OPCODE_CALL_REL32 = 0xE8,
     PNO_OPCODE_JMP_REL32 = 0xE9,
@@ -407,17 +413,18 @@ enum {
     PNO_VM_NO_LOCK         = 1u << 11, /* Legacy LOCK prefix invalid */
     PNO_VM_ER_512          = 1u << 12, /* EVEX ER/SAE forces 512-bit width */
     PNO_VM_VSIB_HALF       = 1u << 13, /* VSIB index width = max(128, vec_width/2) */
-    PNO_VM_EVEX_CHECK      = 1u << 14, /* Form has strict EVEX/VEX metadata checks */
+    PNO_VM_NO_ZERO_MEM     = 1u << 14, /* EVEX z=1 invalid with mod!=3 (mem dest) */
     PNO_VM_MEM_ONLY        = 1u << 15, /* ModRM mod==3 invalid */
 };
 
-/* Allowed VEX/EVEX L values in pno_vec_meta_t.l_mask. */
+/* Allowed VEX/EVEX L values and vvvv mask flag in pno_vec_meta_t.l_mask. */
 enum {
-    PNO_LM_128 = 1u << 0,
-    PNO_LM_256 = 1u << 1,
-    PNO_LM_512 = 1u << 2,
-    PNO_LM_LIG = 1u << 3,
-    PNO_LM_ALL = 0x0fu,
+    PNO_LM_128       = 1u << 0,
+    PNO_LM_256       = 1u << 1,
+    PNO_LM_512       = 1u << 2,
+    PNO_LM_LIG       = 1u << 3,
+    PNO_LM_ALL       = 0x0fu,
+    PNO_LM_VVVV_MASK = 1u << 4, /* VEX/EVEX vvvv encodes k0..k7 (vvvv >= 8 invalid) */
 };
 
 typedef struct pno_vec_meta {

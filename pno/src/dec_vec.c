@@ -41,14 +41,16 @@ static uint8_t pno_evex_disp8_scale(
 __attribute__((noinline)) void pno_vec_scale_disp_evex(
     const pno_pfx_t *pfx, uint8_t mod, uint16_t form, uint16_t vec_width,
     pno_ins_t *out) {
-    uint8_t tt = pno_vec_meta_of(form)->tuple_type;
-    uint8_t scale = pno_evex_disp8_scale(tt, vec_width, pfx->evex_b);
+    const pno_vec_meta_t *m = pno_vec_meta_of(form);
+    uint8_t bcast = (uint8_t)(pfx->evex_b && (m->vflags & PNO_VM_CAN_BCAST));
+    uint8_t scale = pno_evex_disp8_scale(m->tuple_type, vec_width, bcast);
     if (mod == 1 && scale > 1)
         out->mem_disp *= scale;
-    if (pfx->evex_b) {
+    if (bcast) {
         uint8_t bw = pno_form_descs[form].vec_broadcast_width;
-        uint16_t ew_bits = bw ? (uint16_t)bw : (uint16_t)(scale * 8u);
-        uint8_t ew = (uint8_t)(((ew_bits >> 4) - (ew_bits >> 6)) & 3u);
+        uint8_t ew = bw == 16u ? 1u
+                   : bw == 32u ? 2u
+                   : bw == 64u ? 3u : 0u;
         out->mem_flags = (uint8_t)((out->mem_flags & 0x0Fu) | (ew << 4) | 0x40u);
     }
 }
@@ -164,6 +166,8 @@ static __attribute__((noinline)) int pno_vec_validate_meta_slow(
             return PNO_DEC_INVALID;
         }
     }
+    if ((m->l_mask & PNO_LM_VVVV_MASK) && (pno_vvvv(pfx, mode) & ~7u) != 0)
+        return PNO_DEC_INVALID;
     if (fam == PNO_VEC_FAM_EVEX) {
         int is_reg = pno_mod(modrm) == 3;
         if (pfx->evex_aaa) {
@@ -172,7 +176,8 @@ static __attribute__((noinline)) int pno_vec_validate_meta_slow(
         } else if (vf & PNO_VM_REQ_MASK) {
             return PNO_DEC_INVALID;
         }
-        if (pfx->evex_z && !(vf & PNO_VM_CAN_ZERO))
+        if (pfx->evex_z && (!(vf & PNO_VM_CAN_ZERO)
+                            || (!is_reg && (vf & PNO_VM_NO_ZERO_MEM))))
             return PNO_DEC_INVALID;
         if (pfx->evex_b) {
             if (is_reg) {
@@ -188,9 +193,12 @@ static __attribute__((noinline)) int pno_vec_validate_meta_slow(
             }
         }
     }
-    if (m->l_mask && !(m->l_mask & PNO_LM_LIG)) {
-        if (pfx->vex_l >= 3 || !(m->l_mask & (1u << pfx->vex_l)))
-            return PNO_DEC_INVALID;
+    {
+        uint8_t lm = m->l_mask & PNO_LM_ALL;
+        if (lm && !(lm & PNO_LM_LIG)) {
+            if (pfx->vex_l >= 3 || !(lm & (1u << pfx->vex_l)))
+                return PNO_DEC_INVALID;
+        }
     }
     if ((vf & PNO_VM_MODE64) && mode != PNO_DEC_MODE_64)
         return PNO_DEC_UNSUPPORTED;
@@ -430,8 +438,6 @@ static inline __attribute__((always_inline)) int pno_vec_emit_sib_imm(
 
 #include "vec_emitters.def"
 
-
-
 /*
  * SIMD/vector decode driven entirely by the form's vec_src/vec_cls arrays.
  * Reads ModRM only when an operand needs it, then materialises each operand
@@ -460,7 +466,7 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
     form = (pno_form_t)dispatch;
     emit = (uint16_t)(dispatch >> 16);
     if (fam == PNO_VEC_FAM_VEX && map == PNO_VEC_MAP_0F && opcode == 0x77) {
-        if (pfx->vex_pp != 0 || pfx->vex_w || pfx->vex_vvvv != 0)
+        if (pfx->vex_pp != 0 || pfx->vex_vvvv != 0)
             return PNO_DEC_INVALID;
         form = pfx->vex_l ? PNO_FORM_VEC_VZEROALL : PNO_FORM_VEC_VZEROUPPER;
     } else if (fam == PNO_VEC_FAM_LEGACY && map == PNO_VEC_MAP_ONE
@@ -740,10 +746,10 @@ int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_
     int rc;
     pno_form_t form = (pno_form_t)row;
     if (!form) {
-        if (tx->cur >= tx->end)
-            return PNO_DEC_TRUNCATED;
         if (!row)
             return PNO_DEC_UNSUPPORTED;
+        if (tx->cur >= tx->end)
+            return PNO_DEC_TRUNCATED;
         modrm = *tx->cur;
         row = pno_vec_group_row(row, modrm);
         if (!row)

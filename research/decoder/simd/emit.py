@@ -97,14 +97,15 @@ VM_GATHER_NO_ALIAS = 1 << 10
 VM_NO_LOCK         = 1 << 11
 VM_ER_512          = 1 << 12
 VM_VSIB_HALF       = 1 << 13
-VM_EVEX_CHECK      = 1 << 14
+VM_NO_ZERO_MEM     = 1 << 14
 VM_MEM_ONLY        = 1 << 15
 
-LM_128 = 1 << 0
-LM_256 = 1 << 1
-LM_512 = 1 << 2
-LM_LIG = 1 << 3
-LM_ALL = 0x0f
+LM_128       = 1 << 0
+LM_256       = 1 << 1
+LM_512       = 1 << 2
+LM_LIG       = 1 << 3
+LM_ALL       = 0x0f
+LM_VVVV_MASK = 1 << 4
 
 # Tuple type parsing from iced TupleType string -> (N, bcast_N or None)
 TT_RE = re.compile(r'^N(\d+)(?:b(\d+))?$')
@@ -276,7 +277,7 @@ def main():
     ops = set()
 
     EVEX_ONLY_VFLAGS = (VM_CAN_BCAST | VM_CAN_ER | VM_CAN_SAE | VM_CAN_MASK
-                        | VM_CAN_ZERO | VM_REQ_MASK | VM_ER_512)
+                        | VM_CAN_ZERO | VM_REQ_MASK | VM_ER_512 | VM_NO_ZERO_MEM)
 
     def register_form(base_name, op, nops, isa, gpr_w, fixed128, mem_w, bcast_w,
                       tt, l_mask, vflags, sc, force_name=None, fam='legacy'):
@@ -333,6 +334,8 @@ def main():
     # ---- 1. Seed established legacy SSE/x87/CET/PKU/string forms ----
     for fd in legacy_seed['forms']:
         vf = VM_NO_LOCK if fd.get('no_lock') else 0
+        if fd['op'] in ('MOVMSKPS', 'MOVMSKPD', 'PMOVMSKB'):
+            vf |= VM_MOD3_ONLY
         register_form(
             fd['name'], fd['op'], fd['nops'], 'PNO_ISA_' + fd['isa'],
             fd.get('gpr_w', 0), fd.get('fixed128', 0), fd.get('mem_w', 0), 0,
@@ -460,6 +463,8 @@ def main():
                 if 0 in ls: l_mask |= LM_128
                 if 1 in ls: l_mask |= LM_256
                 if 2 in ls: l_mask |= LM_512
+            if any(s == 'PNO_SRC_VVVV' and c == 'PNO_RC_MASK' for s, c in sc_pat):
+                l_mask |= LM_VVVV_MASK
 
             # Memory width (for fixed scalar mem ops)
             mem_sizes = {mem_size_bytes(e['mem_size']) for e in entries}
@@ -478,7 +483,10 @@ def main():
                 if any(e['can_er'] for e in entries):        vflags |= VM_CAN_ER
                 if any(e['can_sae'] for e in entries):       vflags |= VM_CAN_SAE
                 if any(e['can_mask'] for e in entries):      vflags |= VM_CAN_MASK
-                if any(e['can_zero'] for e in entries):      vflags |= VM_CAN_ZERO
+                if any(e['can_zero'] for e in entries):
+                    vflags |= VM_CAN_ZERO
+                    if sc_pat and sc_pat[0][0] == 'PNO_SRC_RM':
+                        vflags |= VM_NO_ZERO_MEM
                 if all(e['req_mask'] for e in entries) and entries[0]['req_mask']:
                     vflags |= VM_REQ_MASK
                 if (vflags & (VM_CAN_ER | VM_CAN_SAE)) and not fixed128:
