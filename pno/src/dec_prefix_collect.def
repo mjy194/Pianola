@@ -130,7 +130,7 @@ static inline int PNO_COLLECT_NAME(
                 if (cur >= end)
                     return PNO_DEC_TRUNCATED;
                 if ((*cur & 0xC0) != 0xC0)
-                    return PNO_DEC_UNSUPPORTED;
+                    return PNO_DEC_UNSUPPORTED; /* BOUND */
             }
             if ((size_t)(cur - start) + 4 > PNO_MAX_INSN_LEN)
                 return PNO_DEC_TOO_LONG;
@@ -152,11 +152,11 @@ static inline int PNO_COLLECT_NAME(
             pfx->vex_pp = (uint8_t)(p1 & 3);
             pfx->vex_w = (uint8_t)((p1 >> 7) & 1);
             pfx->vex_l = (uint8_t)((p2 >> 5) & 3);
-            if (pfx->vex_l == 3)
-                return PNO_DEC_INVALID;
             pfx->evex_aaa = (uint8_t)(p2 & 7);
             pfx->evex_z = (uint8_t)((p2 >> 7) & 1);
             pfx->evex_b = (uint8_t)((p2 >> 4) & 1);
+            if (pfx->vex_l == 3 && !pfx->evex_b)
+                return PNO_DEC_INVALID;
             if (pfx->evex_z && pfx->evex_aaa == 0)
                 return PNO_DEC_INVALID;
             if ((unsigned)(pfx->vex_map - 1u) >= 3u)
@@ -181,6 +181,9 @@ static inline int PNO_COLLECT_NAME(
                                          | (pfx->vex_w ? PNO_REX_W : 0));
                 }
             } else {
+                /* 32-bit mode: EVEX.V' == 1 verified above; R/X/B/R' are masked, while
+                 * vvvv[3] is preserved for VVVV_ZERO checks (and masked by
+                 * pno_vvvv() for register operands). */
                 pfx->evex_hi = 0;
                 pfx->rex = 0;
             }

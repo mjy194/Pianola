@@ -394,9 +394,11 @@ static int coverage_extension_matches(const iced_t *exp, const pno_ins_t *got,
         && strcmp(exp->code, "Fcomp_m64fp")) return 0;
     const char *code = exp->code;
     if (!strncmp(code, "VEX_", 4)) code += 4;
+    else if (!strncmp(code, "EVEX_", 5)) code += 5;
     size_t n = strcspn(code, "_");
     unsigned expected_width = (x87_extension || mxcsr_extension) ? 0
-        : (packed_vector && (strstr(exp->code, "_ymm_") || strstr(exp->code, "_ymmm256"))) ? 256 : 128;
+        : (strstr(exp->code, "_zmm")) ? 512
+        : (strstr(exp->code, "_ymm")) ? 256 : 128;
     if (strlen(name) != n || got->vec_width != expected_width) return 0;
     if (!strcmp(name, "VCVTSI2SD")) {
         unsigned integer_width = strstr(code, "_r64_") || strstr(code, "_rm64") ? 64 : 32;
