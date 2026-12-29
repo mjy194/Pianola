@@ -540,7 +540,8 @@ static int test_vector_metadata(void) {
         if (!pno_dec_init(&dec, broadcast, sizeof(broadcast), 0, PNO_DEC_MODE_64)
             || pno_dec_decode(&dec, &ins) != 8
             || ins.evex_b != 1 || !pno_ins_mem_broadcast(&ins)
-            || pno_ins_mem_element_width(&ins) != 32) {
+            || pno_ins_mem_element_width(&ins) != 32
+            || pno_ins_mem_disp(&ins) != 4) {
             fprintf(stderr, "[vector_metadata] FAIL: EVEX.b metadata\n");
             return 1;
         }
@@ -555,6 +556,182 @@ static int test_vector_metadata(void) {
         }
     }
     printf("  [PASS] %-28s (5 metadata cases)\n", "vector_metadata_extra");
+    return 0;
+}
+
+static int test_evex_disp8_scale_and_broadcast(void) {
+    static const struct {
+        const char *name;
+        uint8_t p1, p2, opcode;
+        uint8_t has_imm;
+        uint8_t imm;
+        uint16_t bcast_bits;
+        pno_form_t form;
+    } bcast_ops[] = {
+        { "vpcmpeqd",   0xf1, 0x7d, 0x76, 0, 0x00, 32, PNO_FORM_VEC_VPCMPEQD_RK_VV_MV },
+        { "vpxorq",     0xf1, 0xfd, 0xef, 0, 0x00, 64, PNO_FORM_VEC_VPXORQ_RV_VV_MV },
+        { "vpternlogd", 0xf3, 0x7d, 0x25, 1, 0xfe, 32, PNO_FORM_VEC_VPTERNLOGD_RV_VV_MV_II },
+        { "vpminud",    0xf2, 0x7d, 0x3b, 0, 0x00, 32, PNO_FORM_VEC_VPMINUD_RV_VV_MV },
+        { "vptestmd",   0xf2, 0x7d, 0x27, 0, 0x00, 32, PNO_FORM_VEC_VPTESTMD_RK_VV_MV },
+        { "vptestnmd",  0xf2, 0x7e, 0x27, 0, 0x00, 32, PNO_FORM_VEC_VPTESTNMD_RK_VV_MV },
+        { "vpcmpd",     0xf3, 0x7d, 0x1f, 1, 0x01, 32, PNO_FORM_VEC_VPCMPD_RK_VV_MV_II },
+    };
+    static const uint16_t widths[3] = { 128, 256, 512 };
+    static const uint8_t p3_nobcast[3] = { 0x08, 0x28, 0x48 };
+    static const uint8_t p3_bcast[3] = { 0x18, 0x38, 0x58 };
+    static const int8_t disp8s[2] = { 1, -1 };
+    pno_dec_t dec;
+    pno_ins_t ins;
+    unsigned checks = 0;
+
+    /* All 21 legal EVEX broadcast forms (7 ops x 3 widths) + non-broadcast counterparts. */
+    for (size_t i = 0; i < sizeof(bcast_ops) / sizeof(bcast_ops[0]); i++) {
+        const pno_form_desc_t *fd = pno_form_info(bcast_ops[i].form);
+        if (!fd || fd->vec_broadcast_width != bcast_ops[i].bcast_bits) {
+            fprintf(stderr, "[evex_disp8] FAIL: descriptor broadcast width for %s\n",
+                    bcast_ops[i].name);
+            return 1;
+        }
+        for (size_t w = 0; w < 3; w++) {
+            for (size_t d = 0; d < 2; d++) {
+                uint8_t buf[8];
+                size_t len = bcast_ops[i].has_imm ? 8 : 7;
+                int64_t exp_bcast_disp = (int64_t)disp8s[d] * (int64_t)(bcast_ops[i].bcast_bits / 8u);
+                int64_t exp_full_disp = (int64_t)disp8s[d] * (int64_t)(widths[w] / 8u);
+
+                /* EVEX.b = 1 (broadcast) */
+                buf[0] = 0x62;
+                buf[1] = bcast_ops[i].p1;
+                buf[2] = bcast_ops[i].p2;
+                buf[3] = p3_bcast[w];
+                buf[4] = bcast_ops[i].opcode;
+                buf[5] = 0x40; /* mod=1, reg=0, rm=0 ([rax + disp8]) */
+                buf[6] = (uint8_t)disp8s[d];
+                buf[7] = bcast_ops[i].imm;
+                if (!pno_dec_init(&dec, buf, len, 0x1000, PNO_DEC_MODE_64)
+                    || pno_dec_decode(&dec, &ins) != (int)len
+                    || ins.form != bcast_ops[i].form
+                    || ins.vec_width != widths[w]
+                    || ins.evex_b != 1
+                    || pno_ins_mem_broadcast(&ins) != 1
+                    || pno_ins_mem_element_width(&ins) != bcast_ops[i].bcast_bits
+                    || pno_ins_mem_disp(&ins) != exp_bcast_disp) {
+                    fprintf(stderr,
+                            "[evex_disp8] FAIL: %s/%u bcast disp8=%d got disp=%" PRId64
+                            " bc=%u ew=%u (exp disp=%" PRId64 " bc=1 ew=%u)\n",
+                            bcast_ops[i].name, widths[w], (int)disp8s[d],
+                            pno_ins_mem_disp(&ins), pno_ins_mem_broadcast(&ins),
+                            pno_ins_mem_element_width(&ins),
+                            exp_bcast_disp, bcast_ops[i].bcast_bits);
+                    return 1;
+                }
+                checks++;
+
+                /* EVEX.b = 0 (full vector disp8*N) */
+                buf[3] = p3_nobcast[w];
+                if (!pno_dec_init(&dec, buf, len, 0x1000, PNO_DEC_MODE_64)
+                    || pno_dec_decode(&dec, &ins) != (int)len
+                    || ins.form != bcast_ops[i].form
+                    || ins.vec_width != widths[w]
+                    || ins.evex_b != 0
+                    || pno_ins_mem_broadcast(&ins) != 0
+                    || pno_ins_mem_element_width(&ins) != 0
+                    || pno_ins_mem_disp(&ins) != exp_full_disp) {
+                    fprintf(stderr,
+                            "[evex_disp8] FAIL: %s/%u full disp8=%d got disp=%" PRId64
+                            " bc=%u ew=%u (exp disp=%" PRId64 " bc=0 ew=0)\n",
+                            bcast_ops[i].name, widths[w], (int)disp8s[d],
+                            pno_ins_mem_disp(&ins), pno_ins_mem_broadcast(&ins),
+                            pno_ins_mem_element_width(&ins), exp_full_disp);
+                    return 1;
+                }
+                checks++;
+            }
+        }
+    }
+
+    /* VPTERNLOGD SIB+disp8+imm8 broadcast (verifies non-split_imm_shape SIB path). */
+    {
+        static const uint8_t ternlog_sib_bcast[] = {
+            0x62, 0xf3, 0x65, 0x58, 0x25, 0x54, 0x24, 0x03, 0xfe
+        };
+        if (!pno_dec_init(&dec, ternlog_sib_bcast, sizeof(ternlog_sib_bcast), 0x1000, PNO_DEC_MODE_64)
+            || pno_dec_decode(&dec, &ins) != 9
+            || ins.form != PNO_FORM_VEC_VPTERNLOGD_RV_VV_MV_II
+            || ins.vec_width != 512
+            || pno_ins_mem_base(&ins) != PNO_REG_RSP
+            || pno_ins_mem_broadcast(&ins) != 1
+            || pno_ins_mem_element_width(&ins) != 32
+            || pno_ins_mem_disp(&ins) != 12) {
+            fprintf(stderr, "[evex_disp8] FAIL: vpternlogd SIB broadcast\n");
+            return 1;
+        }
+        checks++;
+    }
+
+    /* All 4 legal EVEX Tuple1 Scalar (T1S) forms: VBROADCASTSS (128/256/512) & VMOVQ m64, xmm. */
+    {
+        static const struct {
+            const char *name;
+            uint8_t p1, p2, p3, opcode;
+            uint16_t vec_width;
+            uint8_t scale;
+            pno_form_t form;
+        } t1s_cases[] = {
+            { "vbroadcastss/128", 0xf2, 0x7d, 0x08, 0x18, 128, 4, PNO_FORM_VEC_VBROADCASTSS_RV_MV },
+            { "vbroadcastss/256", 0xf2, 0x7d, 0x28, 0x18, 256, 4, PNO_FORM_VEC_VBROADCASTSS_RV_MV },
+            { "vbroadcastss/512", 0xf2, 0x7d, 0x48, 0x18, 512, 4, PNO_FORM_VEC_VBROADCASTSS_RV_MV },
+            { "vmovq/m64",        0xf1, 0xfd, 0x08, 0xd6, 128, 8, PNO_FORM_VEC_VMOVQ_MV_RV },
+        };
+        if (pno_form_info(PNO_FORM_VEC_VBROADCASTSS_RV_MV)->vec_mem_width != 4
+            || pno_form_info(PNO_FORM_VEC_VMOVQ_MV_RV)->vec_mem_width != 8) {
+            fprintf(stderr, "[evex_disp8] FAIL: descriptor vec_mem_width mismatch\n");
+            return 1;
+        }
+        for (size_t i = 0; i < sizeof(t1s_cases) / sizeof(t1s_cases[0]); i++) {
+            for (size_t d = 0; d < 2; d++) {
+                uint8_t buf[7] = {
+                    0x62, t1s_cases[i].p1, t1s_cases[i].p2, t1s_cases[i].p3,
+                    t1s_cases[i].opcode, 0x40, (uint8_t)disp8s[d]
+                };
+                int64_t exp_disp = (int64_t)disp8s[d] * (int64_t)t1s_cases[i].scale;
+                if (!pno_dec_init(&dec, buf, sizeof(buf), 0x1000, PNO_DEC_MODE_64)
+                    || pno_dec_decode(&dec, &ins) != 7
+                    || ins.form != t1s_cases[i].form
+                    || ins.vec_width != t1s_cases[i].vec_width
+                    || ins.evex_b != 0
+                    || pno_ins_mem_broadcast(&ins) != 0
+                    || pno_ins_mem_element_width(&ins) != 0
+                    || pno_ins_mem_disp(&ins) != exp_disp) {
+                    fprintf(stderr,
+                            "[evex_disp8] FAIL: %s disp8=%d got disp=%" PRId64 " (exp %" PRId64 ")\n",
+                            t1s_cases[i].name, (int)disp8s[d], pno_ins_mem_disp(&ins), exp_disp);
+                    return 1;
+                }
+                checks++;
+            }
+        }
+    }
+
+    /* 512-bit vector with broadcast_width==0 and EVEX.b=1 must not overflow 2-bit ew field. */
+    {
+        static const uint8_t zmm_no_bcast_w[] = {
+            0x62, 0xf1, 0xfe, 0x58, 0x6f, 0x40, 0x01
+        };
+        if (!pno_dec_init(&dec, zmm_no_bcast_w, sizeof(zmm_no_bcast_w), 0x1000, PNO_DEC_MODE_64)
+            || pno_dec_decode(&dec, &ins) != 7
+            || ins.form != PNO_FORM_VEC_VMOVDQU64_RV_MV
+            || ins.vec_width != 512
+            || pno_ins_mem_disp(&ins) != 64
+            || pno_ins_mem_broadcast(&ins) != 1
+            || pno_ins_mem_element_width(&ins) != 0) {
+            fprintf(stderr, "[evex_disp8] FAIL: 512-bit no-overflow check\n");
+            return 1;
+        }
+        checks++;
+    }
+
+    printf("  [PASS] %-28s (%u checks)\n", "evex_disp8_scale_broadcast", checks);
     return 0;
 }
 
@@ -2195,6 +2372,7 @@ int main(void) {
     failures += test_intel_extension_forms();
     failures += test_isa_metadata();
     failures += test_vector_metadata();
+    failures += test_evex_disp8_scale_and_broadcast();
     failures += test_fused_vector_width_sequence();
     failures += test_x87_operand_order();
     failures += test_movq_register_class();

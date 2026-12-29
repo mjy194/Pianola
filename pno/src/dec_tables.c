@@ -26,7 +26,8 @@
 #define PNO_VEC_SRC_HAS_MODRM(s) \
     ((s) == PNO_SRC_REG || (s) == PNO_SRC_RM || (s) == PNO_SRC_DISCARD)
 #define PNO_VEC_MEM_WIDTH(op) \
-    (((op) == PNO_OP_MOVSS || (op) == PNO_OP_VMOVSS) ? 4u : \
+    (((op) == PNO_OP_MOVSS || (op) == PNO_OP_VMOVSS \
+      || (op) == PNO_OP_VBROADCASTSS) ? 4u : \
      ((op) == PNO_OP_MOVSD || (op) == PNO_OP_VMOVSD) ? 8u : \
      ((op) == PNO_OP_MOVD || (op) == PNO_OP_VMOVD) ? 4u : \
      ((op) == PNO_OP_MOVQ || (op) == PNO_OP_VMOVQ) ? 8u : 0u)
@@ -60,7 +61,9 @@
       || (op) == PNO_OP_VPCMPEQB || (op) == PNO_OP_VPTESTMB \
       || (op) == PNO_OP_VPTESTNMB) ? 8u : \
      ((op) == PNO_OP_VPCMPEQD || (op) == PNO_OP_VPCMPD \
-      || (op) == PNO_OP_VPTESTMD || (op) == PNO_OP_VPTESTNMD) ? 32u : 0u)
+      || (op) == PNO_OP_VPTESTMD || (op) == PNO_OP_VPTESTNMD \
+      || (op) == PNO_OP_VPTERNLOGD || (op) == PNO_OP_VPMINUD) ? 32u : \
+     ((op) == PNO_OP_VPXORQ) ? 64u : 0u)
 /*
  * Vector form rows. src/cls are fixed four-slot arrays so one macro can
  * describe every shape; unused slots are PNO_SRC_NONE/PNO_RC_NONE. The width
