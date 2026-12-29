@@ -30,12 +30,14 @@ static inline void pno_vec_scale_disp(
     const pno_pfx_t *pfx, uint8_t mod, uint8_t scale, uint8_t broadcast_width,
     pno_ins_t *out) {
     if (__builtin_expect(pfx->evex, 0)) {
-        if (mod == 1 && scale > 1)
-            out->mem_disp *= scale;
+        uint8_t disp_scale = (pfx->evex_b && broadcast_width)
+            ? (uint8_t)(broadcast_width / 8u) : scale;
+        if (mod == 1 && disp_scale > 1)
+            out->mem_disp *= disp_scale;
         if (pfx->evex_b) {
-            uint16_t ew_bits = broadcast_width
-                ? (uint16_t)broadcast_width : (uint16_t)(scale * 8u);
-            uint8_t ew = (uint8_t)(((ew_bits >> 4) - (ew_bits >> 6)) & 3u);
+            uint8_t ew = broadcast_width == 16u ? 1u
+                       : broadcast_width == 32u ? 2u
+                       : broadcast_width == 64u ? 3u : 0u;
             out->mem_flags = (uint8_t)((out->mem_flags & 0x0Fu) | (ew << 4) | 0x40u);
         }
     }
