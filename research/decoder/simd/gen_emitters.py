@@ -96,10 +96,13 @@ WIDTH_FIXED_OPS = {
     'VMOVD', 'VMOVQ', 'VMOVSD', 'VMOVSS',
 }
 MEM_WIDTH = {'MOVSS': 4, 'VMOVSS': 4, 'MOVSD': 8, 'VMOVSD': 8,
-             'MOVD': 4, 'VMOVD': 4, 'MOVQ': 8, 'VMOVQ': 8}
+             'MOVD': 4, 'VMOVD': 4, 'MOVQ': 8, 'VMOVQ': 8,
+             'VBROADCASTSS': 4}
 BROADCAST_WIDTH = {
     'VPCMPB': 8, 'VPCMPUB': 8, 'VPCMPEQB': 8, 'VPTESTMB': 8, 'VPTESTNMB': 8,
     'VPCMPEQD': 32, 'VPCMPD': 32, 'VPTESTMD': 32, 'VPTESTNMD': 32,
+    'VPTERNLOGD': 32, 'VPMINUD': 32,
+    'VPXORQ': 64,
 }
 
 
@@ -177,7 +180,8 @@ def cluster(forms):
             emission_op = 'FNSTSW_MEM'
         if name == 'MOVHPS_RV_ME':
             emission_op = 'MOVHPS_RV_ME'
-        has_mem = any(s == 'PNO_SRC_RM' and c == 'PNO_RC_MEM' for s, c in sc)
+        has_mem = any(s == 'PNO_SRC_RM' and c in ('PNO_RC_MEM', 'PNO_RC_VEC')
+                      for s, c in sc)
         key = (emission_op if emission_op in SPECIAL_OPS else '', sc,
                MEM_WIDTH.get(op, 0) if has_mem else 0,
                BROADCAST_WIDTH.get(op, 0))
@@ -302,7 +306,7 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
     if c == 'PNO_RC_GPR':
         mem.append('uint8_t gpr_w = (uint8_t)((mode == PNO_DEC_MODE_64 && pfx->vex_w) ? 64 : 32);')
         scale = '(uint8_t)(gpr_w / 8)'
-    elif c == 'PNO_RC_MEM' and mem_w:
+    elif c in ('PNO_RC_MEM', 'PNO_RC_VEC') and mem_w:
         scale = str(mem_w)
     else:
         scale = '(uint8_t)(vec_width / 8)' if known_vec_width else '(uint8_t)(vec_width ? vec_width / 8 : 1)'
