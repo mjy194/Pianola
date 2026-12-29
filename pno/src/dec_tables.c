@@ -86,6 +86,34 @@ const uint8_t pno_form_nops[PNO_FORM_COUNT] = {
 #undef PNO_VEC_FORM
 };
 
+/*
+ * Static LOCK-prefix eligibility per form (Intel SDM Vol. 2A): only scalar
+ * RMW instructions with a memory-capable destination operand (PNO_ROLE_RM or
+ * PNO_ROLE_MEM at operand 0) may legally carry 0xF0. Vector forms stay 0.
+ */
+#define PNO_OP_IS_LOCKABLE(oper)                                              \
+    ((oper) == PNO_OP_ADD || (oper) == PNO_OP_ADC || (oper) == PNO_OP_AND     \
+     || (oper) == PNO_OP_BTC || (oper) == PNO_OP_BTR || (oper) == PNO_OP_BTS  \
+     || (oper) == PNO_OP_CMPXCHG || (oper) == PNO_OP_DEC                      \
+     || (oper) == PNO_OP_INC || (oper) == PNO_OP_NEG || (oper) == PNO_OP_NOT  \
+     || (oper) == PNO_OP_OR || (oper) == PNO_OP_SBB || (oper) == PNO_OP_SUB   \
+     || (oper) == PNO_OP_XOR || (oper) == PNO_OP_XADD || (oper) == PNO_OP_XCHG)
+#define PNO_ROLE_IS_LOCK_DST(role)                                            \
+    ((role) == PNO_ROLE_RM || (role) == PNO_ROLE_MEM)
+const uint8_t pno_form_lockable[PNO_FORM_COUNT] = {
+#define PNO_FORM_ROW(name, oper, bits, nops, r0, r1, r2, r3)                  \
+    [PNO_FORM_##name] = (uint8_t)(PNO_OP_IS_LOCKABLE(oper)                    \
+                                  && PNO_ROLE_IS_LOCK_DST(r0)),
+#define PNO_FORM_ROW_ISA(name, oper, bits, nops, isa, r0, r1, r2, r3)         \
+    [PNO_FORM_##name] = (uint8_t)(PNO_OP_IS_LOCKABLE(oper)                    \
+                                  && PNO_ROLE_IS_LOCK_DST(r0)),
+#include "dec_forms.def"
+#undef PNO_FORM_ROW
+#undef PNO_FORM_ROW_ISA
+};
+#undef PNO_OP_IS_LOCKABLE
+#undef PNO_ROLE_IS_LOCK_DST
+
 /* Vector form -> emitter id | flags<<8 (compile-time enum for dispatch tables). */
 #include <pno/vec_emit_count.h>
 enum {
