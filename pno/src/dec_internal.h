@@ -5,6 +5,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #define PNO_MAX_INSN_LEN 15u
 #define PNO_MAP_SIZE 256u
@@ -62,7 +63,7 @@ typedef struct pno_pfx {
     uint8_t adrsz; /* 67 */
     uint8_t rex;   /* 0 without a valid REX, else 0x40-0x4F */
     uint8_t vex;   /* 1 when a C4/C5 VEX prefix was decoded */
-    uint8_t vex_map;   /* 1 = 0F, 2 = 0F38, 3 = 0F3A */
+    uint8_t vex_map;   /* VEX: 1=0F, 2=0F38, 3=0F3A; EVEX 3-bit mmm: 1-3, 5-6=FP16 */
     uint8_t vex_pp;    /* 0 none, 1 66, 2 F3, 3 F2 */
     uint8_t vex_vvvv;  /* non-inverted vvvv register field, 0-31 */
 
@@ -85,6 +86,25 @@ static inline pno_reg_t pno_gpr(uint8_t rex_bit, uint8_t n) {
     return (pno_reg_t)(PNO_REG_RAX + n + (rex_bit ? 8 : 0));
 }
 
+static inline pno_reg_t pno_reg8(const pno_pfx_t *pfx, uint8_t n, uint8_t rex_bit) {
+    if (pfx->rex)
+        return (pno_reg_t)(PNO_REG_AL + n + (rex_bit ? 8 : 0));
+    if (n < 4)
+        return (pno_reg_t)(PNO_REG_AL + n);
+    return (pno_reg_t)(PNO_REG_AH + (n - 4));
+}
+
+static inline uint8_t pno_operand_width(pno_dec_mode_t mode, const pno_pfx_t *pfx) {
+    if (mode == PNO_DEC_MODE_64) {
+        if (pfx->rex & PNO_REX_W)
+            return 64;
+        return pfx->opsz ? 16 : 32;
+    }
+    if (mode == PNO_DEC_MODE_32)
+        return pfx->opsz ? 16 : 32;
+    return pfx->opsz ? 32 : 16;
+}
+
 static inline __attribute__((always_inline)) uint8_t pno_address_width(
     pno_dec_mode_t mode, const pno_pfx_t *pfx) {
     if (mode == PNO_DEC_MODE_64)
@@ -92,6 +112,29 @@ static inline __attribute__((always_inline)) uint8_t pno_address_width(
     if (mode == PNO_DEC_MODE_32)
         return pfx->adrsz ? 16 : 32;
     return pfx->adrsz ? 32 : 16;
+}
+
+/*
+ * Normalize an immediate value to its operand width. The dynamic value is
+ * always stored zero-extended within that width, so consumers can treat it
+ * as an unsigned value of `width` bits.
+ */
+static inline uint64_t pno_imm_normalize(uint64_t value, uint8_t width) {
+    if (width == 8)
+        return (uint8_t)value;
+    if (width == 16)
+        return (uint16_t)value;
+    if (width == 32)
+        return (uint32_t)value;
+    return value;
+}
+
+static inline uint64_t pno_wrap_ip(uint64_t ip, pno_dec_mode_t mode) {
+    if (mode == PNO_DEC_MODE_64)
+        return ip;
+    if (mode == PNO_DEC_MODE_32)
+        return (uint32_t)ip;
+    return (uint16_t)ip;
 }
 
 typedef enum pno_enc_kind {
@@ -152,7 +195,9 @@ typedef enum pno_enc_kind {
     PNO_ENC_JCXZ,
     PNO_ENC_MAP_0F38,
     PNO_ENC_VEX,
-    PNO_ENC_REG_IMM8  /* B0-B7: MOV byte register, imm8 */
+    PNO_ENC_REG_IMM8,    /* B0-B7: MOV byte register, imm8 */
+    PNO_ENC_INC_DEC_REG, /* 40-4F: INC/DEC r16/r32 (16/32-bit mode) */
+    PNO_ENC_LOAD_FAR_PTR /* C4/C5: LES/LDS r16/r32, m (16/32-bit mode) */
 } pno_enc_kind_t;
 
 /*
@@ -184,6 +229,8 @@ typedef enum pno_opcode {
     PNO_OPCODE_XOR_R_RM = 0x33,
     PNO_OPCODE_CMP_RM_R = 0x39,
     PNO_OPCODE_CMP_R_RM = 0x3B,
+    PNO_OPCODE_INC_R_BASE = 0x40,
+    PNO_OPCODE_DEC_R_BASE = 0x48,
     PNO_OPCODE_PUSH_R64_BASE = 0x50,
     PNO_OPCODE_POP_R64_BASE = 0x58,
     PNO_OPCODE_JCC_REL8_BASE = 0x70,
@@ -202,6 +249,8 @@ typedef enum pno_opcode {
     PNO_OPCODE_MOV_RM_IMM32 = 0xC7,
     PNO_OPCODE_RET_IMM16 = 0xC2,
     PNO_OPCODE_RET = 0xC3,
+    PNO_OPCODE_LES = 0xC4,
+    PNO_OPCODE_LDS = 0xC5,
     PNO_OPCODE_INT3 = 0xCC,
     PNO_OPCODE_CALL_REL32 = 0xE8,
     PNO_OPCODE_JMP_REL32 = 0xE9,
@@ -429,8 +478,88 @@ extern const uint32_t pno_vec_groups[PNO_VEC_GROUP_COUNT][72];
 
 
 extern const uint8_t pno_form_nops[PNO_FORM_COUNT];
+extern const uint8_t pno_form_lockable[PNO_FORM_COUNT];
 extern const pno_form_desc_t pno_form_descs[PNO_FORM_COUNT];
 extern const uint16_t pno_fast_sse2_tab[256];
+
+/* Keep the transactional copy, but produce whole blocks so its wide loads
+ * can forward. memcpy preserves the existing eight-byte output alignment. */
+_Static_assert(offsetof(pno_ins_t, ip) == 0 && offsetof(pno_ins_t, len) == 8
+               && offsetof(pno_ins_t, cc) == 9 && offsetof(pno_ins_t, lock) == 10
+               && offsetof(pno_ins_t, code_size) == 11 && offsetof(pno_ins_t, form) == 12
+               && offsetof(pno_ins_t, mask) == 14 && offsetof(pno_ins_t, zero) == 15
+               && offsetof(pno_ins_t, vec_width) == 16 && offsetof(pno_ins_t, evex_b) == 18
+               && offsetof(pno_ins_t, opd_kind) == 19 && offsetof(pno_ins_t, mem_flags) == 23
+               && offsetof(pno_ins_t, reg) == 24 && offsetof(pno_ins_t, mem_base) == 32
+               && offsetof(pno_ins_t, mem_index) == 34 && offsetof(pno_ins_t, mem_segment) == 36
+               && offsetof(pno_ins_t, imm2) == 38 && offsetof(pno_ins_t, mem_disp) == 40
+               && offsetof(pno_ins_t, imm) == 48 && PNO_OPD_NONE == 0,
+               "SSE block stores require the 56-byte flat instruction layout");
+typedef uint64_t pno_sse_block_t __attribute__((vector_size(16)));
+static inline void pno_sse_write_block(pno_ins_t *out, size_t offset,
+                                       uint64_t lo, uint64_t hi) {
+    pno_sse_block_t block = { lo, hi };
+    memcpy((uint8_t *)out + offset, &block, sizeof(block));
+}
+
+static inline void pno_set_vec_attrs(void *dst, uint16_t width, uint8_t evex_b) {
+    /* Write only bytes 16..18 so opd_kind[0] at byte 19 of pno_ins_t is preserved. */
+    memcpy((uint8_t *)dst + offsetof(pno_ins_t, vec_width), &width, sizeof(width));
+    ((uint8_t *)dst)[offsetof(pno_ins_t, evex_b)] = evex_b;
+}
+
+_Static_assert(offsetof(pno_ins_t, vec_width) == offsetof(pno_view_t, vec_width),
+               "pno_view_t vector metadata must match pno_ins_t");
+
+static inline pno_form_t pno_select_width_form(
+    const pno_opcode_entry_t *entry, pno_form_t form16, uint8_t width) {
+    if (width == 16)
+        return form16;
+    return width == 64 ? entry->form_w : entry->form;
+}
+
+static inline uint8_t pno_width_index(uint8_t width) {
+    switch (width) {
+    case 8: return 0;
+    case 16: return 1;
+    case 32: return 2;
+    case 64: return 3;
+    default: return 0xff;
+    }
+}
+
+static inline pno_form_t pno_group2_form(uint8_t digit, uint8_t count_kind, uint8_t width) {
+    static const pno_form_t base[8] = {
+        PNO_FORM_ROL_RM8_1, PNO_FORM_ROR_RM8_1, PNO_FORM_RCL_RM8_1, PNO_FORM_RCR_RM8_1,
+        PNO_FORM_SHL_RM8_1, PNO_FORM_SHR_RM8_1, PNO_FORM_SHL_RM8_1, PNO_FORM_SAR_RM8_1,
+    };
+    uint8_t width_index = pno_width_index(width);
+
+    if (digit >= 8 || count_kind >= 3 || width_index == 0xff)
+        return PNO_FORM_INVALID;
+    return (pno_form_t)(base[digit] + count_kind * 4 + width_index);
+}
+
+static inline pno_form_t pno_group3_form(uint8_t digit, uint8_t width) {
+    static const pno_form_t base[8] = {
+        PNO_FORM_INVALID, PNO_FORM_INVALID, PNO_FORM_NOT_RM8, PNO_FORM_NEG_RM8,
+        PNO_FORM_MUL_RM8, PNO_FORM_IMUL_RM8, PNO_FORM_DIV_RM8, PNO_FORM_IDIV_RM8,
+    };
+    uint8_t width_index = pno_width_index(width);
+
+    if (digit < 2 || digit >= 8 || width_index == 0xff)
+        return PNO_FORM_INVALID;
+    return (pno_form_t)(base[digit] + width_index);
+}
+
+/* Cold and general decode paths implemented in dec_general.c. */
+int pno_decode_general(pno_dec_tx_t *tx, uint64_t start_ip,
+                       pno_dec_mode_t mode, pno_ins_t *out);
+int pno_decode_f2_sd64(pno_dec_tx_t *tx, uint64_t ip, pno_ins_t *out);
+int pno_decode_f3_0f64(pno_dec_tx_t *tx, uint64_t ip, pno_ins_t *out,
+                       uint8_t rex, uint8_t opcode);
+int pno_decode_legacy(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out);
+int pno_probe_legacy(pno_dec_t *PNO_RESTRICT d, pno_view_t *PNO_RESTRICT out);
 
 /* Operand count for a form, without the pno_form_info() bounds check. */
 static inline unsigned pno_nops_of(pno_form_t form) {

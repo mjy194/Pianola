@@ -88,6 +88,8 @@ typedef enum pno_op {
     PNO_OP_SHLX,
     PNO_OP_SHRX,
     PNO_OP_PAUSE,
+    PNO_OP_LES,
+    PNO_OP_LDS,
 
     /*
      * Vector/SIMD semantic families, one per instruction mnemonic. The names
@@ -549,6 +551,14 @@ enum {
     /* REX.W form of SYSEXIT in 64-bit code. */
     PNO_FORM_SYSEXIT64,
     PNO_FORM_MOV_R8_IMM8,
+    PNO_FORM_INC_R16,
+    PNO_FORM_INC_R32,
+    PNO_FORM_DEC_R16,
+    PNO_FORM_DEC_R32,
+    PNO_FORM_LES_R16_M,
+    PNO_FORM_LES_R32_M,
+    PNO_FORM_LDS_R16_M,
+    PNO_FORM_LDS_R32_M,
     PNO_FORM_COUNT,
 };
 

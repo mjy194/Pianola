@@ -34,7 +34,7 @@ SPECIAL_OPS = {
     'VSTMXCSR',
     'VCOMISD',
     'KMOVD', 'KMOVQ', 'KORTESTB', 'KORTESTD', 'KORTESTQ', 'KORTESTW',
-    'MOVMSKPS', 'MOVMSKPD', 'MOVHLPS', 'PMOVMSKB', 'VPMOVMSKB',
+    'MOVMSKPS', 'MOVMSKPD', 'MOVHLPS', 'MOVHPS_RV_ME', 'PMOVMSKB', 'VPMOVMSKB',
     'VPBROADCASTB', 'VPBROADCASTD',
     'FXCH', 'FUCOMI', 'FUCOMIP', 'FCOMI', 'FCOMIP', 'FCMOVE',
     'FADD', 'FDIV', 'FMUL', 'FADDP', 'FMULP', 'FSUBP', 'FSUBRP', 'FDIVP',
@@ -175,6 +175,8 @@ def cluster(forms):
             emission_op = 'FNSTSW_MEM'
         if name == 'FNSTSW_M16':
             emission_op = 'FNSTSW_MEM'
+        if name == 'MOVHPS_RV_ME':
+            emission_op = 'MOVHPS_RV_ME'
         has_mem = any(s == 'PNO_SRC_RM' and c == 'PNO_RC_MEM' for s, c in sc)
         key = (emission_op if emission_op in SPECIAL_OPS else '', sc,
                MEM_WIDTH.get(op, 0) if has_mem else 0,
@@ -493,9 +495,13 @@ def render_emitter_body(op, sc, mem_w, bcast_w, names, memory_helper,
         lines.append('    if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;\n')
     if op == 'MOVHLPS':
         lines.append('    if (pno_mod(modrm) != 3) return PNO_DEC_UNSUPPORTED;\n')
-    if 'VMOVSD_RV_ME' in names:
+    if op == 'MOVHPS_RV_ME':
+        lines.append('    if (pfx->lock) return PNO_DEC_INVALID;\n')
         lines.append('    if (pno_mod(modrm) == 3) return PNO_DEC_UNSUPPORTED;\n')
-    if op in ('VPERMILPD', 'VCOMISD') or 'VMOVSD_RV_ME' in names:
+    vmov_scalar_mem = any(n in ('VMOVSD_RV_ME', 'VMOVSD_ME_RV', 'VMOVSS_RV_ME', 'VMOVSS_ME_RV') for n in names)
+    if vmov_scalar_mem:
+        lines.append('    if (pno_mod(modrm) == 3) return PNO_DEC_UNSUPPORTED;\n')
+    if op in ('VPERMILPD', 'VCOMISD') or vmov_scalar_mem:
         lines.append('    if (pfx->vex_vvvv != 0) return PNO_DEC_INVALID;\n')
     if op == 'VPERMILPD':
         lines.append('    if (pfx->vex_w) return PNO_DEC_INVALID;\n')
