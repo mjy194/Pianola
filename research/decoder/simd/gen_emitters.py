@@ -277,6 +277,9 @@ def bake_keyid():
     """Bake WIG fallback into W0/W1 slots and drop unreachable W=2 tables."""
     kid = {int(m.group(1)): int(m.group(2))
            for m in KEYID_RE.finditer(open(OUT + 'src/vec_keyid.def').read())}
+    if len(kid) == 3 * 4 * 4 * 2:
+        # Already baked to stride-2 (W0/W1 only); keep idempotent for CI checks.
+        return
     tab = {}
     for m in re.finditer(r'PNO_VEC_ROW\((\d+), (0x[0-9a-fA-F]+), (\w+)\)',
                          open(OUT + 'src/vec_tab.def').read()):

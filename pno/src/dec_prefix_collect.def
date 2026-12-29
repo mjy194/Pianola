@@ -152,8 +152,6 @@ static inline int PNO_COLLECT_NAME(
 #endif
             pfx->evex = 1;
             pfx->vex_map = (uint8_t)(p0 & 7);
-            if (pfx->vex_map < 1 || pfx->vex_map > 3)
-                return PNO_DEC_UNSUPPORTED; /* unsupported/reserved EVEX map (0, 4..7 incl. FP16 MAP5/6) */
             pfx->vex_pp = (uint8_t)(p1 & 3);
             pfx->vex_w = (uint8_t)((p1 >> 7) & 1);
             pfx->vex_l = (uint8_t)((p2 >> 5) & 3);
@@ -164,6 +162,12 @@ static inline int PNO_COLLECT_NAME(
                 return PNO_DEC_INVALID;
             if (pfx->evex_z && pfx->evex_aaa == 0)
                 return PNO_DEC_INVALID;
+            if (mode == PNO_DEC_MODE_32 && !((p2 >> 3) & 1))
+                return PNO_DEC_INVALID;
+            if ((unsigned)(pfx->vex_map - 1u) >= 3u)
+                return (pfx->vex_map == 5 || pfx->vex_map == 6)
+                    ? PNO_DEC_UNSUPPORTED
+                    : PNO_DEC_INVALID;
             if (mode == PNO_DEC_MODE_64) {
                 pfx->evex_hi = (uint8_t)((((~p0) >> 4) & 1u)
                     | ((((~p0) >> 6) & 1u) << 1));
@@ -182,11 +186,9 @@ static inline int PNO_COLLECT_NAME(
                                          | (pfx->vex_w ? PNO_REX_W : 0));
                 }
             } else {
-                /* 32-bit mode: EVEX.V' must be 1; R/X/B/R' are masked, while
+                /* 32-bit mode: EVEX.V' == 1 verified above; R/X/B/R' are masked, while
                  * vvvv[3] is preserved for VVVV_ZERO checks (and masked by
                  * pno_vvvv() for register operands). */
-                if (!((p2 >> 3) & 1))
-                    return PNO_DEC_INVALID;
                 pfx->evex_hi = 0;
                 pfx->vex_vvvv = (uint8_t)((~p1 >> 3) & 0x0F);
                 pfx->rex = 0;
