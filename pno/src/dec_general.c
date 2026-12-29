@@ -87,7 +87,7 @@ static __attribute__((noinline, section(".pno_decode_ext"))) int pno_decode_reg_
     int rc = pno_tx_read_u8(tx, &imm);
     if (rc)
         return rc;
-    if (pfx->lock)
+    if (__builtin_expect(pfx->lock, 0))
         return PNO_DEC_INVALID;
     out->form = PNO_FORM_MOV_R8_IMM8;
     out->opd_kind[0] = PNO_OPD_REG;
@@ -1154,6 +1154,11 @@ __attribute__((noinline)) int pno_decode_general(
     case PNO_ENC_NONE:
     default:
         return PNO_DEC_INVALID;
+    }
+
+    if (__builtin_expect(pfx.lock, 0)) {
+        if (!pno_form_lockable[out->form] || out->opd_kind[0] != PNO_OPD_MEM)
+            return PNO_DEC_INVALID;
     }
 
     pno_finish_ins(tx, &pfx, cc, start_ip, mode, out);

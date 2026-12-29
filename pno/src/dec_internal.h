@@ -451,6 +451,7 @@ extern const uint32_t pno_vec_groups[PNO_VEC_GROUP_COUNT][72];
 
 
 extern const uint8_t pno_form_nops[PNO_FORM_COUNT];
+extern const uint8_t pno_form_lockable[PNO_FORM_COUNT];
 extern const pno_form_desc_t pno_form_descs[PNO_FORM_COUNT];
 extern const uint16_t pno_fast_sse2_tab[256];
 

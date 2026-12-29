@@ -1871,6 +1871,8 @@ int main(void) {
         sizeof(SUITE_SCALAR_EXT_FORMS) / sizeof(SUITE_SCALAR_EXT_FORMS[0]));
     failures += pno_test_run_suite("scalar_basic_forms", SUITE_SCALAR_BASIC_FORMS,
         sizeof(SUITE_SCALAR_BASIC_FORMS) / sizeof(SUITE_SCALAR_BASIC_FORMS[0]));
+    failures += pno_test_run_suite("lock_validation", SUITE_LOCK_VALIDATION,
+        sizeof(SUITE_LOCK_VALIDATION) / sizeof(SUITE_LOCK_VALIDATION[0]));
     failures += test_group2_shift_forms();
     failures += test_group3_integer_forms();
     failures += test_bit_scan_forms();
