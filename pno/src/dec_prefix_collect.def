@@ -66,8 +66,11 @@ static inline int PNO_COLLECT_NAME(
                 return PNO_DEC_TRUNCATED;
             b1 = *cur++;
 
-            if (mode != PNO_DEC_MODE_64 && (b1 & 0xC0) != 0xC0)
-                return PNO_DEC_UNSUPPORTED;
+            if (mode != PNO_DEC_MODE_64 && (b1 & 0xC0) != 0xC0) {
+                *opcode = b;
+                tx->cur = cur - 1;
+                return 0;
+            }
             if (b == 0xC5) {
                 vr = (uint8_t)((b1 >> 7) & 1);
                 vx = 1;
@@ -119,8 +122,16 @@ static inline int PNO_COLLECT_NAME(
             uint8_t p0, p1, p2;
             unsigned vvvv;
 
-            if (mode != PNO_DEC_MODE_64)
-                return PNO_DEC_UNSUPPORTED;
+            if (mode != PNO_DEC_MODE_64) {
+                if (mode != PNO_DEC_MODE_32)
+                    return PNO_DEC_UNSUPPORTED;
+                if ((size_t)(cur - start) >= PNO_MAX_INSN_LEN)
+                    return PNO_DEC_TOO_LONG;
+                if (cur >= end)
+                    return PNO_DEC_TRUNCATED;
+                if ((*cur & 0xC0) != 0xC0)
+                    return PNO_DEC_UNSUPPORTED;
+            }
             if ((size_t)(cur - start) + 4 > PNO_MAX_INSN_LEN)
                 return PNO_DEC_TOO_LONG;
             if ((size_t)(end - cur) < 4)
@@ -129,6 +140,8 @@ static inline int PNO_COLLECT_NAME(
             p1 = *cur++;
             p2 = *cur++;
             if ((p0 & 0x08) != 0 || (p1 & 0x04) == 0)
+                return PNO_DEC_INVALID;
+            if (mode != PNO_DEC_MODE_64 && (p2 & 0x08) == 0)
                 return PNO_DEC_INVALID;
 #if !PNO_COLLECT_BARE64
             if (pfx->lock || pfx->rep || pfx->opsz || pfx->rex)
@@ -150,21 +163,26 @@ static inline int PNO_COLLECT_NAME(
                 return (pfx->vex_map == 5 || pfx->vex_map == 6)
                     ? PNO_DEC_UNSUPPORTED
                     : PNO_DEC_INVALID;
-            pfx->evex_hi = (uint8_t)((((~p0) >> 4) & 1u)
-                | ((((~p0) >> 6) & 1u) << 1));
             vvvv = (unsigned)((~p1 >> 3) & 0x0F);
             if (!((p2 >> 3) & 1))
                 vvvv |= 0x10;
             pfx->vex_vvvv = (uint8_t)vvvv;
-            {
-                uint8_t r = (uint8_t)~p0;
-                if (PNO_COLLECT_BARE64)
-                    pfx->rex = pno_vector_rex(r, pfx->vex_w);
-                else
-                    pfx->rex = (uint8_t)(((r >> 7) & 1 ? PNO_REX_R : 0)
-                                     | ((r >> 6) & 1 ? PNO_REX_X : 0)
-                                     | ((r >> 5) & 1 ? PNO_REX_B : 0)
-                                     | (pfx->vex_w ? PNO_REX_W : 0));
+            if (mode == PNO_DEC_MODE_64) {
+                pfx->evex_hi = (uint8_t)((((~p0) >> 4) & 1u)
+                    | ((((~p0) >> 6) & 1u) << 1));
+                {
+                    uint8_t r = (uint8_t)~p0;
+                    if (PNO_COLLECT_BARE64)
+                        pfx->rex = pno_vector_rex(r, pfx->vex_w);
+                    else
+                        pfx->rex = (uint8_t)(((r >> 7) & 1 ? PNO_REX_R : 0)
+                                         | ((r >> 6) & 1 ? PNO_REX_X : 0)
+                                         | ((r >> 5) & 1 ? PNO_REX_B : 0)
+                                         | (pfx->vex_w ? PNO_REX_W : 0));
+                }
+            } else {
+                pfx->evex_hi = 0;
+                pfx->rex = 0;
             }
             *opcode = *cur++;
             tx->cur = cur;

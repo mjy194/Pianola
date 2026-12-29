@@ -490,9 +490,10 @@ static const pno_test_case_t SUITE_NEGATIVE[] = {
       .mode = PNO_DEC_MODE_64, .ip = 0xb000, .bytes = { 0xc6, 0xc8, 0x00 }, .len = 3,
       .expected_rc = PNO_DEC_INVALID },
 
-    { .name = "32 40 (legacy inc) unsupported",
+    { .name = "32 40 (legacy inc eax)",
       .mode = PNO_DEC_MODE_32, .ip = 0x2000, .bytes = { 0x40, 0x90 }, .len = 2,
-      .expected_rc = PNO_DEC_UNSUPPORTED },
+      .expected_rc = 1, .expected_form = PNO_FORM_INC_R32, .expected_cc = PNO_CC_NONE,
+      .opd_count = 1, .opd = { OPD_REG(PNO_REG_RAX) } },
 
     { .name = "64 f3 90 pause hint",
       .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0xf3, 0x90 }, .len = 2,
