@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    name: Release Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (Release)
+        run: |
+          cmake -S pno -B build/release \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DPNO_BUILD_TESTS=ON \
+            -DPNO_BUILD_BENCH=ON
+
+      - name: Build
+        run: cmake --build build/release --parallel
+
+      - name: Run CTest
+        run: ctest --test-dir build/release --output-on-failure
+
+  sanitizers:
+    name: Debug + ASan/UBSan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (Debug + Sanitizers)
+        run: |
+          cmake -S pno -B build/san \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DPNO_BUILD_TESTS=ON \
+            -DPNO_ENABLE_SANITIZERS=ON
+
+      - name: Build
+        run: cmake --build build/san --parallel
+
+      - name: Run CTest with ASan/UBSan
+        env:
+          ASAN_OPTIONS: halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: ctest --test-dir build/san --output-on-failure
+
+  iced-diff:
+    name: Codegen & Iced Differential Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify generated SIMD emitter tables
+        run: |
+          python3 research/decoder/simd/gen_emitters.py
+          git diff --exit-code
+
+      - name: Cache Cargo dependencies and iced_check build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            research/decoder/iced-check/target/
+          key: ${{ runner.os }}-cargo-iced-check-${{ hashFiles('research/decoder/iced-check/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-iced-check-
+
+      - name: Build iced_check oracle
+        run: |
+          cargo build --release --locked --bin iced_check \
+            --manifest-path research/decoder/iced-check/Cargo.toml
+
+      - name: Configure CMake (Iced Differential)
+        run: |
+          cmake -S pno -B build/diff \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DPNO_BUILD_TESTS=ON \
+            -DPNO_BUILD_ICED_DIFF=ON \
+            -DPNO_DIFF_EXTRA_BINARIES="/usr/bin/bash;/usr/bin/ls"
+
+      - name: Build pianola_dec_diff
+        run: cmake --build build/diff --target pianola_dec_diff --parallel
+
+      - name: Run iced differential tests
+        run: |
+          ctest --test-dir build/diff \
+            -R '^pianola\.dec\.iced\.(scalar|bash|ls)$' \
+            --output-on-failure
