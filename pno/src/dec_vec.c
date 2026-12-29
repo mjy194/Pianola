@@ -387,6 +387,8 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
      * keep the original guarded footer. No classified failure remains. */
     const int known_evex = __builtin_constant_p(fam) && fam == PNO_VEC_FAM_EVEX;
     const int known_vex = __builtin_constant_p(fam) && fam == PNO_VEC_FAM_VEX;
+    if (!known_vex && !known_evex && __builtin_expect(pfx->lock, 0))
+        return PNO_DEC_INVALID;
     uint8_t mask = PNO_MASK_NONE, zero = 0, evex_b = 0;
     if (known_evex) {
         if (pfx->evex_aaa)
@@ -394,10 +396,10 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
         zero = pfx->evex_z;
         evex_b = pfx->evex_b;
     }
-    /* A validated VEX/EVEX prefix rejects LOCK before entering this core. */
+    /* VEX/EVEX reject LOCK during prefix collection; legacy vector forms reject it above. */
     if (is_probe) {
         pno_view_t *view = (pno_view_t *)dst_ptr;
-        view->lock = known_vex || known_evex ? 0 : pfx->lock;
+        view->lock = 0;
         view->cc = PNO_CC_NONE;
         view->ip = start_ip;
         view->code_size = mode;
@@ -422,7 +424,7 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
         }
     } else {
         pno_ins_t *out = (pno_ins_t *)dst_ptr;
-        out->lock = known_vex || known_evex ? 0 : pfx->lock;
+        out->lock = 0;
         out->cc = PNO_CC_NONE;
         out->ip = start_ip;
         out->code_size = mode;
@@ -701,8 +703,10 @@ int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_
         form = (pno_form_t)row;
         /* Only register selector cells carry the packed-commit hint. */
         if (pno_mod(modrm) == 3 && (row & PNO_VEC_DISPATCH_X87_REG)) {
+            if (__builtin_expect(pfx->lock, 0))
+                return PNO_DEC_INVALID;
             rc = (int)(tx->cur - tx->start);
-            pno_x87_commit_regs(out, start_ip, (uint8_t)rc, mode, pfx->lock,
+            pno_x87_commit_regs(out, start_ip, (uint8_t)rc, mode, 0,
                                form, pno_rm(modrm),
                                (row & PNO_VEC_DISPATCH_X87_EXCHANGE) != 0);
             return rc;
@@ -717,10 +721,12 @@ int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_
     rc = pno_vec_emit_fn[(emit & 255u) - 1](tx, pfx, start_ip, out, modrm, info);
     if (rc <= 0)
         return rc;
+    if (__builtin_expect(pfx->lock, 0))
+        return PNO_DEC_INVALID;
     out->len = (uint8_t)rc;
     out->form = form;
     out->ip = start_ip;
-    out->lock = pfx->lock;
+    out->lock = 0;
     out->cc = PNO_CC_NONE;
     out->code_size = mode;
     out->mask = PNO_MASK_NONE;

@@ -63,7 +63,7 @@ typedef struct pno_pfx {
     uint8_t adrsz; /* 67 */
     uint8_t rex;   /* 0 without a valid REX, else 0x40-0x4F */
     uint8_t vex;   /* 1 when a C4/C5 VEX prefix was decoded */
-    uint8_t vex_map;   /* 1 = 0F, 2 = 0F38, 3 = 0F3A */
+    uint8_t vex_map;   /* VEX: 1=0F, 2=0F38, 3=0F3A; EVEX 3-bit mmm: 1-3, 5-6=FP16 */
     uint8_t vex_pp;    /* 0 none, 1 66, 2 F3, 3 F2 */
     uint8_t vex_vvvv;  /* non-inverted vvvv register field, 0-31 */
 
@@ -459,6 +459,7 @@ extern const uint32_t pno_vec_groups[PNO_VEC_GROUP_COUNT][72];
 
 
 extern const uint8_t pno_form_nops[PNO_FORM_COUNT];
+extern const uint8_t pno_form_lockable[PNO_FORM_COUNT];
 extern const pno_form_desc_t pno_form_descs[PNO_FORM_COUNT];
 extern const uint16_t pno_fast_sse2_tab[256];
 

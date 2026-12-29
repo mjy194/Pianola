@@ -87,7 +87,7 @@ group /digit  80/81/83 的 ModRM.reg 字段查 grp 表选操作；FE/FF 的 Grou
 - VEX 之前出现 `66`/`F2`/`F3`/REX/LOCK 属于非法编码（硬件 #UD），返回 `PNO_DEC_INVALID`；`67` 与段覆盖前缀允许出现在 VEX 之前；
 - VEX.R/X/B/W 为反码：仅在 64 位模式映射到寄存器扩展与 W；16/32 位模式忽略扩展位（寄存器保持 r0-r7、无 64 位宽度），VEX.vvvv 高位同样被忽略；
 - 未收录的 opcode 返回 `PNO_DEC_UNSUPPORTED`；已实现编码族中违反结构约束的编码（如 LEA `mod=11`、C6/C7 非 `/0`）返回 `PNO_DEC_INVALID`；
-- `LOCK` 记录进 `pno_ins_t.lock`，不在 decode 层校验合法性；
+- `LOCK`（`0xF0`）在 decode 层依据静态只读表 `pno_form_lockable` 与目标操作数类型执行统一合法性校验（Intel SDM Vol. 2A 规范）：仅允许修饰标量 RMW 指令族（`ADD`/`ADC`/`AND`/`BTC`/`BTR`/`BTS`/`CMPXCHG`/`DEC`/`INC`/`NEG`/`NOT`/`OR`/`SBB`/`SUB`/`XOR`/`XADD`/`XCHG`）且第 0 操作数为内存（`PNO_OPD_MEM`）的编码，合法时记录进 `pno_ins_t.lock`；其余非法编码（含寄存器目标 RMW、非 RMW 标量、x87/串操作与向量指令）在全部字节读取完成后返回 `PNO_DEC_INVALID`（保持 `PNO_DEC_TRUNCATED`/`PNO_DEC_TOO_LONG` 优先级与事务回滚不变）；
 - 段覆盖记录进 `pno_mem_t.segment`；内存实例通过 `pno_mem_t.addr_width` 保留有效地址宽度；
 - 64 位模式下 `mod=00, rm=101` 始终按 IP 相对处理：默认地址宽度为 RIP 相对，`67` 前缀则为 EIP 相对，且有效地址截断到 32 位；32 位模式下同一编码是绝对 disp32；
 - 立即数按操作数宽度归一化后存入 `pno_ins_t.imm`（双立即数指令的第二个立即数存入 `imm2`，统一通过 `pno_ins_opd_imm()` 读取）：16/32 位操作数零扩展为对应宽度，64 位操作数保持 64 位。`83` 组 imm8 先符号扩展再按该宽度归一化；
