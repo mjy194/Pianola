@@ -128,16 +128,14 @@ static inline int PNO_COLLECT_NAME(
             p0 = *cur++;
             p1 = *cur++;
             p2 = *cur++;
-            if ((p0 & 0x0C) != 0 || (p1 & 0x04) == 0)
+            if ((p0 & 0x08) != 0 || (p1 & 0x04) == 0)
                 return PNO_DEC_INVALID;
 #if !PNO_COLLECT_BARE64
             if (pfx->lock || pfx->rep || pfx->opsz || pfx->rex)
                 return PNO_DEC_INVALID;
 #endif
             pfx->evex = 1;
-            pfx->vex_map = (uint8_t)(p0 & 3);
-            if (pfx->vex_map < 1)
-                return PNO_DEC_UNSUPPORTED;
+            pfx->vex_map = (uint8_t)(p0 & 7);
             pfx->vex_pp = (uint8_t)(p1 & 3);
             pfx->vex_w = (uint8_t)((p1 >> 7) & 1);
             pfx->vex_l = (uint8_t)((p2 >> 5) & 3);
@@ -148,6 +146,10 @@ static inline int PNO_COLLECT_NAME(
             pfx->evex_b = (uint8_t)((p2 >> 4) & 1);
             if (pfx->evex_z && pfx->evex_aaa == 0)
                 return PNO_DEC_INVALID;
+            if ((unsigned)(pfx->vex_map - 1u) >= 3u)
+                return (pfx->vex_map == 5 || pfx->vex_map == 6)
+                    ? PNO_DEC_UNSUPPORTED
+                    : PNO_DEC_INVALID;
             pfx->evex_hi = (uint8_t)((((~p0) >> 4) & 1u)
                 | ((((~p0) >> 6) & 1u) << 1));
             vvvv = (unsigned)((~p1 >> 3) & 0x0F);
