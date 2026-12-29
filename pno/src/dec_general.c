@@ -920,8 +920,11 @@ __attribute__((noinline)) int pno_decode_general(
             group_form16 = op_width == 16 ? pno_grp1_imm8s16[digit] : PNO_FORM_INVALID;
             break;
         default:
-            if (digit != 0)
+            if (digit != 0) {
+                if (digit == 7 && mod == 3 && rm == 0 && !pfx.lock)
+                    return PNO_DEC_UNSUPPORTED;
                 return PNO_DEC_INVALID;
+            }
             break;
         }
 

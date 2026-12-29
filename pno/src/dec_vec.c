@@ -308,7 +308,7 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
     form = (pno_form_t)dispatch;
     emit = (uint16_t)(dispatch >> 16);
     if (fam == PNO_VEC_FAM_VEX && map == PNO_VEC_MAP_0F && opcode == 0x77) {
-        if (pfx->vex_pp != 0 || pfx->vex_w || pfx->vex_vvvv != 0)
+        if (pfx->vex_pp != 0 || pfx->vex_vvvv != 0)
             return PNO_DEC_INVALID;
         form = pfx->vex_l ? PNO_FORM_VEC_VZEROALL : PNO_FORM_VEC_VZEROUPPER;
         emit = pno_vec_emit_tab[form];
