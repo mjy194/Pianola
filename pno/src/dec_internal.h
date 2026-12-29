@@ -63,7 +63,7 @@ typedef struct pno_pfx {
     uint8_t adrsz; /* 67 */
     uint8_t rex;   /* 0 without a valid REX, else 0x40-0x4F */
     uint8_t vex;   /* 1 when a C4/C5 VEX prefix was decoded */
-    uint8_t vex_map;   /* 1 = 0F, 2 = 0F38, 3 = 0F3A */
+    uint8_t vex_map;   /* VEX: 1=0F, 2=0F38, 3=0F3A; EVEX 3-bit mmm: 1-3, 5-6=FP16 */
     uint8_t vex_pp;    /* 0 none, 1 66, 2 F3, 3 F2 */
     uint8_t vex_vvvv;  /* non-inverted vvvv register field, 0-31 */
 
@@ -195,7 +195,9 @@ typedef enum pno_enc_kind {
     PNO_ENC_JCXZ,
     PNO_ENC_MAP_0F38,
     PNO_ENC_VEX,
-    PNO_ENC_REG_IMM8  /* B0-B7: MOV byte register, imm8 */
+    PNO_ENC_REG_IMM8,    /* B0-B7: MOV byte register, imm8 */
+    PNO_ENC_INC_DEC_REG, /* 40-4F: INC/DEC r16/r32 (16/32-bit mode) */
+    PNO_ENC_LOAD_FAR_PTR /* C4/C5: LES/LDS r16/r32, m (16/32-bit mode) */
 } pno_enc_kind_t;
 
 /*
@@ -227,6 +229,8 @@ typedef enum pno_opcode {
     PNO_OPCODE_XOR_R_RM = 0x33,
     PNO_OPCODE_CMP_RM_R = 0x39,
     PNO_OPCODE_CMP_R_RM = 0x3B,
+    PNO_OPCODE_INC_R_BASE = 0x40,
+    PNO_OPCODE_DEC_R_BASE = 0x48,
     PNO_OPCODE_PUSH_R64_BASE = 0x50,
     PNO_OPCODE_POP_R64_BASE = 0x58,
     PNO_OPCODE_JCC_REL8_BASE = 0x70,
@@ -245,6 +249,8 @@ typedef enum pno_opcode {
     PNO_OPCODE_MOV_RM_IMM32 = 0xC7,
     PNO_OPCODE_RET_IMM16 = 0xC2,
     PNO_OPCODE_RET = 0xC3,
+    PNO_OPCODE_LES = 0xC4,
+    PNO_OPCODE_LDS = 0xC5,
     PNO_OPCODE_INT3 = 0xCC,
     PNO_OPCODE_CALL_REL32 = 0xE8,
     PNO_OPCODE_JMP_REL32 = 0xE9,
@@ -451,6 +457,7 @@ extern const uint32_t pno_vec_groups[PNO_VEC_GROUP_COUNT][72];
 
 
 extern const uint8_t pno_form_nops[PNO_FORM_COUNT];
+extern const uint8_t pno_form_lockable[PNO_FORM_COUNT];
 extern const pno_form_desc_t pno_form_descs[PNO_FORM_COUNT];
 extern const uint16_t pno_fast_sse2_tab[256];
 
