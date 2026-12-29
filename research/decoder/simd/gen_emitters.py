@@ -28,6 +28,7 @@ SPECIAL_OPS = {
     'VEXTRACTPS',
     'FFREEP',
     'FNSTSW_MEM',
+    'CRC32_RM8',
     'F2XM1', 'FDIVR', 'UNPCKHPD',
     'VCVTSI2SD',
     'VCVTTSD2SI',
@@ -129,6 +130,21 @@ def cluster(forms):
         # fixed x87 operations share the checked operand-free emitter.
         emission_op = {
             'MOVUPD': 'UNPCKHPD',
+            'SUBPD': 'UNPCKHPD',
+            'DIVPD': 'UNPCKHPD',
+            'PACKUSWB': 'UNPCKHPD',
+            'PINSRW': 'UNPCKHPD',
+            'PSRLW': 'UNPCKHPD',
+            'PSLLW': 'UNPCKHPD',
+            'PSRLD': 'UNPCKHPD',
+            'POPCNT': 'UNPCKHPD',
+            'ADCX': 'UNPCKHPD',
+            'ADOX': 'UNPCKHPD',
+            'CRC32': 'UNPCKHPD',
+            'XEND': 'F2XM1',
+            'FCMOVB': 'FDIVR',
+            'FCMOVU': 'FDIVR',
+            'FCMOVNB': 'FDIVR',
             'CVTSS2SI': 'UNPCKHPD',
             'MINSS': 'UNPCKHPD',
             'ADDPS': 'UNPCKHPD',
@@ -167,6 +183,12 @@ def cluster(forms):
             emission_op = 'FDIVR_REVERSE'
         if name == 'FDIV_M64':
             emission_op = 'FNSTSW_MEM'
+        if name == 'FDIV_M32':
+            emission_op = 'FNSTSW_MEM'
+        if name == 'FST_M64':
+            emission_op = 'FNSTSW_MEM'
+        if name in ('CRC32_RG32_MG8', 'CRC32_RG64_MG8'):
+            emission_op = 'CRC32_RM8'
         if name == 'FDIVR_M32':
             emission_op = 'FNSTSW_MEM'
         if name == 'FDIVR_M64':
@@ -324,7 +346,10 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
     if c == 'PNO_RC_MEM' or memory_only:
         return parse, store_mem
     if c == 'PNO_RC_GPR':
-        value = 'pno_gpr(pfx->rex & PNO_REX_B, pno_rm(modrm))'
+        if op == 'CRC32_RM8':
+            value = 'pno_reg8(pfx, pno_rm(modrm), pfx->rex & PNO_REX_B)'
+        else:
+            value = 'pno_gpr(pfx->rex & PNO_REX_B, pno_rm(modrm))'
     else:
         ext = ' + pno_rm_ext(pfx)' if c == 'PNO_RC_VEC' else ''
         value = f'pno_vec_reg({c}, pno_rm(modrm){ext})'
@@ -485,7 +510,7 @@ def render_emitter_body(op, sc, mem_w, bcast_w, names, memory_helper,
     # MOVHLPS shares its opcode with an unimplemented memory load.
     # Reject that sibling before stores; keep the flat ModRM read.
     # Newly covered legacy forms reject LOCK before operand stores.
-    if op in ('FDIVR_REVERSE', 'FFREEP', 'FNSTSW_MEM', 'F2XM1', 'FDIVR', 'UNPCKHPD'):
+    if op in ('FDIVR_REVERSE', 'FFREEP', 'FNSTSW_MEM', 'CRC32_RM8', 'F2XM1', 'FDIVR', 'UNPCKHPD'):
         lines.append('    if (pfx->lock) return PNO_DEC_INVALID;\n')
     if op == 'PEXTRW':
         # Legacy extract uses ModRM.rm plus REX.B, not opcode bits.
@@ -577,7 +602,7 @@ def main():
         if op in ('VCOMISD', 'UNPCKHPD'):
             memory_helper = 'pno_vec_modrm_mem'
         split_imm_shape = sib_shape and not op and not mem_w and not bcast_w
-        extension = (op in ('VPERMILPD', 'PEXTRW', 'FDIVR_REVERSE', 'VEXTRACTPS', 'FFREEP', 'FNSTSW_MEM', 'F2XM1', 'FDIVR', 'UNPCKHPD', 'VCOMISD',
+        extension = (op in ('VPERMILPD', 'PEXTRW', 'FDIVR_REVERSE', 'VEXTRACTPS', 'FFREEP', 'FNSTSW_MEM', 'CRC32_RM8', 'F2XM1', 'FDIVR', 'UNPCKHPD', 'VCOMISD',
                             'VSTMXCSR', 'VCVTTSD2SI', 'VCVTSI2SD')
                      or 'VMOVSD_RV_ME' in names
                      or any(src == 'PNO_SRC_IS4' for src, _ in sc))

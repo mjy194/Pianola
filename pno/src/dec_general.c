@@ -136,7 +136,9 @@ __attribute__((noinline)) int pno_decode_general(
      */
     if (pfx.rep && opcode != PNO_OPCODE_ESCAPE_0F
         && !(opcode == PNO_OPCODE_NOP && pfx.rep == 2)
-        && opcode != PNO_OPCODE_RET && opcode != PNO_OPCODE_RET_IMM16)
+        && opcode != PNO_OPCODE_RET && opcode != PNO_OPCODE_RET_IMM16
+        && entry->kind != PNO_ENC_REL8 && entry->kind != PNO_ENC_REL32
+        && entry->kind != PNO_ENC_JCC_REL8 && entry->kind != PNO_ENC_JCXZ)
         return PNO_DEC_UNSUPPORTED;
 
     if (__builtin_expect(entry->kind == PNO_ENC_REG_IMM8, 0))
@@ -176,6 +178,8 @@ __attribute__((noinline)) int pno_decode_general(
         rc = pno_decode_rel(tx, start_ip, form, entry->kind, rel_width, mode, out);
         if (rc <= 0)
             return rc;
+        if (pfx.lock)
+            return PNO_DEC_INVALID;
         break;
     }
 
@@ -356,6 +360,8 @@ __attribute__((noinline)) int pno_decode_general(
         rc = pno_decode_rel(tx, start_ip, entry->form, entry->kind, 8, mode, out);
         if (rc <= 0)
             return rc;
+        if (pfx.lock)
+            return PNO_DEC_INVALID;
         break;
 
     case PNO_ENC_JCXZ: {
@@ -365,6 +371,8 @@ __attribute__((noinline)) int pno_decode_general(
         rc = pno_decode_rel(tx, start_ip, form, PNO_ENC_JCC_REL8, 8, mode, out);
         if (rc <= 0)
             return rc;
+        if (pfx.lock)
+            return PNO_DEC_INVALID;
         break;
     }
 
@@ -417,6 +425,7 @@ __attribute__((noinline)) int pno_decode_general(
         if (entry2->kind == PNO_ENC_NONE)
             return PNO_DEC_UNSUPPORTED;
         if (pfx.rep && entry2->kind != PNO_ENC_ENDBR
+            && entry2->kind != PNO_ENC_JCC_REL32
             && !(pfx.rep == 2 && (opcode2 == PNO_OPCODE_BSF || opcode2 == PNO_OPCODE_BSR)))
             return PNO_DEC_UNSUPPORTED;
 
@@ -428,6 +437,8 @@ __attribute__((noinline)) int pno_decode_general(
             rc = pno_decode_rel(tx, start_ip, form, entry2->kind, rel_width, mode, out);
             if (rc <= 0)
                 return rc;
+            if (pfx.lock)
+                return PNO_DEC_INVALID;
             break;
         }
         case PNO_ENC_NOP_RM: {

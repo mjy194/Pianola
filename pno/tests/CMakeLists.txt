@@ -38,13 +38,14 @@ if(PNO_BUILD_ICED_DIFF)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_iced_scalar.py
             ${PNO_ICED_CHECK} $<TARGET_FILE:pianola_dec_diff>
             ${CMAKE_CURRENT_BINARY_DIR}/scalar-matrix)
-    set(PNO_DIFF_EXTRA_BINARIES "/usr/bin/bash;/usr/bin/ls;/usr/lib/libm.so.6"
-        CACHE STRING "Additional ELF64 inputs; unsupported forms are allowed")
+    set(PNO_DIFF_EXTRA_BINARIES "/usr/bin/bash;/usr/bin/ls;/usr/bin/python3;/usr/lib/libm.so.6"
+        CACHE STRING "Additional ELF64 inputs; VEX/EVEX unsupported forms are allowed")
     foreach(binary IN LISTS PNO_DIFF_EXTRA_BINARIES)
         if(EXISTS "${binary}")
             get_filename_component(name "${binary}" NAME)
             add_test(NAME pianola.dec.iced.${name}
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_iced_corpus.py
+                    --forbid-legacy-unsupported
                     ${PNO_ICED_CHECK} $<TARGET_FILE:pianola_dec_diff> "${binary}")
         endif()
     endforeach()

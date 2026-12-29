@@ -82,6 +82,19 @@
      (name) == PNO_FORM_VEC_VCVTSI2SD_RV_VV_MG32 ? 32u : \
      (name) == PNO_FORM_VEC_VCVTSI2SD_RV_VV_MG64 ? 64u : \
      (name) == PNO_FORM_VEC_PEXTRW_RG_O_NONE_II ? 32u : \
+     (name) == PNO_FORM_VEC_PINSRW_RV_MG_II ? 32u : \
+     (name) == PNO_FORM_VEC_POPCNT_RG16_MG ? 16u : \
+     (name) == PNO_FORM_VEC_POPCNT_RG32_MG ? 32u : \
+     (name) == PNO_FORM_VEC_POPCNT_RG64_MG ? 64u : \
+     (name) == PNO_FORM_VEC_CRC32_RG32_MG8 ? 32u : \
+     (name) == PNO_FORM_VEC_CRC32_RG64_MG8 ? 64u : \
+     (name) == PNO_FORM_VEC_CRC32_RG32_MG16 ? 32u : \
+     (name) == PNO_FORM_VEC_CRC32_RG32_MG32 ? 32u : \
+     (name) == PNO_FORM_VEC_CRC32_RG64_MG64 ? 64u : \
+     (name) == PNO_FORM_VEC_ADCX_RG32_MG ? 32u : \
+     (name) == PNO_FORM_VEC_ADCX_RG64_MG ? 64u : \
+     (name) == PNO_FORM_VEC_ADOX_RG32_MG ? 32u : \
+     (name) == PNO_FORM_VEC_ADOX_RG64_MG ? 64u : \
      0u)
 #define PNO_VEC_FORM(name, oper, nops, isa, s0, c0, s1, c1, s2, c2, s3, c3)  \
     [PNO_FORM_VEC_##name] = {                                                \

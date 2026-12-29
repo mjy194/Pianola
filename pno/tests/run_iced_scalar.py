@@ -82,12 +82,39 @@ for opcode in range(0xd8, 0xe0):
 for modrm in range(256):
     raws.append(bytes((0x66, 0x0f, 0x55, modrm)) + bytes(6))
 # UNPCKLPD, SQRTSS, CMPSD: WIG and extended register/address fields.
-for prefix, opcode in ((0x66, 0x10), (0x66, 0x11), (0x66, 0x5a), (0x66, 0xe6), (0xf3, 0xe6), (0xf3, 0x5f), (0xf2, 0x5d), (0xf2, 0x5f), (0x66, 0x15), (0x66, 0x14), (0xf3, 0x51), (0xf2, 0xc2), (0xf3, 0xc2)):
+for prefix, opcode in ((0x66, 0x10), (0x66, 0x11), (0x66, 0x5a), (0x66, 0xe6), (0xf3, 0xe6), (0xf3, 0x5f), (0xf2, 0x5d), (0xf2, 0x5f), (0x66, 0x15), (0x66, 0x14), (0xf3, 0x51), (0xf2, 0xc2), (0xf3, 0xc2),
+                       (0x66, 0x5c), (0x66, 0x5e), (0x66, 0x67), (0x66, 0xc4), (0x66, 0x71), (0x66, 0x72)):
     for rex in (None, 0x40, 0x45, 0x48, 0x4f):
         lead = bytes((prefix,)) + (bytes((rex,)) if rex is not None else b'')
         for modrm in range(256):
-            # Supply any SIB/displacement and the CMPSD immediate.
+            # Supply any SIB/displacement and the CMPSD/PINSRW/PSRLW/PSLLW/PSRLD immediate.
             raws.append(lead + bytes((0x0f, opcode, modrm)) + bytes(7))
+# XEND, POPCNT (F3 0F B8, with/without 66 and REX), CRC32 (F2 0F 38 F0/F1), ADCX/ADOX (66/F3 0F 38 F6).
+raws.append(bytes((0x0f, 0x01, 0xd5)))
+for pfx_bytes in (b'\xf3', b'\x66\xf3', b'\xf3\x66'):
+    for rex in (None, 0x40, 0x45, 0x48, 0x4f):
+        lead = pfx_bytes + (bytes((rex,)) if rex is not None else b'')
+        for modrm in range(256):
+            raws.append(lead + bytes((0x0f, 0xb8, modrm)) + bytes(6))
+for op38 in (0xf0, 0xf1):
+    for pfx_bytes in (b'\xf2', b'\x66\xf2', b'\xf2\x66'):
+        for rex in (None, 0x40, 0x41, 0x45, 0x48, 0x4f):
+            lead = pfx_bytes + (bytes((rex,)) if rex is not None else b'')
+            for modrm in range(256):
+                raws.append(lead + bytes((0x0f, 0x38, op38, modrm)) + bytes(6))
+for pfx_bytes in (b'\x66', b'\xf3', b'\x66\xf3', b'\xf3\x66'):
+    for rex in (None, 0x40, 0x45, 0x48, 0x4f):
+        lead = pfx_bytes + (bytes((rex,)) if rex is not None else b'')
+        for modrm in range(256):
+            raws.append(lead + bytes((0x0f, 0x38, 0xf6, modrm)) + bytes(6))
+# F2/F3 branch-hint/BND prefixes on jumps and calls.
+for pfx in (0xf2, 0xf3):
+    for op in (0xeb, 0xe3, *range(0x70, 0x80)):
+        raws.append(bytes((pfx, op, 0x02)))
+    for op in (0xe8, 0xe9):
+        raws.append(bytes((pfx, op, 0x02, 0x00, 0x00, 0x00)))
+    for op in range(0x80, 0x90):
+        raws.append(bytes((pfx, 0x0f, op, 0x02, 0x00, 0x00, 0x00)))
 # Preserve all immediate bits, including predicates above the legacy range.
 for imm in range(256):
     raws.append(bytes((0xf3, 0x0f, 0xc2, 0xcb, imm)))
@@ -184,7 +211,9 @@ print(result.stderr, end='', file=sys.stderr)
 result.check_returncode()
 # Allowing unsupported sibling encodings must not hide a missing new row.
 required = {"VDIVSS", "MOVUPD", "CVTSS2SI", "MINSS", "ADDPS", "CVTSD2SI", "VUNPCKHPD", "VPERMILPD", "CVTPD2PS", "CVTTPD2DQ", "CVTDQ2PD", "MAXSS", "MINSD", "VEXTRACTPS", "VCVTPD2PS", "VFMADD213PD", "VMOVDDUP", "MAXSD", "VUCOMISS", "UNPCKHPD", "VFMADD132PD", 'VUNPCKLPD', 'VCOMISS', 'VMULSS', 'VMULPD', 'CMPSS', 'MOVLPS', 'UNPCKLPS', 'ANDNPS', 'VADDSS', 'ADDPD', 'MULPD', 'VXORPS', 'CMPSD', 'SQRTSS', 'UNPCKLPD', 'VCVTSS2SD', 'VCVTSD2SS', 'VCVTSI2SD', 'CVTTSD2SI', 'VCVTTSD2SI', 'ANDNPD', 'VBLENDVPD', 'VCMPSD', 'VUCOMISD', 'VSTMXCSR', 'VLDMXCSR', 'VXORPD', 'VMULSD', 'VADDSD', 'VDIVSD', 'VCOMISD', 'CVTSD2SS', 'SQRTSD',
-            'VFMADD213SS', 'VFMADDSS', 'VFMADDSD', 'VFMSUBSD', 'VFNMADDSD'}
+            'VFMADD213SS', 'VFMADDSS', 'VFMADDSD', 'VFMSUBSD', 'VFNMADDSD',
+            'SUBPD', 'DIVPD', 'PACKUSWB', 'PINSRW', 'PSRLW', 'PSLLW', 'PSRLD',
+            'XEND', 'POPCNT', 'CRC32', 'ADCX', 'ADOX'}
 required.update('V' + operation + order + 'SD'
                 for operation in ('FMADD', 'FMSUB', 'FNMADD')
                 for order in ('132', '213', '231'))
@@ -197,7 +226,8 @@ for line in (out / 'scalar.diff').read_text().splitlines():
     assert (mnemonic not in required or code == 'Movlps_xmm_m64') and code != 'VEX_Vmovsd_xmm_m64', code
 
 
-required_x87 = {"Fsubr_m64fp", "Fcompp", "Fprem1", "Fucompp", "Fdivr_m64fp", "Fldl2t", "Fdivr_m32fp", "Fdiv_m64fp", "Fldlg2", "Fdivr_sti_st0", "Fldl2e", "Fcmovbe_st0_sti", "Ffreep_sti", "Fldln2", "Fxtract", "Fnstsw_m2byte", "Fnstsw_AX", "Fyl2x", "Fprem", "Fcmovnu_st0_sti", "Fdivr_st0_sti", "Mov_r8_imm8", "F2xm1", "Fadd_m64fp", "Fsub_m64fp", "Fcomp_m64fp", "Fsubr_m32fp", "Fcmovnbe_st0_sti", "Fyl2xp1", "Fistp_m64int", "Fistp_m32int", "Fadd_m32fp", "Fnclex", "Fsub_m32fp", "Fcmovne_st0_sti", "Fsubr_sti_st0", "Fsubr_st0_sti", "Fpatan", "Frndint", "Fsub_st0_sti", "Fsub_sti_st0", "Fdivrp_sti_st0", "Fsqrt"}
+required_x87 = {"Fsubr_m64fp", "Fcompp", "Fprem1", "Fucompp", "Fdivr_m64fp", "Fldl2t", "Fdivr_m32fp", "Fdiv_m64fp", "Fldlg2", "Fdivr_sti_st0", "Fldl2e", "Fcmovbe_st0_sti", "Ffreep_sti", "Fldln2", "Fxtract", "Fnstsw_m2byte", "Fnstsw_AX", "Fyl2x", "Fprem", "Fcmovnu_st0_sti", "Fdivr_st0_sti", "Mov_r8_imm8", "F2xm1", "Fadd_m64fp", "Fsub_m64fp", "Fcomp_m64fp", "Fsubr_m32fp", "Fcmovnbe_st0_sti", "Fyl2xp1", "Fistp_m64int", "Fistp_m32int", "Fadd_m32fp", "Fnclex", "Fsub_m32fp", "Fcmovne_st0_sti", "Fsubr_sti_st0", "Fsubr_st0_sti", "Fpatan", "Frndint", "Fsub_st0_sti", "Fsub_sti_st0", "Fdivrp_sti_st0", "Fsqrt",
+                "Fcmovb_st0_sti", "Fcmovu_st0_sti", "Fcmovnb_st0_sti", "Fdiv_m32fp", "Fst_m64fp"}
 for line in (out / "scalar.diff").read_text().splitlines():
     fields = line.replace(chr(92) + "t", chr(9)).split()
     assert fields[0] != "UNSUPPORTED" or fields[2] not in required_x87, line
