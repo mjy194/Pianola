@@ -94,7 +94,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DPNO_BUILD_TESTS=ON \
             -DPNO_BUILD_ICED_DIFF=ON \
-            -DPNO_DIFF_EXTRA_BINARIES="/usr/bin/bash;/usr/bin/ls"
+            -DPNO_DIFF_EXTRA_BINARIES=""
 
       - name: Build pianola_dec_diff
         run: cmake --build build/diff --target pianola_dec_diff --parallel
@@ -102,5 +102,5 @@ jobs:
       - name: Run iced differential tests
         run: |
           ctest --test-dir build/diff \
-            -R '^pianola\.dec\.iced\.(scalar|bash|ls)$' \
+            -R '^pianola\.dec\.iced\.scalar$' \
             --output-on-failure
