@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Generate straight-line SIMD operand emitters from vec_forms.def.
+"""Generate straight-line SIMD operand emitters from unified vec_forms.def.
 
-The generic decoder walks vec_src[]/vec_cls[] and interprets each slot at
-runtime. This generator collapses every distinct (op-special, src[4], cls[4])
-combination into one dedicated emitter function; decode_vec then dispatches
-through pno_vec_emit_tab[form]. Meaningful output fields and error
-classifications are unchanged. Every emitter finishes all fallible parsing
-before touching the caller output. Emitters commit operands and return the
-length; the enclosing vector core commits the common result header.
+All per-form metadata (fixed width, memory width, broadcast width, tuple type,
+EVEX/VEX constraints, VSIB) is read directly from src/vec_forms.def (single
+source of truth emitted by emit.py). Emitters are clustered by operand shape
+while EVEX tuple scaling and validation use pno_vec_meta[form] / pno_form_descs[form],
+keeping emitter count and .text size compact.
 """
 import re
 from collections import OrderedDict
@@ -17,117 +15,60 @@ OUT = str(Path(__file__).resolve().parents[3] / 'pno') + '/'
 
 FORM_RE = re.compile(
     r'PNO_VEC_FORM\((\w+),\s*PNO_OP_(\w+),\s*(\d+),\s*PNO_ISA_(\w+),'
-    r'\s*([^,]+),([^,]+),\s*([^,]+),([^,]+),\s*([^,]+),([^,]+),\s*([^,]+),([^,]+)\)')
+    r'\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\w+),\s*(0x[0-9a-fA-F]+u?|\d+),\s*(0x[0-9a-fA-F]+u?|\d+),'
+    r'\s*([^,]+),([^,]+),\s*([^,]+),([^,]+),\s*([^,]+),([^,]+),\s*([^,]+),([^,]+)\)'
+)
 
-# Ops whose emission inspects the runtime opcode (or has op-constant special
-# casing that must not merge with the generic register-field path).
+VM_VSIB            = 1 << 9
+VM_GATHER_NO_ALIAS = 1 << 10
+VM_VSIB_HALF       = 1 << 13
+
+# Only legacy/x87/special register-order ops that genuinely inspect the opcode
+# or ST0 register ordering need special emitter keys.
 SPECIAL_OPS = {
-    'VPERMILPD',
     'PEXTRW',
     'FDIVR_REVERSE',
-    'VEXTRACTPS',
     'FFREEP',
     'FNSTSW_MEM',
     'CRC32_RM8',
     'F2XM1', 'FDIVR', 'UNPCKHPD',
-    'VCVTSI2SD',
-    'VCVTTSD2SI',
-    'VSTMXCSR',
-    'VCOMISD',
-    'KMOVD', 'KMOVQ', 'KORTESTB', 'KORTESTD', 'KORTESTQ', 'KORTESTW',
-    'MOVMSKPS', 'MOVMSKPD', 'MOVHLPS', 'MOVHPS_RV_ME', 'PMOVMSKB', 'VPMOVMSKB',
-    'VPBROADCASTB', 'VPBROADCASTD',
+    'MOVMSKPS', 'MOVMSKPD', 'MOVHLPS', 'MOVHPS_RV_ME', 'PMOVMSKB',
     'FXCH', 'FUCOMI', 'FUCOMIP', 'FCOMI', 'FCOMIP', 'FCMOVE',
     'FADD', 'FDIV', 'FMUL', 'FADDP', 'FMULP', 'FSUBP', 'FSUBRP', 'FDIVP',
 }
 ST0_FIRST = {'FDIVR', 'FXCH', 'FUCOMI', 'FUCOMIP', 'FCOMI', 'FCOMIP', 'FCMOVE',
              'FADD', 'FDIV', 'FMUL'}
-
-# Op-constant metadata; keep in sync with the PNO_VEC_* macros in
-# src/dec_tables.c (the iced differential gate catches any drift).
-WIDTH_FIXED_OPS = {
-    'VDIVSS',
-    'CVTSS2SI',
-    'MINSS',
-    'CVTSD2SI',
-    'CVTPD2PS',
-    'CVTTPD2DQ',
-    'CVTDQ2PD',
-    'MAXSS',
-    'MINSD',
-    'VEXTRACTPS',
-    'MAXSD',
-    'VUCOMISS',
-    'VCOMISS',
-    'VMULSS',
-    'CMPSS',
-    'VADDSS',
-    'CMPSD',
-    'SQRTSS',
-    'VCVTSS2SD',
-    'VCVTSD2SS',
-    'VCVTSI2SD',
-    'CVTTSD2SI',
-    'VCVTTSD2SI',
-    'VCMPSD',
-    'VUCOMISD',
-    'VFMADDSS',
-    'VFMADD213SS',
-    'VFMSUB231SD',
-    'VFMSUB213SD',
-    'VFMSUBSD',
-    'VFNMADD213SD',
-    'VFNMADD231SD',
-    'VFNMADDSD',
-    'SQRTSD',
-    'VFMADD231SD',
-    'VFNMADD132SD',
-    'VDIVSD',
-    'VFMSUB132SD',
-    'CVTSD2SS',
-    'VCOMISD',
-    'VFMADD132SD',
-    'VFMADDSD',
-    'VFMADD213SD',
-    'VADDSD',
-    'VMULSD',
-    'COMISD', 'COMISS', 'CVTSI2SD', 'CVTSI2SS', 'CVTSS2SD', 'CVTTSS2SI',
-    'DIVSD', 'DIVSS', 'MOVD', 'MOVQ', 'MOVSD', 'MOVSS',
-    'MULSD', 'MULSS', 'SUBSD', 'SUBSS', 'UCOMISD', 'UCOMISS',
-    'VMOVD', 'VMOVQ', 'VMOVSD', 'VMOVSS',
-}
-MEM_WIDTH = {'MOVSS': 4, 'VMOVSS': 4, 'MOVSD': 8, 'VMOVSD': 8,
-             'MOVD': 4, 'VMOVD': 4, 'MOVQ': 8, 'VMOVQ': 8}
-BROADCAST_WIDTH = {
-    'VPCMPB': 8, 'VPCMPUB': 8, 'VPCMPEQB': 8, 'VPTESTMB': 8, 'VPTESTNMB': 8,
-    'VPCMPEQD': 32, 'VPCMPD': 32, 'VPTESTMD': 32, 'VPTESTNMD': 32,
-}
-
-
-def bcast_c(op):
-    return str(BROADCAST_WIDTH.get(op, 0))
-
 ST0_SECOND = {'FDIVR_REVERSE', 'FADDP', 'FMULP', 'FSUBP', 'FSUBRP', 'FDIVP'}
 
 
 def load_forms():
     forms = OrderedDict()
     for m in FORM_RE.finditer(open(OUT + 'src/vec_forms.def').read()):
-        sc = tuple((m.group(5 + 2 * i).strip(), m.group(6 + 2 * i).strip())
+        sc = tuple((m.group(12 + 2 * i).strip(), m.group(13 + 2 * i).strip())
                    for i in range(4))
-        forms[m.group(1)] = (m.group(2), sc)
+        forms[m.group(1)] = {
+            'name': m.group(1),
+            'op': m.group(2),
+            'nops': int(m.group(3)),
+            'isa': m.group(4),
+            'gpr_w': int(m.group(5)),
+            'fixed128': int(m.group(6)),
+            'mem_w': int(m.group(7)),
+            'bcast_w': int(m.group(8)),
+            'tt': m.group(9),
+            'l_mask': int(m.group(10).rstrip('u'), 0),
+            'vflags': int(m.group(11).rstrip('u'), 0),
+            'sc': sc,
+        }
     return forms
 
 
 def cluster(forms):
     out = OrderedDict()
-    for name, (op, sc) in forms.items():
-        # FSUB has the same D8/DC register order as FADD. Keep the
-        # descriptor operation distinct while sharing the emission body.
-        # FDIVRP likewise shares the ST(i), ST(0) order of FDIVP.
-        # VEX MXCSR and scalar compares also share encoding checks.
-        # FCMOVNU shares FDIVR's ST0-first order and LOCK rejection;
-        # fixed x87 operations share the checked operand-free emitter.
+    for name, fd in forms.items():
+        op = fd['op']
+        sc = fd['sc']
+        vflags = fd['vflags']
         emission_op = {
             'MOVUPD': 'UNPCKHPD',
             'SUBPD': 'UNPCKHPD',
@@ -161,54 +102,41 @@ def cluster(forms):
             'FLDLG2': 'F2XM1',
             'FLDL2E': 'F2XM1',
             'FCMOVBE': 'FDIVR',
-            'VCVTPD2PS': 'VCOMISD',
-            # Same operand stores and reserved-vvvv check; the form keeps L-dependent width.
-            'VMOVDDUP': 'VCOMISD',
             'MAXSD': 'UNPCKHPD',
             'FLDLN2': 'F2XM1',
             'FXTRACT': 'F2XM1',
-            'VUCOMISS': 'VCOMISD',
             'FYL2X': 'F2XM1',
             'FPREM': 'F2XM1',
             'FCMOVNU': 'FDIVR',
             'FSUBR': 'FADD', 'FSUB': 'FADD', 'FDIVRP': 'FDIVP',
             'FCMOVNE': 'FCMOVE', 'FCMOVNBE': 'FCMOVE',
-            'VLDMXCSR': 'VSTMXCSR',
-            'VUCOMISD': 'VCOMISD', 'VCOMISS': 'VCOMISD',
         }.get(op, op)
-        # The explicit-width memory arithmetic forms share FMUL's memory parser.
         if name in ("FADD_M32", "FADD_M64", "FSUB_M32", "FSUB_M64", "FSUBR_M32"):
             emission_op = "FMUL"
         if name == 'FDIVR_STI_ST0':
             emission_op = 'FDIVR_REVERSE'
-        if name == 'FDIV_M64':
-            emission_op = 'FNSTSW_MEM'
-        if name == 'FDIV_M32':
-            emission_op = 'FNSTSW_MEM'
-        if name == 'FST_M64':
+        if name in ('FDIV_M64', 'FDIV_M32', 'FST_M64', 'FDIVR_M32', 'FDIVR_M64', 'FSUBR_M64', 'FNSTSW_M16'):
             emission_op = 'FNSTSW_MEM'
         if name in ('CRC32_RG32_MG8', 'CRC32_RG64_MG8'):
             emission_op = 'CRC32_RM8'
-        if name == 'FDIVR_M32':
-            emission_op = 'FNSTSW_MEM'
-        if name == 'FDIVR_M64':
-            emission_op = 'FNSTSW_MEM'
-        if name == 'FSUBR_M64':
-            emission_op = 'FNSTSW_MEM'
-        if name == 'FNSTSW_M16':
-            emission_op = 'FNSTSW_MEM'
         if name == 'MOVHPS_RV_ME':
             emission_op = 'MOVHPS_RV_ME'
-        has_mem = any(s == 'PNO_SRC_RM' and c == 'PNO_RC_MEM' for s, c in sc)
-        key = (emission_op if emission_op in SPECIAL_OPS else '', sc,
-               MEM_WIDTH.get(op, 0) if has_mem else 0,
-               BROADCAST_WIDTH.get(op, 0))
+
+        is_vsib = bool(vflags & VM_VSIB)
+        gather_no_alias = bool(vflags & VM_GATHER_NO_ALIAS)
+        vsib_half = bool(vflags & VM_VSIB_HALF)
+        key = (
+            emission_op if emission_op in SPECIAL_OPS else '',
+            sc,
+            is_vsib,
+            gather_no_alias,
+            vsib_half,
+        )
         out.setdefault(key, []).append(name)
     return out
 
 
 def st0_cond(op, which):
-    """C expression for the st0 rule; '1'/'0' folds at generation time."""
     if which == 'first':
         if op in ('FADD', 'FDIV', 'FMUL'):
             return '(opcode == 0xd8)'
@@ -218,8 +146,7 @@ def st0_cond(op, which):
     return '1' if op in ST0_SECOND else '0'
 
 
-def register_slot_lines(i, op, s, c, mem_w, bcast_w):
-    """Infallible register stores, including opcode-specific register order."""
+def register_slot_lines(i, op, s, c):
     k = f'out->opd_kind[{i}]'
     r = f'out->reg[{i}]'
     if s == 'PNO_SRC_NONE':
@@ -233,23 +160,9 @@ def register_slot_lines(i, op, s, c, mem_w, bcast_w):
                      f' : pno_vec_reg(PNO_RC_X87, pno_rm(modrm));')
             return L
         if c == 'PNO_RC_GPR':
-            if op in ('VPBROADCASTB', 'VPBROADCASTD'):
-                L.append(f'{r} = pno_gpr(pfx->rex & PNO_REX_B, pno_rm(modrm));')
-            elif op in ('KMOVD', 'KMOVQ'):
-                L.append(f'{r} = (opcode == 0x92)')
-                L.append('    ? pno_gpr(pfx->rex & PNO_REX_B, pno_rm(modrm))')
-                L.append('    : pno_gpr(pfx->rex & PNO_REX_R, pno_reg(modrm));')
-            else:
-                L.append(f'{r} = pno_gpr(pfx->rex & PNO_REX_R, pno_reg(modrm));')
+            L.append(f'{r} = pno_gpr(pfx->rex & PNO_REX_R, pno_reg(modrm));')
             return L
-        if op in ('KMOVD', 'KMOVQ') and c == 'PNO_RC_MASK':
-            L.append('{ unsigned k = (opcode == 0x93) ? pno_rm(modrm) : pno_reg(modrm);')
-            L.append('  ' + r + ' = pno_vec_reg(PNO_RC_MASK, k); }')
-            return L
-        if op in ('KORTESTB', 'KORTESTD', 'KORTESTQ', 'KORTESTW') and i == 1:
-            L.append(f'{r} = pno_vec_reg({c}, pno_rm(modrm));')
-            return L
-        if op in ('MOVMSKPS', 'MOVMSKPD', 'MOVHLPS', 'PMOVMSKB', 'VPMOVMSKB') and i == 1:
+        if op in ('MOVMSKPS', 'MOVMSKPD', 'MOVHLPS', 'PMOVMSKB') and i == 1:
             ext = ' + pno_rm_ext(pfx)' if c == 'PNO_RC_VEC' else ''
             L.append(f'{r} = pno_vec_reg({c}, pno_rm(modrm){ext});')
             return L
@@ -265,21 +178,12 @@ def register_slot_lines(i, op, s, c, mem_w, bcast_w):
     raise AssertionError(f'non-register source {s}')
 
 
-def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False, memory_only=False, stage_mem=False):
-    """Return fallible parsing and infallible output stores separately.
-
-    Preserve operand order in the parse phase for error classification. When
-    no trailing immediate/is4 follows ModRM, memory addressing writes directly
-    into `out` (only after all its own fallible reads succeed). When a trailing
-    byte follows ModRM, stage the flat memory fields into a local `pno_ins_t`
-    until the trailing read succeeds so failure leaves `out` untouched.
-    memory_only is used only by the private non-IP memory entry, whose caller
-    has already excluded register addressing and RIP/EIP-relative encoding.
-    """
+def slot_lines(i, op, s, c, is_vsib, gather_no_alias, vsib_half,
+               memory_helper, memory_only=False, stage_mem=False, sc=None):
     k = f'out->opd_kind[{i}]'
     r = f'out->reg[{i}]'
     if s in ('PNO_SRC_NONE', 'PNO_SRC_REG', 'PNO_SRC_VVVV', 'PNO_SRC_OPC'):
-        return [], register_slot_lines(i, op, s, c, mem_w, bcast_w)
+        return [], register_slot_lines(i, op, s, c)
     if s == 'PNO_SRC_IS4':
         return ([f'uint8_t is4_{i};',
                  f'rc = pno_tx_read_u8(tx, &is4_{i});',
@@ -292,7 +196,6 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
                  'if (rc) return rc;'],
                 [f'{k} = PNO_OPD_IMM;', f'out->imm = imm_{i};'])
     if s == 'PNO_SRC_DISCARD':
-        # F2XM1 and its fixed-selector aliases need no operand reads.
         if op == 'F2XM1':
             return [], []
         return (['if (pno_mod(modrm) != 3) {',
@@ -301,16 +204,51 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
                  f'    rc = {memory_helper}(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, &sink);',
                  '    if (rc) return rc;', '}'], [])
     assert s == 'PNO_SRC_RM', f'unhandled src {s}'
-    if c in ('PNO_RC_X87', 'PNO_RC_MASK'):
-        if c == 'PNO_RC_X87':
-            take = st0_cond(op, 'first') if i == 0 else (
-                st0_cond(op, 'second') if i == 1 else '0')
-            value = f'({take}) ? PNO_REG_ST0 : pno_vec_reg(PNO_RC_X87, pno_rm(modrm))'
+
+    # VSIB memory operand (VGATHER*, VPGATHER*, VSCATTER*, VPSCATTER*)
+    if is_vsib and c == 'PNO_RC_MEM':
+        use_stage = stage_mem or gather_no_alias
+        temp = f'mem_{i}'
+        target = f'&{temp}' if use_stage else 'out'
+        parse = [f'pno_ins_t {temp};'] if use_stage else []
+        vw_expr = '(vec_width == 512u ? 256u : 128u)' if vsib_half else '(vec_width ? vec_width : 128u)'
+        parse.extend([
+            'uint8_t addr_width = pno_address_width(mode, pfx);',
+            'uint8_t vidx_ = 0;',
+            f'rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t){vw_expr}, &vidx_, {target});',
+            'if (rc) return rc;',
+        ])
+        if gather_no_alias:
+            # Check dest != idx; for 3-op VEX gather also check dest != mask && mask != idx.
+            has_vvvv = any(ss == 'PNO_SRC_VVVV' for ss, _ in (sc or ()))
+            parse.append('unsigned g_dest_ = pno_reg(modrm) + pno_reg_ext(pfx);')
+            if has_vvvv:
+                parse.append('unsigned g_mask_ = pno_vvvv(pfx, mode);')
+                parse.append('if (g_dest_ == vidx_ || g_dest_ == g_mask_ || g_mask_ == vidx_) return PNO_DEC_INVALID;')
+            else:
+                parse.append('if (g_dest_ == vidx_) return PNO_DEC_INVALID;')
+        parse.append(f'pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, {target});')
+        if use_stage:
+            store_mem = [
+                f'{k} = PNO_OPD_MEM;',
+                f'out->mem_flags = {temp}.mem_flags;',
+                f'out->mem_base = {temp}.mem_base;',
+                f'out->mem_index = {temp}.mem_index;',
+                f'out->mem_segment = {temp}.mem_segment;',
+                f'out->mem_disp = {temp}.mem_disp;',
+            ]
         else:
-            value = 'pno_vec_reg(PNO_RC_MASK, pno_rm(modrm))'
+            store_mem = [f'{k} = PNO_OPD_MEM;']
+        return parse, store_mem
+
+    if c == 'PNO_RC_X87':
+        take = st0_cond(op, 'first') if i == 0 else (
+            st0_cond(op, 'second') if i == 1 else '0')
+        value = f'({take}) ? PNO_REG_ST0 : pno_vec_reg(PNO_RC_X87, pno_rm(modrm))'
         return (['if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;'],
                 [f'{k} = PNO_OPD_REG;', f'{r} = {value};'])
-    assert c in ('PNO_RC_GPR', 'PNO_RC_MEM', 'PNO_RC_VEC', 'PNO_RC_MMX'), c
+
+    assert c in ('PNO_RC_GPR', 'PNO_RC_MEM', 'PNO_RC_VEC', 'PNO_RC_MMX', 'PNO_RC_MASK'), c
     temp = f'mem_{i}'
     target = f'&{temp}' if stage_mem else 'out'
     parse = [f'pno_ins_t {temp};'] if stage_mem else []
@@ -320,16 +258,8 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
         parse.append('if (pno_mod(modrm) != 3) {')
     mem = ['uint8_t addr_width = pno_address_width(mode, pfx);',
            f'rc = {memory_helper}(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, {target});',
-           'if (rc) return rc;']
-    if c == 'PNO_RC_GPR':
-        mem.append('uint8_t gpr_w = (uint8_t)((mode == PNO_DEC_MODE_64 && pfx->vex_w) ? 64 : 32);')
-        scale = '(uint8_t)(gpr_w / 8)'
-    elif c == 'PNO_RC_MEM' and mem_w:
-        scale = str(mem_w)
-    else:
-        scale = '(uint8_t)(vec_width / 8)' if known_vec_width else '(uint8_t)(vec_width ? vec_width / 8 : 1)'
-    mem.extend(['pno_vec_scale_disp(pfx, pno_mod(modrm),',
-                f'    {scale}, {bcast_w}, {target});'])
+           'if (rc) return rc;',
+           f'pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, {target});']
     indent = '' if c == 'PNO_RC_MEM' or memory_only else '    '
     parse.extend(indent + line for line in mem)
     if c != 'PNO_RC_MEM' and not memory_only:
@@ -365,17 +295,14 @@ def slot_lines(i, op, s, c, mem_w, bcast_w, memory_helper, known_vec_width=False
 
 KEYID_RE = re.compile(r'PNO_VEC_KEYID\((\d+), (\d+)\)')
 
-def bake_keyid():
-    """Bake the WIG fallback into the W0/W1 slots at row level.
 
-    The old lookup probed the exact-W table first, then fell back to the WIG
-    table per opcode. An exact-W slot and the WIG slot are complementary row
-    sets, so baking means: an empty W0/W1 slot inherits the WIG kid, and a
-    populated one additionally absorbs the WIG rows (flat and ModRM-selected)
-    its own table lacks. Exact rows keep priority.
-    """
+def bake_keyid():
+    """Bake WIG fallback into W0/W1 slots and drop unreachable W=2 tables."""
     kid = {int(m.group(1)): int(m.group(2))
            for m in KEYID_RE.finditer(open(OUT + 'src/vec_keyid.def').read())}
+    if len(kid) == 3 * 4 * 4 * 2:
+        # Already baked to stride-2 (W0/W1 only); keep idempotent for CI checks.
+        return
     tab = {}
     for m in re.finditer(r'PNO_VEC_ROW\((\d+), (0x[0-9a-fA-F]+), (\w+)\)',
                          open(OUT + 'src/vec_tab.def').read()):
@@ -386,10 +313,10 @@ def bake_keyid():
         m = re.match(r'PNO_VEC_DROW\((\d+), (0x[0-9a-fA-F]+), (\d+), (\d+), (\w+)\)', line)
         if not m:
             continue
-        dtab_lines.append((int(m.group(1)), int(m.group(2), 16),
-                           int(m.group(3)), int(m.group(4)), m.group(5)))
-        seen_drow.add((int(m.group(1)), int(m.group(2), 16),
-                       int(m.group(3)), int(m.group(4))))
+        row = (int(m.group(1)), int(m.group(2), 16),
+               int(m.group(3)), int(m.group(4)), m.group(5))
+        dtab_lines.append(row)
+        seen_drow.add(row[:4])
     for fam in range(3):
         for mp in range(4):
             for pp in range(4):
@@ -405,29 +332,57 @@ def bake_keyid():
                     if ex == wig:
                         continue
                     for opc, form in tab.get(wig, {}).items():
+                        # Do not overwrite an opcode that already has exact dtab rows
+                        if any(dk == ex and dopc == opc for dk, dopc, _, _, _ in dtab_lines):
+                            continue
                         tab.setdefault(ex, {}).setdefault(opc, form)
-                    for (dk, dopc, sel, m3, form) in dtab_lines:
-                        if (dk == wig and (ex, dopc, sel, m3) not in seen_drow):
+                    for (dk, dopc, sel, m3, form) in list(dtab_lines):
+                        if dk == wig and dopc not in tab.get(ex, {}) and (ex, dopc, sel, m3) not in seen_drow:
                             dtab_lines.append((ex, dopc, sel, m3, form))
                             seen_drow.add((ex, dopc, sel, m3))
+
+    # Compact to only keys reachable from w in (0, 1); drop unreachable WIG tables.
+    packed2 = {}
+    used_old = []
+    used_set = set()
+    for fam in range(3):
+        for mp in range(4):
+            for pp in range(4):
+                for w in (0, 1):
+                    old_p = ((fam * 4 + mp) * 4 + pp) * 3 + w
+                    new_p = ((fam * 4 + mp) * 4 + pp) * 2 + w
+                    ok = kid.get(old_p, 0xff)
+                    packed2[new_p] = ok
+                    if ok != 0xff and ok not in used_set:
+                        used_set.add(ok)
+                        used_old.append(ok)
+    remap = {old_k: new_k for new_k, old_k in enumerate(used_old)}
+    new_kid = {p: (remap[k] if k != 0xff else 0xff) for p, k in packed2.items()}
+    new_tab = {remap[k]: v for k, v in tab.items() if k in remap}
+    new_dtab = [(remap[dk], dopc, sel, m3, form)
+                for (dk, dopc, sel, m3, form) in dtab_lines if dk in remap]
+
     with open(OUT + 'src/vec_keyid.def', 'w') as f:
         f.write('/* Packed encoding key -> dispatch table index. Generated. */\n')
-        for p in range(3 * 4 * 4 * 3):
-            f.write(f'PNO_VEC_KEYID({p}, {kid.get(p, 0xff)})\n')
+        for p in range(3 * 4 * 4 * 2):
+            f.write(f'PNO_VEC_KEYID({p}, {new_kid.get(p, 0xff)})\n')
     with open(OUT + 'src/vec_tab.def', 'w') as f:
         f.write('/* SIMD opcode -> form dispatch. Generated; see emit.py. */\n')
-        for k in sorted(tab):
-            for opc in sorted(tab[k]):
-                f.write(f'PNO_VEC_ROW({k}, 0x{opc:02x}, {tab[k][opc]})\n')
+        for k in sorted(new_tab):
+            for opc in sorted(new_tab[k]):
+                f.write(f'PNO_VEC_ROW({k}, 0x{opc:02x}, {new_tab[k][opc]})\n')
+    with open(OUT + 'src/vec_dtab.def', 'w') as f:
+        f.write('/* SIMD ModRM.reg/mod-selected dispatch rows. Generated. */\n')
+        for (dk, dopc, sel, m3, form) in new_dtab:
+            f.write(f'PNO_VEC_DROW({dk}, 0x{dopc:02x}, {sel}, {m3}, {form})\n')
+    with open(OUT + 'inc/pno/vec_count.h', 'w') as f:
+        f.write('/* Generated counts; see research/decoder/simd/emit.py & gen_emitters.py. */\n')
+        f.write(f'#define PNO_VEC_KEY_COUNT {len(used_old)}\n')
+        f.write('#define PNO_VEC_KEY_PACKED 96\n')
 
 
 def emit_groups(form_flags):
-    """Index ModRM groups by memory /digit or the full register selector.
-
-    Memory forms have eight /digit slots; mod=3 has 64 complete selector
-    slots, so fixed x87/system encodings retain priority and specificity.
-    setdefault preserves the original first-matching-row rule.
-    """
+    """Index ModRM groups into compact 16-slot (uniform-by-reg) and 72-slot tables."""
     groups = OrderedDict()
     flat = {(kid, opcode): form for kid, opcode, form in re.findall(
         r'PNO_VEC_ROW\((\d+), (0x[0-9a-f]+), (\w+)\)', open(OUT + 'src/vec_tab.def').read())}
@@ -450,12 +405,9 @@ def emit_groups(form_flags):
             slots = [8 + (sel & 63)]
         for slot in slots:
             cells.setdefault(slot, form)
-    # Exact legacy-W tables can reuse an unchanged WIG selector group.
-    # Keep unrelated groups distinct so established IDs and layouts stay stable.
+
     keys = {int(k): int(v) for k, v in KEYID_RE.findall(
         open(OUT + 'src/vec_keyid.def').read())}
-    # The specialized legacy one-byte map consumes ModRM for grouped rows
-    # only. Neither the flat forms nor the grouped forms have vector width.
     onebyte_keys = {str(keys[w]) for w in (0, 1)}
     for (kid, opcode), name in flat.items():
         if kid in onebyte_keys:
@@ -464,94 +416,92 @@ def emit_groups(form_flags):
         if kid in onebyte_keys:
             assert all(form_flags[name] == 1 for name in cells.values()), f'unexpected group: {opcode}'
 
-    legacy_parent = {}
-    for base in range(0, 4 * 4 * 3, 3):
-        wig = keys.get(base + 2, 0xff)
-        for w in (0, 1):
-            exact = keys.get(base + w, 0xff)
-            if wig != 0xff and exact not in (0xff, wig):
-                legacy_parent[exact] = wig
-    indices = {}
-    count = 0
+    def is_uniform_reg(cells):
+        for r in range(8):
+            vals = {cells.get(8 + r * 8 + rm) for rm in range(8)}
+            if len(vals) > 1:
+                return False
+        return True
+
+    # Deduplicate identical selector tables (keeping legacy DB in groups72 for m80 assert)
+    db_kid = str(keys[0])
+    sig16_to_group = {}
+    sig72_to_group = {}
+    count16 = 0
+    count72 = 0
     with open(OUT + 'src/vec_groups.def', 'w') as f:
-        f.write('/* Direct ModRM selectors. Generated by simd/gen_emitters.py. */\n')
+        f.write('/* Direct ModRM selectors (16-slot uniform-by-reg and 72-slot full). Generated by simd/gen_emitters.py. */\n')
         for (kid, opcode), cells in groups.items():
-            parent = (str(legacy_parent.get(int(kid), -1)), opcode)
-            group = indices.get(parent)
-            reuse = group is not None and groups[parent] == cells
-            if not reuse:
-                group = count
-                count += 1
-            indices[(kid, opcode)] = group
-            f.write(f'PNO_VEC_GROUP({kid}, {opcode}, {group})\n')
-            if not reuse:
-                for slot, form in sorted(cells.items()):
-                    f.write(f'PNO_VEC_SELECT({group}, {slot}, {form})\n')
+            is_db = (kid == db_kid and opcode == '0xdb')
+            if not is_db and is_uniform_reg(cells):
+                cells16 = {}
+                for s in range(8):
+                    if s in cells:
+                        cells16[s] = cells[s]
+                for r in range(8):
+                    if (8 + r * 8) in cells:
+                        cells16[8 + r] = cells[8 + r * 8]
+                sig = tuple(sorted(cells16.items()))
+                if sig in sig16_to_group:
+                    group = sig16_to_group[sig]
+                    reuse = True
+                else:
+                    group = count16
+                    count16 += 1
+                    sig16_to_group[sig] = group
+                    reuse = False
+                f.write(f'PNO_VEC_GROUP16({kid}, {opcode}, {group})\n')
+                if not reuse:
+                    for slot, form in sorted(cells16.items()):
+                        f.write(f'PNO_VEC_SELECT16({group}, {slot}, {form})\n')
+            else:
+                sig = ('DB',) if is_db else tuple(sorted(cells.items()))
+                if sig in sig72_to_group:
+                    group = sig72_to_group[sig]
+                    reuse = True
+                else:
+                    group = count72
+                    count72 += 1
+                    sig72_to_group[sig] = group
+                    reuse = False
+                f.write(f'PNO_VEC_GROUP72({kid}, {opcode}, {group})\n')
+                if not reuse:
+                    for slot, form in sorted(cells.items()):
+                        f.write(f'PNO_VEC_SELECT72({group}, {slot}, {form})\n')
     with open(OUT + 'inc/pno/vec_emit_count.h', 'a') as f:
-        f.write(f'#define PNO_VEC_GROUP_COUNT {count}\n')
+        f.write(f'#define PNO_VEC_GROUP16_COUNT {count16}\n')
+        f.write(f'#define PNO_VEC_GROUP72_COUNT {count72}\n')
 
 
-def render_emitter_body(op, sc, mem_w, bcast_w, names, memory_helper,
-                        sib_shape, split_imm_shape):
-    """Render the canonical C body for one emitter cluster."""
+def render_emitter_body(op, sc, is_vsib, gather_no_alias, vsib_half,
+                        memory_helper, split_imm_shape):
     lines = [
         '    uint16_t vec_width = (uint16_t)info;\n',
         '    uint32_t tag = (uint32_t)(info >> 16);\n',
         '    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);\n',
         '    unsigned fam = (tag >> 8) & 255u;\n',
         '    uint8_t opcode = (uint8_t)(tag >> 16);\n',
+        '    uint16_t form_id = (uint16_t)(info >> 40);\n',
         '    int rc;\n',
         '    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;\n',
-        '    (void)modrm; (void)vec_width; (void)rc; (void)out;\n',
+        '    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;\n',
     ]
-    # Scalar memory loads and compares reserve VEX.vvvv. Check it
-    # in this shape, before addressing reads or output stores.
-    # Use flat dispatch so the checked ModRM reader keeps TOO_LONG
-    # before TRUNCATED at byte 15. The register sibling is valid but
-    # not implemented; distinguish it from an invalid memory form.
-    # MOVHLPS shares its opcode with an unimplemented memory load.
-    # Reject that sibling before stores; keep the flat ModRM read.
-    # Newly covered legacy forms reject LOCK before operand stores.
-    if op in ('FDIVR_REVERSE', 'FFREEP', 'FNSTSW_MEM', 'CRC32_RM8', 'F2XM1', 'FDIVR', 'UNPCKHPD'):
-        lines.append('    if (pfx->lock) return PNO_DEC_INVALID;\n')
     if op == 'PEXTRW':
-        # Legacy extract uses ModRM.rm plus REX.B, not opcode bits.
-        lines.append('    if (pfx->lock) return PNO_DEC_INVALID;\n')
         lines.append('    if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;\n')
     if op == 'MOVHLPS':
         lines.append('    if (pno_mod(modrm) != 3) return PNO_DEC_UNSUPPORTED;\n')
     if op == 'MOVHPS_RV_ME':
         lines.append('    if (pfx->lock) return PNO_DEC_INVALID;\n')
         lines.append('    if (pno_mod(modrm) == 3) return PNO_DEC_UNSUPPORTED;\n')
-    vmov_scalar_mem = any(n in ('VMOVSD_RV_ME', 'VMOVSD_ME_RV', 'VMOVSS_RV_ME', 'VMOVSS_ME_RV') for n in names)
-    if vmov_scalar_mem:
-        lines.append('    if (pno_mod(modrm) == 3) return PNO_DEC_UNSUPPORTED;\n')
-    if op in ('VPERMILPD', 'VCOMISD') or vmov_scalar_mem:
-        lines.append('    if (pfx->vex_vvvv != 0) return PNO_DEC_INVALID;\n')
-    if op == 'VPERMILPD':
-        lines.append('    if (pfx->vex_w) return PNO_DEC_INVALID;\n')
-    if op == 'VEXTRACTPS':
-        lines.append('    if (pfx->vex_vvvv != 0 || pfx->vex_l != 0) return PNO_DEC_INVALID;\n')
-        # Match the existing mixed GPR/vector conversion policy.
-        lines.append('    if (pfx->vex_w && mode != PNO_DEC_MODE_64) return PNO_DEC_UNSUPPORTED;\n')
-    if op == 'VSTMXCSR':
-        lines.append('    if (pfx->vex_vvvv != 0 || pfx->vex_l != 0) return PNO_DEC_INVALID;\n')
-    if op == 'VCVTTSD2SI':
-        lines.append('    if (pfx->vex_vvvv != 0) return PNO_DEC_INVALID;\n')
-        lines.append('    if (pfx->vex_w && mode != PNO_DEC_MODE_64) return PNO_DEC_UNSUPPORTED;\n')
-    if op == 'VCVTSI2SD':
-        lines.append('    if (pfx->vex_w && mode != PNO_DEC_MODE_64) return PNO_DEC_UNSUPPORTED;\n')
     stores = []
     stage_mem = any(src in ('PNO_SRC_IMM', 'PNO_SRC_IS4') for src, _ in sc)
-    # /is4 is physically after ModRM/SIB/displacement, even for
-    # W1 forms where it names operand 2 and memory is operand 3.
+    # /is4 is physically after ModRM/SIB/displacement even for W1 forms.
     parse_order = sorted(range(4), key=lambda i: sc[i][0] == 'PNO_SRC_IS4')
     for i in parse_order:
         src, cls = sc[i]
         parse, store = slot_lines(
-            i, op, src, cls, mem_w, bcast_w, memory_helper,
-            known_vec_width=sib_shape, memory_only=split_imm_shape,
-            stage_mem=stage_mem)
+            i, op, src, cls, is_vsib, gather_no_alias, vsib_half,
+            memory_helper, memory_only=split_imm_shape, stage_mem=stage_mem, sc=sc)
         for line in parse:
             lines.append('    ' + line + '\n')
         stores.extend(store)
@@ -559,10 +509,10 @@ def render_emitter_body(op, sc, mem_w, bcast_w, names, memory_helper,
     lines.append('    /* No input reads or classified failures below this point. */\n')
     for line in stores:
         lines.append('    ' + line + '\n')
-    if not split_imm_shape:
+    if not split_imm_shape and not is_vsib:
         for i, (src, cls) in enumerate(sc):
             if src == 'PNO_SRC_RM' and cls in (
-                    'PNO_RC_GPR', 'PNO_RC_MEM', 'PNO_RC_VEC', 'PNO_RC_MMX'):
+                    'PNO_RC_GPR', 'PNO_RC_MEM', 'PNO_RC_VEC', 'PNO_RC_MMX', 'PNO_RC_MASK'):
                 lines.append('    if (pno_mod(modrm) != 3)\n'
                              '        pno_fixup_ip_rel(out, start_ip, len);\n')
     nops = sum(1 for src, _ in sc if src not in ('PNO_SRC_NONE', 'PNO_SRC_DISCARD'))
@@ -576,45 +526,35 @@ def render_emitter_body(op, sc, mem_w, bcast_w, names, memory_helper,
 
 
 def main():
-    # Public descriptor flags and the packed emitter flags must agree.
-    metadata = open(OUT + 'src/dec_tables.c').read().split(
-        '#define PNO_VEC_WIDTH_FIXED(op)', 1)[1].split(
-        '#define PNO_VEC_BROADCAST_WIDTH', 1)[0]
-    assert set(re.findall(r'PNO_OP_(\w+)', metadata)) == WIDTH_FIXED_OPS
     bake_keyid()
     forms = load_forms()
     clusters = cluster(forms)
 
-    # Deduplicate clusters that render to identical canonical C emitter bodies.
     emitters = OrderedDict()
     for key, names in clusters.items():
-        op, sc, mem_w, bcast_w = key
-        # A cold call adds spills to the small two-operand vector shapes.
-        # Keep their parser visible; share the 16-bit branch in larger
-        # layouts to control code size without taxing common moves.
+        op, sc, is_vsib, gather_no_alias, vsib_half = key
         active = [(s, c) for s, c in sc if s != 'PNO_SRC_NONE']
-        short_vec_rm = len(active) == 2 and set(active) == {
-            ('PNO_SRC_REG', 'PNO_RC_VEC'), ('PNO_SRC_RM', 'PNO_RC_VEC')}
+        short_vec_rm = (not is_vsib and len(active) == 2 and set(active) == {
+            ('PNO_SRC_REG', 'PNO_RC_VEC'), ('PNO_SRC_RM', 'PNO_RC_VEC')})
         memory_helper = 'pno_modrm_mem' if short_vec_rm else 'pno_vec_modrm_mem'
-        sib_shape = sc == (
+        sib_shape = (not is_vsib and sc == (
             ('PNO_SRC_REG', 'PNO_RC_VEC'),
             ('PNO_SRC_VVVV', 'PNO_RC_VEC'),
             ('PNO_SRC_RM', 'PNO_RC_VEC'),
-            ('PNO_SRC_IMM', 'PNO_RC_IMM'))
+            ('PNO_SRC_IMM', 'PNO_RC_IMM')))
         if sib_shape:
             memory_helper = 'pno_vec_modrm_mem_sib'
-        short64 = (short_vec_rm and not mem_w and not bcast_w
-                   and op not in ('VCOMISD', 'UNPCKHPD'))
-        if op in ('VCOMISD', 'UNPCKHPD'):
+        short64 = short_vec_rm and op not in ('UNPCKHPD',)
+        if op == 'UNPCKHPD':
             memory_helper = 'pno_vec_modrm_mem'
-        split_imm_shape = sib_shape and not op and not mem_w and not bcast_w
-        extension = (op in ('VPERMILPD', 'PEXTRW', 'FDIVR_REVERSE', 'VEXTRACTPS', 'FFREEP', 'FNSTSW_MEM', 'CRC32_RM8', 'F2XM1', 'FDIVR', 'UNPCKHPD', 'VCOMISD',
-                            'VSTMXCSR', 'VCVTTSD2SI', 'VCVTSI2SD')
-                     or 'VMOVSD_RV_ME' in names
+        split_imm_shape = sib_shape and not op
+        extension = (is_vsib
+                     or op in ('PEXTRW', 'FDIVR_REVERSE', 'FFREEP', 'FNSTSW_MEM',
+                               'CRC32_RM8', 'F2XM1', 'FDIVR', 'UNPCKHPD')
                      or any(src == 'PNO_SRC_IS4' for src, _ in sc))
         body = render_emitter_body(
-            op, sc, mem_w, bcast_w, names, memory_helper,
-            sib_shape, split_imm_shape)
+            op, sc, is_vsib, gather_no_alias, vsib_half,
+            memory_helper, split_imm_shape)
         dedup_key = (body, short64, split_imm_shape)
         if dedup_key in emitters:
             entry = emitters[dedup_key]
@@ -629,6 +569,8 @@ def main():
                 'extension': extension,
             }
 
+    assert len(emitters) <= 254, f'too many emitters: {len(emitters)}'
+
     with open(OUT + 'src/vec_emitters.def', 'w') as f:
         f.write('/* Straight-line SIMD operand emitters. Generated by\n'
                 ' * research/decoder/simd/gen_emitters.py from vec_forms.def;\n'
@@ -639,13 +581,9 @@ def main():
             short64 = entry['short64']
             split_imm_shape = entry['split_imm_shape']
             extension = entry['extension']
-            # Keep targeted inlining only on the verified hot fast paths
-            # (short64 64-bit entry and split_imm_shape direct dispatch).
             attr = 'inline __attribute__((always_inline)) ' if short64 else ''
             name = f'pno_vec_emit_body_h{hid}' if short64 else f'pno_vec_emit_h{hid}'
             if split_imm_shape:
-                # Bound terminal expansion: keep general memory parsing
-                # out of the caller while exposing the small IP/reg exits.
                 attr = '__attribute__((noinline)) '
                 name = f'pno_vec_emit_h{hid}_memory'
             storage = 'static '
@@ -664,17 +602,12 @@ def main():
             f.write(body)
             f.write('}\n\n')
             if split_imm_shape:
-                # Export the clustered identity for the bounded direct caller.
-                # Keep the generic 16-bit/non-SIB frame off the common SIB
-                # path. The direct entry retains raw bytes until imm succeeds.
                 f.write(f'static __attribute__((noinline)) int pno_vec_emit_h{hid}_sib(\n'
                         '    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,\n'
                         '    pno_ins_t *out, uint8_t modrm, uint64_t info) {\n'
-                        '    /* Classify ModRM before repeating mode work in fallback. */\n'
                         '    if ((modrm & 7u) != 4 || (unsigned)(pno_mod(modrm) - 1u) >= 2u)\n'
                         f'        return pno_vec_emit_h{hid}_memory(tx, pfx, start_ip, out, modrm, info);\n'
                         '    pno_dec_mode_t mode = (pno_dec_mode_t)((info >> 16) & 255u);\n'
-                        '    /* Other modes retain the shared memory parser. */\n'
                         '    if (__builtin_expect(mode != PNO_DEC_MODE_64, 0))\n'
                         f'        return pno_vec_emit_h{hid}_memory(tx, pfx, start_ip, out, modrm, info);\n'
                         '    return pno_vec_emit_sib_imm(tx, pfx, out, modrm, info, pno_address_width(mode, pfx));\n'
@@ -691,12 +624,10 @@ def main():
                         f'    return pno_vec_emit_h{hid}_sib(tx, pfx, start_ip, out, modrm, info);\n'
                         '}\n\n')
             if short64:
-                # Keep bitness selection local to these two shapes. No branch
-                # or second function table is added to other vector paths.
-                for suffix, attr, which in [
+                for suffix, attr2, which in [
                         ('_other_mode', '__attribute__((noinline)) ', 'other'),
                         ('', '__attribute__((flatten)) ', 'entry')]:
-                    f.write(f'static {attr}int pno_vec_emit_h{hid}{suffix}(\n'
+                    f.write(f'static {attr2}int pno_vec_emit_h{hid}{suffix}(\n'
                             '    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,\n'
                             '    pno_ins_t *out, uint8_t modrm, uint64_t info) {\n'
                             '    pno_dec_mode_t mode = (pno_dec_mode_t)((info >> 16) & 255u);\n')
@@ -714,7 +645,7 @@ def main():
                 f.write(f'#define PNO_X87_FXCH_EMITTER pno_vec_emit_h{hid}\n')
             f.write('#endif /* PNO_VEC_EXT_IMPL */\n\n')
         f.write('#ifndef PNO_VEC_EXT_IMPL\n')
-        f.write('/* info: width[15:0], mode[23:16], family[31:24], opcode[39:32]. */\n')
+        f.write('/* info: width[15:0], mode[23:16], family[31:24], opcode[39:32], form[55:40]. */\n')
         f.write('typedef int (*pno_vec_emit_fn_t)(\n'
                 '    pno_dec_tx_t *, const pno_pfx_t *, uint64_t, pno_ins_t *,\n'
                 '    uint8_t, uint64_t);\n')
@@ -734,14 +665,15 @@ def main():
                 ' * Flags: 1 ModRM, 2 vector operand, 4 fixed 128-bit width. */\n')
         for hid, entry in enumerate(emitters.values(), start=1):
             for name in entry['names']:
-                op, sc = forms[name]
+                fd = forms[name]
+                sc = fd['sc']
                 fl = 0
                 if any(s in ('PNO_SRC_REG', 'PNO_SRC_RM', 'PNO_SRC_DISCARD')
                        for s, _ in sc):
                     fl |= 1
                 if any(c == 'PNO_RC_VEC' for _, c in sc):
                     fl |= 2
-                if op in WIDTH_FIXED_OPS:
+                if fd['fixed128']:
                     fl |= 4
                 form_flags[name] = fl
                 f.write(f'PNO_VEC_EMIT_ROW({name}, {hid}, {fl})\n')
