@@ -1,12 +1,294 @@
 #!/usr/bin/env python3
-"""Emit the final .def files for the SIMD/vector decode tables."""
+"""Emit the final .def files for the SIMD/vector decode tables.
+
+Usage:
+  emit.py                Run full generation from /tmp/simd_spec.tsv + constraints
+  emit.py --constraints  Regenerate pno/src/vec_constraints.def from checked-in
+                         vec_{forms,tab,groups,keyid}.def via iced_check
+"""
+import argparse
 import re
+import subprocess
 from collections import defaultdict
 from pathlib import Path
 from classes import shape_of as def_shape
 
-OUT = str(Path(__file__).resolve().parents[3] / 'pno') + '/'
+REPO = Path(__file__).resolve().parents[3]
+OUT = str(REPO / 'pno') + '/'
+ICED_CHECK = REPO / 'research/decoder/iced-check/target/release/iced_check'
 GEN = '/tmp/gen/'
+
+# Constraint bitmask flags; must stay in sync with pno/src/dec_internal.h.
+VC_MOD_REG       = 1 << 0
+VC_MOD_MEM       = 1 << 1
+VC_VEX_L0        = 1 << 2
+VC_VEX_L1        = 1 << 3
+VC_EVEX_L128     = 1 << 4
+VC_EVEX_L256     = 1 << 5
+VC_EVEX_L512     = 1 << 6
+VC_EVEX_MASK     = 1 << 7
+VC_EVEX_ZERO_REG = 1 << 8
+VC_EVEX_ZERO_MEM = 1 << 9
+VC_EVEX_B_MEM    = 1 << 10
+VC_EVEX_B_REG    = 1 << 11
+VC_VVVV_ZERO     = 1 << 12
+VC_VVVV_MASK     = 1 << 13
+VC_VVVV_ZERO_MEM = 1 << 14
+
+VC_FLAG_NAMES = [
+    (VC_MOD_REG,       'PNO_VC_MOD_REG'),
+    (VC_MOD_MEM,       'PNO_VC_MOD_MEM'),
+    (VC_VEX_L0,        'PNO_VC_VEX_L0'),
+    (VC_VEX_L1,        'PNO_VC_VEX_L1'),
+    (VC_EVEX_L128,     'PNO_VC_EVEX_L128'),
+    (VC_EVEX_L256,     'PNO_VC_EVEX_L256'),
+    (VC_EVEX_L512,     'PNO_VC_EVEX_L512'),
+    (VC_EVEX_MASK,     'PNO_VC_EVEX_MASK'),
+    (VC_EVEX_ZERO_REG, 'PNO_VC_EVEX_ZERO_REG'),
+    (VC_EVEX_ZERO_MEM, 'PNO_VC_EVEX_ZERO_MEM'),
+    (VC_EVEX_B_MEM,    'PNO_VC_EVEX_B_MEM'),
+    (VC_EVEX_B_REG,    'PNO_VC_EVEX_B_REG'),
+    (VC_VVVV_ZERO,     'PNO_VC_VVVV_ZERO'),
+    (VC_VVVV_MASK,     'PNO_VC_VVVV_MASK'),
+    (VC_VVVV_ZERO_MEM, 'PNO_VC_VVVV_ZERO_MEM'),
+]
+
+
+def format_vc_mask(mask):
+    names = [name for bit, name in VC_FLAG_NAMES if mask & bit]
+    return ' | '.join(names) if names else '0u'
+
+
+def _encode_probe(fam, mp, pp, w, opc, modrm, L=0, vvvv=0, aaa=0, z=0, b=0,
+                  trailing=b'\x00\x00\x00\x00'):
+    out = bytearray()
+    if fam == 0:
+        if pp == 1: out.append(0x66)
+        elif pp == 2: out.append(0xF3)
+        elif pp == 3: out.append(0xF2)
+        if w == 1: out.append(0x48)
+        if mp == 1: out.append(0x0F)
+        elif mp == 2: out.extend([0x0F, 0x38])
+        elif mp == 3: out.extend([0x0F, 0x3A])
+        out.append(opc)
+    elif fam == 1:
+        b1 = 0xE0 | mp
+        b2 = (w << 7) | (((~vvvv) & 0xF) << 3) | (L << 2) | pp
+        out.extend([0xC4, b1, b2, opc])
+    elif fam == 2:
+        p0 = 0xF0 | mp
+        p1 = (w << 7) | (((~vvvv) & 0xF) << 3) | 0x04 | pp
+        vprime = 0 if (vvvv & 16) else 1
+        p2 = (z << 7) | (L << 5) | (b << 4) | (vprime << 3) | aaa
+        out.extend([0x62, p0, p1, p2, opc])
+    if modrm is not None:
+        out.append(modrm)
+    out.extend(trailing)
+    return out.hex()
+
+
+def emit_constraints(iced_check=ICED_CHECK):
+    """Derive per-form encoding constraint masks from iced-x86 and emit vec_constraints.def."""
+    iced_check = Path(iced_check)
+    if not iced_check.exists():
+        raise FileNotFoundError(
+            f"iced_check oracle not found at {iced_check}; "
+            "build it with `cargo build --release` in research/decoder/iced-check")
+
+    form_order = []
+    form_has_modrm = {}
+    with open(OUT + 'src/vec_forms.def') as f:
+        for m in re.finditer(
+            r'PNO_VEC_FORM\((\w+),\s*PNO_OP_(\w+),\s*(\d+),\s*PNO_ISA_(\w+),'
+            r'\s*([^,]+),([^,]+),\s*([^,]+),([^,]+),\s*([^,]+),([^,]+),\s*([^,]+),([^,]+)\)',
+            f.read()):
+            name = m.group(1)
+            srcs = [m.group(5 + 2 * i).strip() for i in range(4)]
+            form_order.append(name)
+            form_has_modrm[name] = any(
+                s in ('PNO_SRC_REG', 'PNO_SRC_RM', 'PNO_SRC_DISCARD') for s in srcs)
+
+    with open(OUT + 'src/vec_keyid.def') as f:
+        keyid = {int(m.group(1)): int(m.group(2))
+                 for m in re.finditer(r'PNO_VEC_KEYID\((\d+), (\d+)\)', f.read())}
+
+    kid_to_keys = defaultdict(list)
+    for p, kid in keyid.items():
+        if kid == 0xff:
+            continue
+        w = p % 3
+        if w == 2:
+            continue  # W0 and W1 cover all runtime W values
+        pp = (p // 3) % 4
+        mp = (p // 12) % 4
+        fam = p // 48
+        kid_to_keys[kid].append((fam, mp, pp, w))
+
+    rows = []
+    with open(OUT + 'src/vec_tab.def') as f:
+        for m in re.finditer(r'PNO_VEC_ROW\((\d+), (0x[0-9a-fA-F]+), (\w+)\)', f.read()):
+            kid, opc, form = int(m.group(1)), int(m.group(2), 16), m.group(3)
+            for fam, mp, pp, w in kid_to_keys[kid]:
+                rows.append((fam, mp, pp, w, opc, 'flat', None, form))
+
+    groups = defaultdict(list)
+    with open(OUT + 'src/vec_groups.def') as f:
+        txt = f.read()
+        for m in re.finditer(r'PNO_VEC_GROUP\((\d+), (0x[0-9a-fA-F]+), (\d+)\)', txt):
+            groups[int(m.group(3))].append((int(m.group(1)), int(m.group(2), 16)))
+        for m in re.finditer(r'PNO_VEC_SELECT\((\d+), (\d+), (\w+)\)', txt):
+            grp, slot, form = int(m.group(1)), int(m.group(2)), m.group(3)
+            for kid, opc in groups[grp]:
+                for fam, mp, pp, w in kid_to_keys[kid]:
+                    rows.append((fam, mp, pp, w, opc, 'grp', slot, form))
+
+    probes = []
+    meta = []
+    for fam, mp, pp, w, opc, kind, slot, form in rows:
+        if fam == 0 and mp == 0:
+            continue  # one-byte legacy (x87/string) handled by pno_decode_vec_onebyte
+        has_modrm = form_has_modrm.get(form, False)
+        if kind == 'grp':
+            if slot < 8:
+                modrm_list = [('mem', (slot << 3) | 1)]
+            else:
+                modrm_list = [('reg', 0xC0 | (slot - 8))]
+        elif has_modrm:
+            modrm_list = [('reg', 0xC1), ('mem', 0x01)]
+        else:
+            modrm_list = [('none', None)]
+
+        if fam == 0:
+            for mkind, modrm in modrm_list:
+                probes.append(f"64 {_encode_probe(fam, mp, pp, w, opc, modrm)}")
+                meta.append((form, fam, mkind, 0, 0, 0, 0, 0))
+        elif fam == 1:
+            for mkind, modrm in modrm_list:
+                for L in (0, 1):
+                    for vvvv in (0, 1, 8):
+                        probes.append(f"64 {_encode_probe(fam, mp, pp, w, opc, modrm, L=L, vvvv=vvvv)}")
+                        meta.append((form, fam, mkind, L, vvvv, 0, 0, 0))
+        elif fam == 2:
+            for mkind, modrm in modrm_list:
+                for L in (0, 1, 2):
+                    for vvvv in (0, 1, 8, 16):
+                        combos = [(0, 0, 0)] if vvvv != 0 else [
+                            (0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 0, 1)
+                        ]
+                        for aaa, z, b in combos:
+                            probes.append(
+                                f"64 {_encode_probe(fam, mp, pp, w, opc, modrm, L=L, vvvv=vvvv, aaa=aaa, z=z, b=b)}")
+                            meta.append((form, fam, mkind, L, vvvv, aaa, z, b))
+
+    proc = subprocess.run(
+        [str(iced_check), 'probe'],
+        input='\n'.join(probes) + '\n',
+        text=True, capture_output=True, check=True)
+    results = proc.stdout.splitlines()
+    assert len(results) == len(meta), (len(results), len(meta))
+
+    caps = defaultdict(lambda: {
+        'seen_fams': set(),
+        'mod_reg': False, 'mod_mem': False,
+        'vex_l': set(), 'evex_l': set(),
+        'evex_mask': False, 'evex_zero_reg': False, 'evex_zero_mem': False,
+        'evex_b_mem': False, 'evex_b_reg': False,
+        'vvvv_nz_reg': False, 'vvvv_nz_mem': False, 'vvvv_ge8': False,
+    })
+
+    for res, (form, fam, mkind, L, vvvv, aaa, z, b) in zip(results, meta):
+        c = caps[form]
+        c['seen_fams'].add(fam)
+        if res.startswith('INVALID'):
+            continue
+        if mkind == 'reg':
+            c['mod_reg'] = True
+        elif mkind == 'mem':
+            c['mod_mem'] = True
+        else:
+            c['mod_reg'] = True
+            c['mod_mem'] = True
+        if fam in (1, 2):
+            if vvvv != 0:
+                if mkind == 'mem':
+                    c['vvvv_nz_mem'] = True
+                else:
+                    c['vvvv_nz_reg'] = True
+            if vvvv >= 8:
+                c['vvvv_ge8'] = True
+        if fam == 1 and vvvv == 0:
+            c['vex_l'].add(L)
+        elif fam == 2 and vvvv == 0:
+            if b == 0:
+                c['evex_l'].add(L)
+            if aaa == 1 and z == 0 and b == 0:
+                c['evex_mask'] = True
+            if aaa == 1 and z == 1 and b == 0:
+                if mkind == 'reg':
+                    c['evex_zero_reg'] = True
+                elif mkind == 'mem':
+                    c['evex_zero_mem'] = True
+            if b == 1 and aaa == 0 and z == 0:
+                if mkind == 'mem':
+                    c['evex_b_mem'] = True
+                elif mkind == 'reg':
+                    c['evex_b_reg'] = True
+
+    constraints = {}
+    for form in form_order:
+        if form == 'VZEROUPPER':
+            constraints[form] = VC_MOD_REG | VC_MOD_MEM | VC_VEX_L0 | VC_VVVV_ZERO
+            continue
+        if form == 'VZEROALL':
+            constraints[form] = VC_MOD_REG | VC_MOD_MEM | VC_VEX_L1 | VC_VVVV_ZERO
+            continue
+        c = caps.get(form)
+        if c is None or not c['seen_fams']:
+            # One-byte legacy / string / scalar-fast-path-only forms.
+            constraints[form] = VC_MOD_REG | VC_MOD_MEM
+            continue
+        mask = 0
+        if c['mod_reg']:
+            mask |= VC_MOD_REG
+        if c['mod_mem']:
+            mask |= VC_MOD_MEM
+        if 1 in c['seen_fams']:
+            if 0 in c['vex_l']:
+                mask |= VC_VEX_L0
+            if 1 in c['vex_l']:
+                mask |= VC_VEX_L1
+        if 2 in c['seen_fams']:
+            if 0 in c['evex_l']:
+                mask |= VC_EVEX_L128
+            if 1 in c['evex_l']:
+                mask |= VC_EVEX_L256
+            if 2 in c['evex_l']:
+                mask |= VC_EVEX_L512
+            if c['evex_mask']:
+                mask |= VC_EVEX_MASK
+            if c['evex_zero_reg']:
+                mask |= VC_EVEX_ZERO_REG
+            if c['evex_zero_mem']:
+                mask |= VC_EVEX_ZERO_MEM
+            if c['evex_b_mem']:
+                mask |= VC_EVEX_B_MEM
+            if c['evex_b_reg']:
+                mask |= VC_EVEX_B_REG
+        if (1 in c['seen_fams'] or 2 in c['seen_fams']):
+            if not c['vvvv_nz_reg'] and not c['vvvv_nz_mem']:
+                mask |= VC_VVVV_ZERO
+            elif c['mod_mem'] and not c['vvvv_nz_mem']:
+                mask |= VC_VVVV_ZERO_MEM
+            elif not c['vvvv_ge8']:
+                mask |= VC_VVVV_MASK
+        constraints[form] = mask
+
+    with open(OUT + 'src/vec_constraints.def', 'w') as f:
+        f.write("/* Per-form SIMD/VEX/EVEX encoding constraints. Generated by\n"
+                " * research/decoder/simd/emit.py from iced-x86. Included by dec_tables.c. */\n")
+        for form in form_order:
+            f.write(f"PNO_VEC_CONSTRAINT({form}, {format_vc_mask(constraints[form])})\n")
+    print(f"vec_constraints.def: forms={len(form_order)}")
 
 def parse_enc(enc):
     r = {'family': None, 'map': None, 'pp': None, 'W': None, 'digit': None, 'opcode': None}
@@ -64,6 +346,17 @@ def src_cls(family, digit, dsh, ops_text):
         else: s = 'R'
         out.append((s, CLASS.get(c, 'X')))
     return tuple(out)
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--constraints', action='store_true',
+                    help='Only regenerate pno/src/vec_constraints.def via iced_check')
+    ap.add_argument('--iced-check', default=str(ICED_CHECK),
+                    help='Path to iced_check oracle binary')
+    args = ap.parse_args()
+    if args.constraints:
+        emit_constraints(args.iced_check)
+        raise SystemExit(0)
 
 rows = [l.rstrip('\n').split('\t') for l in open('/tmp/simd_spec.tsv')][1:]
 ISA_MAP = {
@@ -248,3 +541,5 @@ with open(OUT + 'inc/pno/vec_count.h', 'w') as f:
 
 print(f"ops={len(ops)} forms={len(order)} tabkeys={len(tab)} "
       f"entries={sum(len(v) for v in tab.values())}")
+if ICED_CHECK.exists():
+    emit_constraints(ICED_CHECK)

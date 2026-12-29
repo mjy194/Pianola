@@ -713,22 +713,30 @@ static int test_evex_disp8_scale_and_broadcast(void) {
         }
     }
 
-    /* 512-bit vector with broadcast_width==0 and EVEX.b=1 must not overflow 2-bit ew field. */
+    /* 512-bit non-broadcast form (VMOVDQU64) rejects EVEX.b=1 and scales disp8*64 with EVEX.b=0. */
     {
-        static const uint8_t zmm_no_bcast_w[] = {
+        static const uint8_t zmm_illegal_bcast[] = {
             0x62, 0xf1, 0xfe, 0x58, 0x6f, 0x40, 0x01
         };
-        if (!pno_dec_init(&dec, zmm_no_bcast_w, sizeof(zmm_no_bcast_w), 0x1000, PNO_DEC_MODE_64)
+        static const uint8_t zmm_valid_full[] = {
+            0x62, 0xf1, 0xfe, 0x48, 0x6f, 0x40, 0x01
+        };
+        if (!pno_dec_init(&dec, zmm_illegal_bcast, sizeof(zmm_illegal_bcast), 0x1000, PNO_DEC_MODE_64)
+            || pno_dec_decode(&dec, &ins) != PNO_DEC_INVALID) {
+            fprintf(stderr, "[evex_disp8] FAIL: 512-bit illegal EVEX.b=1 must return INVALID\n");
+            return 1;
+        }
+        if (!pno_dec_init(&dec, zmm_valid_full, sizeof(zmm_valid_full), 0x1000, PNO_DEC_MODE_64)
             || pno_dec_decode(&dec, &ins) != 7
             || ins.form != PNO_FORM_VEC_VMOVDQU64_RV_MV
             || ins.vec_width != 512
             || pno_ins_mem_disp(&ins) != 64
-            || pno_ins_mem_broadcast(&ins) != 1
+            || pno_ins_mem_broadcast(&ins) != 0
             || pno_ins_mem_element_width(&ins) != 0) {
-            fprintf(stderr, "[evex_disp8] FAIL: 512-bit no-overflow check\n");
+            fprintf(stderr, "[evex_disp8] FAIL: 512-bit valid disp8*64 check\n");
             return 1;
         }
-        checks++;
+        checks += 2;
     }
 
     printf("  [PASS] %-28s (%u checks)\n", "evex_disp8_scale_broadcast", checks);

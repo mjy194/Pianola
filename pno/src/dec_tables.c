@@ -179,6 +179,35 @@ const uint16_t pno_vec_emit_tab[PNO_FORM_COUNT] = {
 #undef PNO_VEC_EMIT_ROW
 };
 
+#define PNO_VEC_CONSTRAINT(name, mask) \
+    _Static_assert((unsigned)PNO_FORM_VEC_##name < (unsigned)PNO_FORM_COUNT, \
+                   "constraint form index out of bounds"); \
+    _Static_assert(((uint32_t)(mask) & ~(uint32_t)PNO_VC_ALL_MASK) == 0u, \
+                   "constraint mask exceeds defined uint16_t bitfield");
+#include "vec_constraints.def"
+#undef PNO_VEC_CONSTRAINT
+
+enum {
+    PNO_VEC_FORM_ROW_COUNT = 0
+#define PNO_VEC_FORM(name, oper, nops, isa, s0, c0, s1, c1, s2, c2, s3, c3) + 1
+#include "vec_forms.def"
+#undef PNO_VEC_FORM
+    ,
+    PNO_VEC_CONSTRAINT_ROW_COUNT = 0
+#define PNO_VEC_CONSTRAINT(name, mask) + 1
+#include "vec_constraints.def"
+#undef PNO_VEC_CONSTRAINT
+};
+_Static_assert(PNO_VEC_CONSTRAINT_ROW_COUNT == PNO_VEC_FORM_ROW_COUNT,
+               "vec_constraints.def must cover every form in vec_forms.def");
+
+const uint16_t pno_vec_constraints[PNO_FORM_COUNT] = {
+#define PNO_VEC_CONSTRAINT(name, mask) \
+    [PNO_FORM_VEC_##name] = (uint16_t)(mask),
+#include "vec_constraints.def"
+#undef PNO_VEC_CONSTRAINT
+};
+
 const uint8_t pno_vec_keyid[PNO_VEC_KEY_PACKED] = {
 #define PNO_VEC_KEYID(packed, kid) [packed] = (uint8_t)(kid),
 #include "vec_keyid.def"

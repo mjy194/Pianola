@@ -28,13 +28,13 @@ static pno_reg_t pno_vec_reg(uint8_t cls, unsigned n) {
 
 static inline void pno_vec_scale_disp(
     const pno_pfx_t *pfx, uint8_t mod, uint8_t scale, uint8_t broadcast_width,
-    pno_ins_t *out) {
+    uint8_t allow_broadcast, pno_ins_t *out) {
     if (__builtin_expect(pfx->evex, 0)) {
-        uint8_t disp_scale = (pfx->evex_b && broadcast_width)
+        uint8_t disp_scale = (pfx->evex_b && allow_broadcast && broadcast_width)
             ? (uint8_t)(broadcast_width / 8u) : scale;
         if (mod == 1 && disp_scale > 1)
             out->mem_disp *= disp_scale;
-        if (pfx->evex_b) {
+        if (pfx->evex_b && allow_broadcast) {
             uint8_t ew = broadcast_width == 16u ? 1u
                        : broadcast_width == 32u ? 2u
                        : broadcast_width == 64u ? 3u : 0u;
