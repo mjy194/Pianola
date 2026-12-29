@@ -582,10 +582,10 @@ int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_
     int rc;
     pno_form_t form = (pno_form_t)row;
     if (!form) {
-        if (tx->cur >= tx->end)
-            return PNO_DEC_TRUNCATED;
         if (!row)
             return PNO_DEC_UNSUPPORTED;
+        if (tx->cur >= tx->end)
+            return PNO_DEC_TRUNCATED;
         modrm = *tx->cur;
         row = pno_vec_group_row(row, modrm);
         if (!row)

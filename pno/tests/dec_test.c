@@ -1237,9 +1237,13 @@ static int test_intel_extension_forms(void) {
         { .name = "64 c4 e2 74 (L=1) unsupported", .mode = PNO_DEC_MODE_64,
           .bytes = { 0xc4, 0xe2, 0x74, 0xf2, 0xd0 }, .len = 5, .expected_rc = PNO_DEC_UNSUPPORTED },
         { .name = "32 les is not vex", .mode = PNO_DEC_MODE_32,
-          .bytes = { 0xc4, 0x62, 0x70, 0xf2, 0xd0 }, .len = 5, .expected_rc = PNO_DEC_UNSUPPORTED },
+          .bytes = { 0xc4, 0x62, 0x70, 0xf2, 0xd0 }, .len = 5,
+          .expected_rc = 3, .expected_form = PNO_FORM_LES_R32_M, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_RSP), OPD_MEM(PNO_REG_RDX, PNO_REG_NONE, 1, 0x70, 32) } },
         { .name = "16 les is not vex", .mode = PNO_DEC_MODE_16,
-          .bytes = { 0xc4, 0x62, 0x70, 0xf2, 0xd0 }, .len = 5, .expected_rc = PNO_DEC_UNSUPPORTED },
+          .bytes = { 0xc4, 0x62, 0x70, 0xf2, 0xd0 }, .len = 5,
+          .expected_rc = 3, .expected_form = PNO_FORM_LES_R16_M, .expected_cc = PNO_CC_NONE, .opd_count = 2,
+          .opd = { OPD_REG(PNO_REG_RSP), OPD_MEM(PNO_REG_RBP, PNO_REG_RSI, 1, 0x70, 16) } },
         { .name = "64 c5 map0f unsupported", .mode = PNO_DEC_MODE_64,
           .bytes = { 0xc5, 0xf1, 0xf7, 0xd1 }, .len = 4, .expected_rc = PNO_DEC_UNSUPPORTED },
 
@@ -1796,6 +1800,313 @@ static int test_mtx_truncated_mem_operands(void) {
     return 0;
 }
 
+static int test_onebyte_truncation_vs_unsupported(void) {
+    static const pno_test_case_t cases[] = {
+        /* Unmapped one-byte opcodes at end of buffer must return UNSUPPORTED, not TRUNCATED. */
+        { .name = "16 unmapped 0x27 at EOF", .mode = PNO_DEC_MODE_16,
+          .bytes = { 0x27 }, .len = 1, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "32 unmapped 0x27 at EOF", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x27 }, .len = 1, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "64 unmapped 0x27 at EOF", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0x27 }, .len = 1, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "32 unmapped 0x27 with trailing byte", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x27, 0x90 }, .len = 2, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "32 unmapped 0x2f at EOF", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x2f }, .len = 1, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "16 unmapped 0x37 at EOF", .mode = PNO_DEC_MODE_16,
+          .bytes = { 0x37 }, .len = 1, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "32 unmapped 0x3f at EOF", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x3f }, .len = 1, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "32 unmapped 0x60 at EOF", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x60 }, .len = 1, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "32 unmapped 0x61 at EOF", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x61 }, .len = 1, .expected_rc = PNO_DEC_UNSUPPORTED },
+
+        /* Group opcodes that require a ModRM byte must still return TRUNCATED at EOF. */
+        { .name = "32 x87 group 0xd8 truncated", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xd8 }, .len = 1, .expected_rc = PNO_DEC_TRUNCATED },
+        { .name = "16 x87 group 0xd9 truncated", .mode = PNO_DEC_MODE_16,
+          .bytes = { 0xd9 }, .len = 1, .expected_rc = PNO_DEC_TRUNCATED },
+        { .name = "64 x87 group 0xdb truncated", .mode = PNO_DEC_MODE_64,
+          .bytes = { 0xdb }, .len = 1, .expected_rc = PNO_DEC_TRUNCATED },
+    };
+    return pno_test_run_suite("onebyte_trunc_vs_unsup", cases,
+        sizeof(cases) / sizeof(cases[0]));
+}
+
+static int test_legacy_inc_dec_reg(void) {
+    pno_test_case_t cases[16 * 4 + 6];
+    size_t n = 0;
+
+    for (uint8_t op = 0x40; op <= 0x4f; op++) {
+        pno_reg_t reg = (pno_reg_t)(PNO_REG_RAX + (op & 7));
+        int is_dec = op >= 0x48;
+
+        /* 16-bit default -> 16-bit form */
+        cases[n++] = (pno_test_case_t){
+            .name = is_dec ? "16 dec r16" : "16 inc r16",
+            .mode = PNO_DEC_MODE_16, .bytes = { op }, .len = 1,
+            .expected_rc = 1,
+            .expected_form = is_dec ? PNO_FORM_DEC_R16 : PNO_FORM_INC_R16,
+            .expected_cc = PNO_CC_NONE, .opd_count = 1,
+            .opd = { OPD_REG(reg) },
+        };
+        /* 16-bit with 0x66 -> 32-bit form */
+        cases[n++] = (pno_test_case_t){
+            .name = is_dec ? "16 66 dec r32" : "16 66 inc r32",
+            .mode = PNO_DEC_MODE_16, .bytes = { 0x66, op }, .len = 2,
+            .expected_rc = 2,
+            .expected_form = is_dec ? PNO_FORM_DEC_R32 : PNO_FORM_INC_R32,
+            .expected_cc = PNO_CC_NONE, .opd_count = 1,
+            .opd = { OPD_REG(reg) },
+        };
+        /* 32-bit default -> 32-bit form */
+        cases[n++] = (pno_test_case_t){
+            .name = is_dec ? "32 dec r32" : "32 inc r32",
+            .mode = PNO_DEC_MODE_32, .bytes = { op }, .len = 1,
+            .expected_rc = 1,
+            .expected_form = is_dec ? PNO_FORM_DEC_R32 : PNO_FORM_INC_R32,
+            .expected_cc = PNO_CC_NONE, .opd_count = 1,
+            .opd = { OPD_REG(reg) },
+        };
+        /* 32-bit with 0x66 -> 16-bit form */
+        cases[n++] = (pno_test_case_t){
+            .name = is_dec ? "32 66 dec r16" : "32 66 inc r16",
+            .mode = PNO_DEC_MODE_32, .bytes = { 0x66, op }, .len = 2,
+            .expected_rc = 2,
+            .expected_form = is_dec ? PNO_FORM_DEC_R16 : PNO_FORM_INC_R16,
+            .expected_cc = PNO_CC_NONE, .opd_count = 1,
+            .opd = { OPD_REG(reg) },
+        };
+    }
+
+    /* LOCK is invalid on register-only INC/DEC. */
+    cases[n++] = (pno_test_case_t){
+        .name = "32 lock inc eax invalid", .mode = PNO_DEC_MODE_32,
+        .bytes = { 0xf0, 0x40 }, .len = 2, .expected_rc = PNO_DEC_INVALID,
+    };
+    cases[n++] = (pno_test_case_t){
+        .name = "16 lock dec ax invalid", .mode = PNO_DEC_MODE_16,
+        .bytes = { 0xf0, 0x48 }, .len = 2, .expected_rc = PNO_DEC_INVALID,
+    };
+
+    /* 64-bit mode still consumes 0x40-0x4F as REX prefixes. */
+    cases[n++] = (pno_test_case_t){
+        .name = "64 bare 0x40 rex truncated", .mode = PNO_DEC_MODE_64,
+        .bytes = { 0x40 }, .len = 1, .expected_rc = PNO_DEC_TRUNCATED,
+    };
+    cases[n++] = (pno_test_case_t){
+        .name = "64 bare 0x48 rex truncated", .mode = PNO_DEC_MODE_64,
+        .bytes = { 0x48 }, .len = 1, .expected_rc = PNO_DEC_TRUNCATED,
+    };
+    cases[n++] = (pno_test_case_t){
+        .name = "64 rex.w add rax,rcx", .mode = PNO_DEC_MODE_64,
+        .bytes = { 0x48, 0x01, 0xc8 }, .len = 3,
+        .expected_rc = 3, .expected_form = PNO_FORM_ADD_RM64_R64, .expected_cc = PNO_CC_NONE,
+        .opd_count = 2, .opd = { OPD_REG(PNO_REG_RAX), OPD_REG(PNO_REG_RCX) },
+    };
+    cases[n++] = (pno_test_case_t){
+        .name = "64 rex.b inc r8d via ff/0", .mode = PNO_DEC_MODE_64,
+        .bytes = { 0x41, 0xff, 0xc0 }, .len = 3,
+        .expected_rc = 3, .expected_form = PNO_FORM_INC_RM32, .expected_cc = PNO_CC_NONE,
+        .opd_count = 1, .opd = { OPD_REG(PNO_REG_R8) },
+    };
+
+    return pno_test_run_suite("legacy_inc_dec_reg", cases, n);
+}
+
+static int test_legacy_les_lds(void) {
+    static const pno_test_case_t cases[] = {
+        { .name = "32 les eax,[eax]", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xc4, 0x00 }, .len = 2,
+          .expected_rc = 2, .expected_form = PNO_FORM_LES_R32_M, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_RAX), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 32) } },
+        { .name = "32 66 les ax,[eax]", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x66, 0xc4, 0x00 }, .len = 3,
+          .expected_rc = 3, .expected_form = PNO_FORM_LES_R16_M, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_RAX), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 32) } },
+        { .name = "16 les ax,[bx+si]", .mode = PNO_DEC_MODE_16,
+          .bytes = { 0xc4, 0x00 }, .len = 2,
+          .expected_rc = 2, .expected_form = PNO_FORM_LES_R16_M, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_RAX), OPD_MEM(PNO_REG_RBX, PNO_REG_RSI, 1, 0, 16) } },
+        { .name = "16 66 les eax,[bx+si]", .mode = PNO_DEC_MODE_16,
+          .bytes = { 0x66, 0xc4, 0x00 }, .len = 3,
+          .expected_rc = 3, .expected_form = PNO_FORM_LES_R32_M, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_RAX), OPD_MEM(PNO_REG_RBX, PNO_REG_RSI, 1, 0, 16) } },
+        { .name = "32 lds eax,[eax]", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xc5, 0x00 }, .len = 2,
+          .expected_rc = 2, .expected_form = PNO_FORM_LDS_R32_M, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_RAX), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 32) } },
+        { .name = "32 66 lds ax,[eax+8]", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x66, 0xc5, 0x40, 0x08 }, .len = 4,
+          .expected_rc = 4, .expected_form = PNO_FORM_LDS_R16_M, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_RAX), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 8, 32) } },
+        { .name = "16 lds ax,[bx+si]", .mode = PNO_DEC_MODE_16,
+          .bytes = { 0xc5, 0x00 }, .len = 2,
+          .expected_rc = 2, .expected_form = PNO_FORM_LDS_R16_M, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_RAX), OPD_MEM(PNO_REG_RBX, PNO_REG_RSI, 1, 0, 16) } },
+        { .name = "16 66 lds eax,[bx+si]", .mode = PNO_DEC_MODE_16,
+          .bytes = { 0x66, 0xc5, 0x00 }, .len = 3,
+          .expected_rc = 3, .expected_form = PNO_FORM_LDS_R32_M, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_RAX), OPD_MEM(PNO_REG_RBX, PNO_REG_RSI, 1, 0, 16) } },
+        { .name = "32 fs lds ecx,[edx+4]", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x64, 0xc5, 0x4a, 0x04 }, .len = 4,
+          .expected_rc = 4, .expected_form = PNO_FORM_LDS_R32_M, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_RCX), OPD_MEM_SEG(PNO_REG_RDX, PNO_REG_NONE, 1, 4, 32, PNO_REG_FS) } },
+        /* LOCK is invalid on LES/LDS. */
+        { .name = "32 lock les invalid", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xf0, 0xc4, 0x00 }, .len = 3, .expected_rc = PNO_DEC_INVALID },
+        { .name = "32 lock lds invalid", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xf0, 0xc5, 0x00 }, .len = 3, .expected_rc = PNO_DEC_INVALID },
+        { .name = "16 lock les invalid", .mode = PNO_DEC_MODE_16,
+          .bytes = { 0xf0, 0xc4, 0x00 }, .len = 3, .expected_rc = PNO_DEC_INVALID },
+        /* Truncation on LES/LDS. */
+        { .name = "32 les truncated disp8", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xc4, 0x40 }, .len = 2, .expected_rc = PNO_DEC_TRUNCATED },
+        { .name = "32 bare 0xc4 truncated", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xc4 }, .len = 1, .expected_rc = PNO_DEC_TRUNCATED },
+        { .name = "32 bare 0xc5 truncated", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xc5 }, .len = 1, .expected_rc = PNO_DEC_TRUNCATED },
+        /* mod == 11 in 16/32-bit mode remains VEX. */
+        { .name = "32 c5 vex vmovdqa ymm0,ymm1", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xc5, 0xfd, 0x6f, 0xc1 }, .len = 4,
+          .expected_rc = 4, .expected_form = PNO_FORM_VEC_VMOVDQA_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM1) } },
+    };
+    return pno_test_run_suite("legacy_les_lds", cases,
+        sizeof(cases) / sizeof(cases[0]));
+}
+
+static int test_evex_32bit_and_bound(void) {
+    static const pno_test_case_t cases[] = {
+        /* Valid 32-bit EVEX instructions (mod == 11 in p0, V' == 1 in p2). */
+        { .name = "32 evex vmovdqa64 ymm0,ymm1", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0xf1, 0xfd, 0x28, 0x6f, 0xc1 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_VEC_VMOVDQA64_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM1) } },
+        /* High register bits B=0 (0xd1), R'=0 (0xe1), both=0 (0xc1) must be ignored in 32-bit mode. */
+        { .name = "32 evex B=0 stays xmm0..7", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0xd1, 0xfd, 0x28, 0x6f, 0xc1 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_VEC_VMOVDQA64_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM1) } },
+        { .name = "32 evex R'=0 stays xmm0..7", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0xe1, 0xfd, 0x28, 0x6f, 0xc1 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_VEC_VMOVDQA64_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM1) } },
+        { .name = "32 evex B=0 R'=0 stays xmm0..7", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0xc1, 0xfd, 0x28, 0x6f, 0xc1 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_VEC_VMOVDQA64_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM1) } },
+        /* 32-bit EVEX 3-operand with vvvv bit 3 set (p1=0xbd -> vvvv=8) must mask to xmm0. */
+        { .name = "32 evex vpxorq zmm0,zmm0,zmm1 (vvvv masked)", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0xf1, 0xbd, 0x48, 0xef, 0xc1 }, .len = 6,
+          .expected_rc = 6, .expected_form = PNO_FORM_VEC_VPXORQ_RV_VV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 3, .opd = { OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM0), OPD_REG(PNO_REG_XMM1) } },
+        /* 32-bit EVEX memory + compressed disp8 (512-bit: 1 * 64 = 0x40). */
+        { .name = "32 evex compressed disp8", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0xf1, 0x7e, 0x48, 0x6f, 0x40, 0x01 }, .len = 7,
+          .expected_rc = 7, .expected_form = PNO_FORM_VEC_VMOVDQU32_RV_MV, .expected_cc = PNO_CC_NONE,
+          .opd_count = 2, .opd = { OPD_REG(PNO_REG_XMM0), OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0x40, 32) } },
+        /* 32-bit EVEX V'=0 in p2 (bit 3 == 0) is #UD / INVALID. */
+        { .name = "32 evex V'=0 invalid", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0xf1, 0xfd, 0x20, 0x6f, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "32 evex broadcast V'=0 invalid", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0xf3, 0x7d, 0x50, 0x1f, 0x40, 0x01, 0x01 }, .len = 8, .expected_rc = PNO_DEC_INVALID },
+        /* Reserved bits and forbidden legacy prefixes before 32-bit EVEX. */
+        { .name = "32 evex p0 reserved bits invalid", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0xf5, 0xfd, 0x28, 0x6f, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "32 evex p1 bit2=0 invalid", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0xf1, 0xf9, 0x28, 0x6f, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_INVALID },
+        { .name = "32 evex 66 prefix invalid", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x66, 0x62, 0xf1, 0xfd, 0x28, 0x6f, 0xc1 }, .len = 7, .expected_rc = PNO_DEC_INVALID },
+        { .name = "32 evex lock prefix invalid", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0xf0, 0x62, 0xf1, 0xfd, 0x28, 0x6f, 0xc1 }, .len = 7, .expected_rc = PNO_DEC_INVALID },
+        /* 32-bit BOUND (mod != 11) stays UNSUPPORTED, never mis-decoded as EVEX or TRUNCATED. */
+        { .name = "32 bound [eax] unsupported", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0x00 }, .len = 2, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "32 bound [ebp+8] unsupported", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0x45, 0x08 }, .len = 3, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "32 bound mod=10 unsupported", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0x80, 0x01, 0x02, 0x03, 0x04 }, .len = 6, .expected_rc = PNO_DEC_UNSUPPORTED },
+        /* Truncation boundaries for 32-bit 0x62. */
+        { .name = "32 bare 0x62 truncated", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62 }, .len = 1, .expected_rc = PNO_DEC_TRUNCATED },
+        { .name = "32 evex truncated after p0", .mode = PNO_DEC_MODE_32,
+          .bytes = { 0x62, 0xf1 }, .len = 2, .expected_rc = PNO_DEC_TRUNCATED },
+        /* 16-bit mode always rejects 0x62 (both EVEX-like and BOUND). */
+        { .name = "16 evex rejected", .mode = PNO_DEC_MODE_16,
+          .bytes = { 0x62, 0xf1, 0xfd, 0x28, 0x6f, 0xc1 }, .len = 6, .expected_rc = PNO_DEC_UNSUPPORTED },
+        { .name = "16 bound rejected", .mode = PNO_DEC_MODE_16,
+          .bytes = { 0x62, 0x00 }, .len = 2, .expected_rc = PNO_DEC_UNSUPPORTED },
+    };
+
+    int failures = pno_test_run_suite("evex_32bit_and_bound", cases,
+        sizeof(cases) / sizeof(cases[0]));
+    if (failures)
+        return failures;
+
+    /* Verify EVEX metadata (mask, zero, vec_width, register bounds 0..7) in 32-bit mode. */
+    pno_dec_t dec;
+    pno_ins_t ins;
+    {
+        static const uint8_t masked32[] = { 0x62, 0xe1, 0x7f, 0xaa, 0x6f, 0x16 };
+        if (!pno_dec_init(&dec, masked32, sizeof(masked32), 0, PNO_DEC_MODE_32)
+            || pno_dec_decode(&dec, &ins) != 6
+            || ins.vec_width != 256 || ins.mask != 2 || ins.zero != 1
+            || pno_ins_opd_reg(&ins, 0) != PNO_REG_XMM2
+            || pno_ins_mem_base(&ins) != PNO_REG_RSI) {
+            fprintf(stderr, "[evex_32bit_and_bound] FAIL: 32-bit EVEX mask/reg bounds\n");
+            return 1;
+        }
+    }
+    {
+        static const uint8_t bcast32[] = { 0x62, 0xf3, 0x7d, 0x58, 0x1f, 0x40, 0x01, 0x01 };
+        if (!pno_dec_init(&dec, bcast32, sizeof(bcast32), 0, PNO_DEC_MODE_32)
+            || pno_dec_decode(&dec, &ins) != 8
+            || ins.vec_width != 512 || ins.evex_b != 1
+            || !pno_ins_mem_broadcast(&ins)
+            || pno_ins_mem_element_width(&ins) != 32
+            || pno_ins_opd_reg(&ins, 0) != PNO_REG_K0
+            || pno_ins_opd_reg(&ins, 1) != PNO_REG_XMM0) {
+            fprintf(stderr, "[evex_32bit_and_bound] FAIL: 32-bit EVEX broadcast\n");
+            return 1;
+        }
+    }
+    /* Sweep all combinations of P0 high bits (B/R'), P1 vvvv[3], and ModRM reg/rm
+     * in 32-bit mode and confirm no decoded vector register ever escapes XMM0..XMM7. */
+    unsigned sweep = 0;
+    for (unsigned b_bit = 0; b_bit < 2; b_bit++) {
+        for (unsigned rp_bit = 0; rp_bit < 2; rp_bit++) {
+            uint8_t p0 = (uint8_t)(0xc1u | (b_bit << 5) | (rp_bit << 4));
+            for (unsigned v3 = 0; v3 < 2; v3++) {
+                uint8_t p1 = (uint8_t)(0xbdu | (v3 << 6));
+                for (unsigned reg = 0; reg < 8; reg++) {
+                    for (unsigned rm = 0; rm < 8; rm++) {
+                        uint8_t modrm = (uint8_t)(0xc0u | (reg << 3) | rm);
+                        uint8_t buf[6] = { 0x62, p0, p1, 0x48, 0xef, modrm };
+                        if (!pno_dec_init(&dec, buf, sizeof(buf), 0, PNO_DEC_MODE_32)
+                            || pno_dec_decode(&dec, &ins) != 6) {
+                            fprintf(stderr, "[evex_32bit_and_bound] FAIL: sweep decode\n");
+                            return 1;
+                        }
+                        for (unsigned k = 0; k < 3; k++) {
+                            pno_reg_t r = pno_ins_opd_reg(&ins, k);
+                            if (r < PNO_REG_XMM0 || r > PNO_REG_XMM7) {
+                                fprintf(stderr, "[evex_32bit_and_bound] FAIL: reg %u out of 0..7\n",
+                                        (unsigned)r);
+                                return 1;
+                            }
+                        }
+                        sweep++;
+                    }
+                }
+            }
+        }
+    }
+    printf("  [PASS] %-28s (%u register-bound sweeps)\n", "evex_32bit_sweep", sweep);
+    return 0;
+}
+
 int main(void) {
     int failures = 0;
 
@@ -1841,6 +2152,10 @@ int main(void) {
     failures += test_fused_vector_width_sequence();
     failures += test_x87_operand_order();
     failures += test_movq_register_class();
+    failures += test_onebyte_truncation_vs_unsupported();
+    failures += test_legacy_inc_dec_reg();
+    failures += test_legacy_les_lds();
+    failures += test_evex_32bit_and_bound();
     failures += pno_test_verify_all_forms();
     failures += test_truncation_rollback();
     failures += test_fused_truncation_rollback();
