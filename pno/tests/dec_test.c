@@ -1626,6 +1626,151 @@ static int test_fused_vector_width_sequence(void) {
     return 0;
 }
 
+static int test_probe_fast_paths_parity(void) {
+    static const struct {
+        const char *name;
+        pno_dec_mode_t mode;
+        uint64_t ip;
+        uint8_t bytes[18];
+        uint8_t len;
+    } cases[] = {
+        /* 64-bit VEX (C5 / C4 / BMI fallback) */
+        { "vex64 c5 vmovdqa mem", PNO_DEC_MODE_64, 0x1000,
+          { 0xc5, 0xfd, 0x6f, 0x07 }, 4 },
+        { "vex64 c5 vpxor reg", PNO_DEC_MODE_64, 0x1000,
+          { 0xc5, 0xf5, 0xef, 0xc2 }, 4 },
+        { "vex64 c5 vmovdqu rip", PNO_DEC_MODE_64, 0x1000,
+          { 0xc5, 0xfe, 0x6f, 0x05, 0x20, 0x00, 0x00, 0x00 }, 8 },
+        { "vex64 c4 0f38 vpbroadcastb", PNO_DEC_MODE_64, 0x1000,
+          { 0xc4, 0xe2, 0x7d, 0x78, 0x06 }, 5 },
+        { "vex64 c4 0f3a vroundss sib+disp8+imm8", PNO_DEC_MODE_64, 0x1000,
+          { 0xc4, 0xe3, 0x79, 0x0a, 0x5c, 0x24, 0x08, 0x0b }, 8 },
+        { "vex64 c4 0f3a vroundss sib+disp32+imm8", PNO_DEC_MODE_64, 0x1000,
+          { 0xc4, 0xe3, 0x79, 0x0a, 0x9c, 0x88, 0x78, 0x56, 0x34, 0x12, 0x0b }, 11 },
+        { "vex64 bmi fallback andn", PNO_DEC_MODE_64, 0x1000,
+          { 0xc4, 0xe2, 0x70, 0xf2, 0xc2 }, 5 },
+        /* 64-bit EVEX */
+        { "evex64 vmovdqa64 reg", PNO_DEC_MODE_64, 0x2000,
+          { 0x62, 0xf1, 0xfd, 0x28, 0x6f, 0xc1 }, 6 },
+        { "evex64 vmovdqa64 rip", PNO_DEC_MODE_64, 0x2000,
+          { 0x62, 0xf1, 0xfd, 0x48, 0x6f, 0x05, 0x00, 0x01, 0x00, 0x00 }, 10 },
+        { "evex64 vpternlogd mask+zero", PNO_DEC_MODE_64, 0x2000,
+          { 0x62, 0xf3, 0x65, 0xaa, 0x25, 0xe2, 0xfe }, 7 },
+        { "evex64 vpternlogd sib+disp8", PNO_DEC_MODE_64, 0x2000,
+          { 0x62, 0xf3, 0x65, 0x48, 0x25, 0x54, 0x24, 0x80, 0xfe }, 9 },
+        { "evex64 vpternlogd sib+disp32", PNO_DEC_MODE_64, 0x2000,
+          { 0x62, 0xf3, 0x65, 0x28, 0x25, 0x14, 0x8d, 0x78, 0x56, 0x34, 0x12, 0xfe }, 12 },
+        { "evex64 vpcmpb mask+mem+imm8", PNO_DEC_MODE_64, 0x2000,
+          { 0x62, 0xf3, 0x6d, 0x22, 0x3f, 0x0f, 0x04 }, 7 },
+        { "evex64 invalid zeroing k0", PNO_DEC_MODE_64, 0x2000,
+          { 0x62, 0xf1, 0x7e, 0xc8, 0x6f, 0xc0 }, 6 },
+        /* 64-bit F2 0F */
+        { "f2_0f64 movsd reg", PNO_DEC_MODE_64, 0x3000,
+          { 0xf2, 0x0f, 0x10, 0xc1 }, 4 },
+        { "f2_0f64 movsd mem", PNO_DEC_MODE_64, 0x3000,
+          { 0xf2, 0x0f, 0x11, 0x47, 0x08 }, 5 },
+        { "f2_0f64 addsd reg", PNO_DEC_MODE_64, 0x3000,
+          { 0xf2, 0x0f, 0x58, 0xc2 }, 4 },
+        { "f2_0f64 mulsd sib+disp8", PNO_DEC_MODE_64, 0x3000,
+          { 0xf2, 0x0f, 0x59, 0x4c, 0x24, 0x10 }, 6 },
+        { "f2_0f64 subsd rex+mem", PNO_DEC_MODE_64, 0x3000,
+          { 0xf2, 0x44, 0x0f, 0x5c, 0x45, 0x00 }, 6 },
+        { "f2_0f64 divsd rip", PNO_DEC_MODE_64, 0x3000,
+          { 0xf2, 0x0f, 0x5e, 0x05, 0x10, 0x00, 0x00, 0x00 }, 8 },
+        { "f2_0f64 cvtsi2sd rex.w", PNO_DEC_MODE_64, 0x3000,
+          { 0xf2, 0x48, 0x0f, 0x2a, 0xc0 }, 5 },
+        { "f2_0f64 decline non-0f", PNO_DEC_MODE_64, 0x3000,
+          { 0xf2, 0x90 }, 2 },
+        /* 64-bit F3 0F */
+        { "f3_0f64 movss reg", PNO_DEC_MODE_64, 0x4000,
+          { 0xf3, 0x0f, 0x10, 0xc1 }, 4 },
+        { "f3_0f64 movss load sib+disp8", PNO_DEC_MODE_64, 0x4000,
+          { 0xf3, 0x0f, 0x10, 0x4c, 0x24, 0x08 }, 6 },
+        { "f3_0f64 movss store rip", PNO_DEC_MODE_64, 0x4000,
+          { 0xf3, 0x0f, 0x11, 0x05, 0x10, 0x00, 0x00, 0x00 }, 8 },
+        { "f3_0f64 addss reg", PNO_DEC_MODE_64, 0x4000,
+          { 0xf3, 0x0f, 0x58, 0xc2 }, 4 },
+        { "f3_0f64 mulss rex+mem", PNO_DEC_MODE_64, 0x4000,
+          { 0xf3, 0x44, 0x0f, 0x59, 0x45, 0x00 }, 6 },
+        { "f3_0f64 cvtsi2ss rex.w", PNO_DEC_MODE_64, 0x4000,
+          { 0xf3, 0x48, 0x0f, 0x2a, 0xc0 }, 5 },
+        { "f3_0f64 movq mem", PNO_DEC_MODE_64, 0x4000,
+          { 0xf3, 0x0f, 0x7e, 0x44, 0x24, 0x08 }, 6 },
+        { "f3_0f64 movdqu mem", PNO_DEC_MODE_64, 0x4000,
+          { 0xf3, 0x0f, 0x6f, 0x07 }, 4 },
+        { "f3_0f64 endbr64", PNO_DEC_MODE_64, 0x4000,
+          { 0xf3, 0x0f, 0x1e, 0xfa }, 4 },
+        /* 16-bit ModRM addressing */
+        { "mode16 mod0 [bx+si]", PNO_DEC_MODE_16, 0x100,
+          { 0x8b, 0x00 }, 2 },
+        { "mode16 mod0 rm6 [disp16]", PNO_DEC_MODE_16, 0x100,
+          { 0x8b, 0x06, 0x34, 0x12 }, 4 },
+        { "mode16 mod1 [bp+di+disp8]", PNO_DEC_MODE_16, 0x100,
+          { 0x8b, 0x43, 0x7f }, 3 },
+        { "mode16 mod2 [bp+disp16]", PNO_DEC_MODE_16, 0x100,
+          { 0x8b, 0x86, 0x78, 0x56 }, 4 },
+        { "mode16 mod2 [bx+disp16] grp1", PNO_DEC_MODE_16, 0x100,
+          { 0x83, 0x87, 0x10, 0x00, 0x05 }, 5 },
+        { "mode16 mod3 reg", PNO_DEC_MODE_16, 0x100,
+          { 0x89, 0xc3 }, 2 },
+        /* 32-bit scalar code */
+        { "mode32 mov [ebp+8]", PNO_DEC_MODE_32, 0x8048000,
+          { 0x8b, 0x45, 0x08 }, 3 },
+        { "mode32 add sib+disp32", PNO_DEC_MODE_32, 0x8048000,
+          { 0x03, 0x84, 0x8c, 0x78, 0x56, 0x34, 0x12 }, 7 },
+        { "mode32 cmp [disp32]", PNO_DEC_MODE_32, 0x8048000,
+          { 0x39, 0x05, 0x78, 0x56, 0x34, 0x12 }, 6 },
+        { "mode32 lea sib+disp32", PNO_DEC_MODE_32, 0x8048000,
+          { 0x8d, 0x04, 0x85, 0x00, 0x00, 0x00, 0x00 }, 7 },
+        { "mode32 sub esp, 16", PNO_DEC_MODE_32, 0x8048000,
+          { 0x83, 0xec, 0x10 }, 3 },
+        /* 15-byte limit cases (exact 15 bytes vs TOO_LONG vs TRUNCATED) */
+        { "limit64 12x66 nop_rm16 sib+disp8 (too long)", PNO_DEC_MODE_64, 0x5000,
+          { 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+            0x66, 0x66, 0x66, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00 }, 17 },
+        { "limit64 11x66 movdqu sib+disp8 (15 ok)", PNO_DEC_MODE_64, 0x5000,
+          { 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+            0x66, 0x66, 0x0f, 0x6f, 0x44, 0x24, 0x08 }, 15 },
+        { "limit16 12x66 mov [disp16] (too long)", PNO_DEC_MODE_16, 0x200,
+          { 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+            0x66, 0x66, 0x66, 0x66, 0x8b, 0x06, 0x34, 0x12 }, 16 },
+        { "limit32 10x66 mov sib+disp32 (too long)", PNO_DEC_MODE_32, 0x8048000,
+          { 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+            0x66, 0x66, 0x8b, 0x84, 0x24, 0x78, 0x56, 0x34, 0x12 }, 17 },
+    };
+
+    size_t checks = 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        for (size_t n = 0; n <= cases[i].len; n++) {
+            pno_dec_t d1, d2;
+            pno_ins_t ins;
+            pno_view_t view, view_before;
+            memset(&ins, 0xA5, sizeof(ins));
+            memset(&view, 0xA5, sizeof(view));
+            view_before = view;
+            if (!pno_dec_init(&d1, cases[i].bytes, n, cases[i].ip, cases[i].mode)
+                || !pno_dec_init(&d2, cases[i].bytes, n, cases[i].ip, cases[i].mode))
+                return 1;
+            int r1 = pno_dec_decode(&d1, &ins);
+            int r2 = pno_dec_probe(&d2, &view);
+            if (r1 != r2 || d1.p != d2.p || d1.ip != d2.ip
+                || (r1 <= 0 && memcmp(&view, &view_before, sizeof(view)) != 0)
+                || (r1 > 0 && (view.ip != ins.ip || view.len != ins.len
+                    || view.cc != ins.cc || view.lock != ins.lock
+                    || view.code_size != ins.code_size || view.form != ins.form
+                    || view.mask != ins.mask || view.zero != ins.zero
+                    || view.vec_width != ins.vec_width || view.evex_b != ins.evex_b))) {
+                fprintf(stderr, "[probe_fast_paths_parity] FAIL: %s (len=%zu): "
+                        "decode=%d probe=%d\n", cases[i].name, n, r1, r2);
+                return 1;
+            }
+            checks++;
+        }
+    }
+    printf("  [PASS] %-28s (%zu prefix/parity checks)\n", "probe_fast_paths_parity", checks);
+    return 0;
+}
+
 static int test_ins_flat_layout_and_accessors(void) {
     static const uint8_t addr_widths[] = { 16, 32, 64 };
     static const uint8_t scales[] = { 1, 2, 4, 8 };
@@ -2687,6 +2832,7 @@ int main(void) {
     failures += test_invalid_mode();
     failures += test_x87_selector_limit();
     failures += test_decoder_regressions();
+    failures += test_probe_fast_paths_parity();
     failures += test_ins_flat_layout_and_accessors();
     failures += test_mtx_truncated_mem_operands();
     failures += test_random_boundary_fuzz();

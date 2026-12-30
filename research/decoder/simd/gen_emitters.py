@@ -525,6 +525,81 @@ def render_emitter_body(op, sc, is_vsib, gather_no_alias, vsib_half,
     return ''.join(lines)
 
 
+def render_probe_body(op, sc, is_vsib, gather_no_alias):
+    """Render the canonical probe-only C body for one emitter cluster.
+
+    Preserves every validation check and fallible input byte read in exact
+    parse_order while skipping operand writes, register decoding, IP-relative
+    fixups, and EVEX displacement scaling.
+    """
+    lines = [
+        '    uint32_t tag = (uint32_t)(info >> 16);\n',
+        '    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);\n',
+        '    int rc;\n',
+        '    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;\n',
+    ]
+    if op == 'PEXTRW':
+        lines.append('    if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;\n')
+    if op == 'MOVHLPS':
+        lines.append('    if (pno_mod(modrm) != 3) return PNO_DEC_UNSUPPORTED;\n')
+    if op == 'MOVHPS_RV_ME':
+        lines.append('    if (pfx->lock) return PNO_DEC_INVALID;\n')
+        lines.append('    if (pno_mod(modrm) == 3) return PNO_DEC_UNSUPPORTED;\n')
+    parse_order = sorted(range(4), key=lambda i: sc[i][0] == 'PNO_SRC_IS4')
+    for i in parse_order:
+        src, cls = sc[i]
+        if src in ('PNO_SRC_NONE', 'PNO_SRC_REG', 'PNO_SRC_VVVV', 'PNO_SRC_OPC'):
+            continue
+        if src in ('PNO_SRC_IS4', 'PNO_SRC_IMM'):
+            lines.append(f'    uint8_t imm_{i};\n')
+            lines.append(f'    rc = pno_tx_read_u8(tx, &imm_{i});\n')
+            lines.append('    if (rc) return rc;\n')
+            continue
+        if src == 'PNO_SRC_DISCARD':
+            if op == 'F2XM1':
+                continue
+            lines.append('    if (pno_mod(modrm) != 3) {\n'
+                         '        rc = pno_vec_probe_skip_mem(tx, pno_mod(modrm), pno_rm(modrm),\n'
+                         '                                    pno_address_width(mode, pfx));\n'
+                         '        if (rc) return rc;\n'
+                         '    }\n')
+            continue
+        assert src == 'PNO_SRC_RM', f'unhandled src {src}'
+        if is_vsib and cls == 'PNO_RC_MEM':
+            lines.append('    uint8_t addr_width = pno_address_width(mode, pfx);\n')
+            if gather_no_alias:
+                has_vvvv = any(ss == 'PNO_SRC_VVVV' for ss, _ in sc)
+                lines.append('    uint8_t vidx_ = 0;\n')
+                lines.append('    rc = pno_vec_probe_skip_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, &vidx_);\n')
+                lines.append('    if (rc) return rc;\n')
+                lines.append('    unsigned g_dest_ = pno_reg(modrm) + pno_reg_ext(pfx);\n')
+                if has_vvvv:
+                    lines.append('    unsigned g_mask_ = pno_vvvv(pfx, mode);\n')
+                    lines.append('    if (g_dest_ == vidx_ || g_dest_ == g_mask_ || g_mask_ == vidx_) return PNO_DEC_INVALID;\n')
+                else:
+                    lines.append('    if (g_dest_ == vidx_) return PNO_DEC_INVALID;\n')
+            else:
+                lines.append('    rc = pno_vec_probe_skip_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, NULL);\n')
+                lines.append('    if (rc) return rc;\n')
+            continue
+        if cls == 'PNO_RC_X87':
+            lines.append('    if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;\n')
+        elif cls == 'PNO_RC_MEM':
+            lines.append('    if (pno_mod(modrm) == 3) return PNO_DEC_INVALID;\n'
+                         '    rc = pno_vec_probe_skip_mem(tx, pno_mod(modrm), pno_rm(modrm),\n'
+                         '                                pno_address_width(mode, pfx));\n'
+                         '    if (rc) return rc;\n')
+        else:
+            assert cls in ('PNO_RC_GPR', 'PNO_RC_VEC', 'PNO_RC_MMX', 'PNO_RC_MASK'), cls
+            lines.append('    if (pno_mod(modrm) != 3) {\n'
+                         '        rc = pno_vec_probe_skip_mem(tx, pno_mod(modrm), pno_rm(modrm),\n'
+                         '                                    pno_address_width(mode, pfx));\n'
+                         '        if (rc) return rc;\n'
+                         '    }\n')
+    lines.append('    return (int)(tx->cur - tx->start);\n')
+    return ''.join(lines)
+
+
 def main():
     bake_keyid()
     forms = load_forms()
@@ -555,14 +630,17 @@ def main():
         body = render_emitter_body(
             op, sc, is_vsib, gather_no_alias, vsib_half,
             memory_helper, split_imm_shape)
+        probe_body = render_probe_body(op, sc, is_vsib, gather_no_alias)
         dedup_key = (body, short64, split_imm_shape)
         if dedup_key in emitters:
             entry = emitters[dedup_key]
+            assert entry['probe_body'] == probe_body
             entry['names'].extend(names)
             entry['extension'] = entry['extension'] and extension
         else:
             emitters[dedup_key] = {
                 'body': body,
+                'probe_body': probe_body,
                 'names': list(names),
                 'short64': short64,
                 'split_imm_shape': split_imm_shape,
@@ -570,6 +648,13 @@ def main():
             }
 
     assert len(emitters) <= 254, f'too many emitters: {len(emitters)}'
+
+    probe_emitters = OrderedDict()
+    for entry in emitters.values():
+        pbody = entry['probe_body']
+        if pbody not in probe_emitters:
+            probe_emitters[pbody] = len(probe_emitters) + 1
+        entry['probe_id'] = probe_emitters[pbody]
 
     with open(OUT + 'src/vec_emitters.def', 'w') as f:
         f.write('/* Straight-line SIMD operand emitters. Generated by\n'
@@ -656,7 +741,31 @@ def main():
         f.write('    pno_x87_m80,\n')
         f.write('};\n')
         f.write('_Static_assert(sizeof(pno_vec_emit_fn) / sizeof(pno_vec_emit_fn[0])\n'
-                '               == PNO_VEC_EMIT_X87_M80, "m80 emitter index must be last");\n')
+                '               == PNO_VEC_EMIT_X87_M80, "m80 emitter index must be last");\n\n')
+        f.write('/* Deduplicated probe-only SIMD emitters: skip operand writes,\n'
+                ' * register decoding, IP fixups, and EVEX displacement scaling. */\n')
+        for pbody, pid in probe_emitters.items():
+            f.write(f'static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p{pid}(\n'
+                    '    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {\n')
+            f.write(pbody)
+            f.write('}\n\n')
+        f.write('static __attribute__((section(".pno_probe_vec"))) int pno_x87_m80_probe(\n'
+                '    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {\n'
+                '    pno_dec_mode_t mode = (pno_dec_mode_t)((info >> 16) & 255u);\n'
+                '    int rc = pno_probe_skip_mem(tx, pno_mod(modrm), pno_rm(modrm),\n'
+                '                                pno_address_width(mode, pfx));\n'
+                '    if (rc) return rc;\n'
+                '    return (int)(tx->cur - tx->start);\n'
+                '}\n\n')
+        f.write('typedef int (*pno_vec_probe_fn_t)(\n'
+                '    pno_dec_tx_t *, const pno_pfx_t *, uint8_t, uint64_t);\n')
+        f.write('static const pno_vec_probe_fn_t pno_vec_probe_fn[] = {\n')
+        for entry in emitters.values():
+            f.write(f'    pno_vec_probe_p{entry["probe_id"]},\n')
+        f.write('    pno_x87_m80_probe,\n')
+        f.write('};\n')
+        f.write('_Static_assert(sizeof(pno_vec_probe_fn) / sizeof(pno_vec_probe_fn[0])\n'
+                '               == PNO_VEC_EMIT_X87_M80, "m80 probe emitter index must be last");\n')
         f.write('#endif /* PNO_VEC_EXT_IMPL */\n')
 
     form_flags = {}

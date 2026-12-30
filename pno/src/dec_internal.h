@@ -491,9 +491,14 @@ void pno_finish_ins(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_cc_t cc,
 int pno_vec_try_legacy_0f(pno_dec_tx_t *tx, pno_dec_mode_t mode,
                           const pno_pfx_t *pfx, uint8_t opcode2,
                           uint64_t start_ip, pno_ins_t *out);
+int pno_vec_try_legacy_0f_probe(pno_dec_tx_t *tx, pno_dec_mode_t mode,
+                                const pno_pfx_t *pfx, uint8_t opcode2,
+                                uint64_t start_ip, pno_view_t *out);
 /* Only the existing bare C4/C5/62 full64 fallback calls this entry. */
 int pno_vec_decode_bare64(pno_dec_tx_t *tx, uint64_t start_ip,
                           pno_dec_mode_t mode, pno_ins_t *out);
+int pno_vec_probe_bare64(pno_dec_tx_t *tx, uint64_t start_ip,
+                         pno_dec_mode_t mode, pno_view_t *out);
 int pno_vec_prefix_path(pno_dec_tx_t *tx, pno_dec_mode_t mode,
                         const pno_pfx_t *pfx, uint8_t opcode,
                         uint64_t start_ip, pno_ins_t *out);
@@ -505,6 +510,9 @@ int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_
 int pno_decode_vec(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
                    unsigned fam, unsigned map, unsigned pp, unsigned w,
                    uint8_t opcode, uint64_t start_ip, pno_ins_t *out);
+int pno_probe_vec(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
+                  unsigned fam, unsigned map, unsigned pp, unsigned w,
+                  uint8_t opcode, uint64_t start_ip, pno_view_t *out);
 
 extern const uint8_t pno_vec_keyid[PNO_VEC_KEY_PACKED];
 /* Low 16 bits: form; high 16 bits: emitter+flags, or group+1 if form=0. */
@@ -604,10 +612,12 @@ static inline pno_form_t pno_group3_form(uint8_t digit, uint8_t width) {
 int pno_decode_general(pno_dec_tx_t *tx, uint64_t start_ip,
                        pno_dec_mode_t mode, pno_ins_t *out);
 int pno_decode_f2_sd64(pno_dec_tx_t *tx, uint64_t ip, pno_ins_t *out);
+int pno_probe_f2_sd64(pno_dec_tx_t *tx, uint64_t ip, pno_view_t *out);
 int pno_decode_f3_0f64(pno_dec_tx_t *tx, uint64_t ip, pno_ins_t *out,
                        uint8_t rex, uint8_t opcode);
+int pno_probe_f3_0f64(pno_dec_tx_t *tx, uint64_t ip, pno_view_t *out,
+                      uint8_t rex, uint8_t opcode);
 int pno_decode_legacy(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out);
-int pno_probe_legacy(pno_dec_t *PNO_RESTRICT d, pno_view_t *PNO_RESTRICT out);
 
 /* Operand count for a form, without the pno_form_info() bounds check. */
 static inline unsigned pno_nops_of(pno_form_t form) {

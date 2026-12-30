@@ -108,28 +108,6 @@ static inline int pno_modrm_mem_tail(
     return pno_tx_tail_err(tx, tail_len, mod, rm, addr_width);
 }
 
-static inline int pno_probe_skip_mem(pno_dec_tx_t *tx, uint8_t mod, uint8_t rm) {
-    const uint8_t *cur = tx->cur;
-    const uint8_t *end = tx->end;
-    int disp32 = 0;
-    if (rm == 4) {
-        if (cur >= end) return PNO_DEC_TRUNCATED;
-        uint8_t sib = *cur++;
-        if ((sib & 7) == 5 && mod == 0) disp32 = 1;
-    } else if (rm == 5 && mod == 0) {
-        disp32 = 1;
-    }
-    if (mod == 1) {
-        if (cur >= end) return PNO_DEC_TRUNCATED;
-        cur++;
-    } else if (mod == 2 || disp32) {
-        if (end - cur < 4) return PNO_DEC_TRUNCATED;
-        cur += 4;
-    }
-    tx->cur = cur;
-    return 0;
-}
-
 /* Addressing wrappers for dec_vec.c; keep implementations with scalar decode. */
 pno_reg_t pno_aux_gpr(uint8_t rex_bit, uint8_t n) { return pno_gpr(rex_bit, n); }
 int pno_aux_modrm_mem(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
@@ -490,7 +468,7 @@ static inline __attribute__((always_inline)) int pno_parse_f3(
                     return PNO_SIMPLE_SSE2;
                 } else {
                     if (is_probe) {
-                        int rc = pno_probe_skip_mem(tx, mod2, rm2);
+                        int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
                         if (rc)
                             return rc;
                     } else {
@@ -510,11 +488,11 @@ static inline __attribute__((always_inline)) int pno_parse_f3(
                     return PNO_SIMPLE_SSE2;
                 }
             }
-            if (!is_probe) {
-                tx->cur = sp + 2;
-                int rc = pno_decode_f3_0f64(tx, start_ip, out, s_rex, op2);
-                return rc > 0 ? PNO_SIMPLE_COMMITTED + rc : rc;
-            }
+            tx->cur = sp + 2;
+            int rc = is_probe
+                ? pno_probe_f3_0f64(tx, start_ip, (pno_view_t *)dst_ptr, s_rex, op2)
+                : pno_decode_f3_0f64(tx, start_ip, out, s_rex, op2);
+            return rc > 0 ? PNO_SIMPLE_COMMITTED + rc : rc;
         }
     }
     return 0;
@@ -593,7 +571,7 @@ static inline __attribute__((always_inline)) int pno_parse_opsize(
                 return PNO_SIMPLE_1;
             } else {
                 if (is_probe) {
-                    int rc = pno_probe_skip_mem(tx, mod2, rm2);
+                    int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
                     if (rc)
                         return rc;
                 } else {
@@ -700,7 +678,7 @@ static inline __attribute__((always_inline)) int pno_parse_opsize(
                     return PNO_SIMPLE_SSE2;
                 } else {
                     if (is_probe) {
-                        int rc = pno_probe_skip_mem(tx, mod2, rm2);
+                        int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
                         if (rc)
                             return rc;
                     } else {
@@ -764,7 +742,7 @@ static inline __attribute__((always_inline)) int pno_parse_0f_nop(
                 return PNO_SIMPLE_1;
             } else {
                 if (is_probe) {
-                    int rc = pno_probe_skip_mem(tx, mod2, rm2);
+                    int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
                     if (rc)
                         return rc;
                 } else {
@@ -813,7 +791,7 @@ static inline __attribute__((always_inline)) int pno_parse_0f_rm_reg(
             return PNO_SIMPLE_2;
         } else {
             if (is_probe) {
-                int rc = pno_probe_skip_mem(tx, mod2, rm2);
+                int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
                 if (rc)
                     return rc;
             } else {
@@ -868,7 +846,7 @@ static inline __attribute__((always_inline)) int pno_parse_0f_moves(
             return PNO_SIMPLE_SSE2;
         } else {
             if (is_probe) {
-                int rc = pno_probe_skip_mem(tx, mod2, rm2);
+                int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
                 if (rc)
                     return rc;
             } else {
@@ -917,7 +895,7 @@ static inline __attribute__((always_inline)) int pno_parse_0f_setcc(
             return PNO_SIMPLE_1;
         } else {
             if (is_probe) {
-                int rc = pno_probe_skip_mem(tx, mod2, rm2);
+                int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
                 if (rc)
                     return rc;
             } else {
@@ -965,7 +943,7 @@ static inline __attribute__((always_inline)) int pno_parse_0f_extend(
             return PNO_SIMPLE_2;
         } else {
             if (is_probe) {
-                int rc = pno_probe_skip_mem(tx, mod2, rm2);
+                int rc = pno_probe_skip_mem(tx, mod2, rm2, 64);
                 if (rc)
                     return rc;
             } else {
@@ -1071,7 +1049,7 @@ static inline __attribute__((always_inline)) int pno_parse_rm_reg(
         return PNO_SIMPLE_2;
     } else {
         if (is_probe) {
-            int rc = pno_probe_skip_mem(tx, mod, rm);
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
             if (rc)
                 return rc;
         } else {
@@ -1160,7 +1138,7 @@ static inline __attribute__((always_inline)) int pno_parse_group1_simm8(
     } else {
         tx->cur = p + 2;
         if (is_probe) {
-            int rc = pno_probe_skip_mem(tx, mod, rm);
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
             if (rc)
                 return rc;
             if (tx->cur == tx->end)
@@ -1259,7 +1237,7 @@ static inline __attribute__((always_inline)) int pno_parse_rm_imm32(
     } else {
         tx->cur = p + 2;
         if (is_probe) {
-            int rc = pno_probe_skip_mem(tx, mod, rm);
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
             if (rc)
                 return rc;
             if ((size_t)(tx->end - tx->cur) < 4)
@@ -1337,7 +1315,7 @@ static inline __attribute__((always_inline)) int pno_parse_lea(
     rm = (uint8_t)(modrm & 7);
     tx->cur = p + 2;
     if (is_probe) {
-        int rc = pno_probe_skip_mem(tx, mod, rm);
+        int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
         if (rc)
             return rc;
     } else {
@@ -1393,7 +1371,7 @@ static inline __attribute__((always_inline)) int pno_parse_group5(
         return PNO_SIMPLE_1;
     } else {
         if (is_probe) {
-            int rc = pno_probe_skip_mem(tx, mod, rm);
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
             if (rc)
                 return rc;
         } else {
@@ -1440,7 +1418,7 @@ static inline __attribute__((always_inline)) int pno_parse_rm_imm8(
     } else {
         tx->cur = p + 2;
         if (is_probe) {
-            int rc = pno_probe_skip_mem(tx, mod, rm);
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
             if (rc)
                 return rc;
             if (tx->cur == tx->end)
@@ -1490,7 +1468,7 @@ static inline __attribute__((always_inline)) int pno_parse_shift_imm8(
     } else {
         tx->cur = p + 2;
         if (is_probe) {
-            int rc = pno_probe_skip_mem(tx, mod, rm);
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
             if (rc)
                 return rc;
             if (tx->cur == tx->end)
@@ -1580,7 +1558,7 @@ static inline __attribute__((always_inline)) int pno_parse_group3(
             } else {
                 tx->cur = p + 2;
                 if (is_probe) {
-                    int rc = pno_probe_skip_mem(tx, mod, rm);
+                    int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
                     if (rc)
                         return rc;
                     if (tx->cur == tx->end)
@@ -1612,7 +1590,7 @@ static inline __attribute__((always_inline)) int pno_parse_group3(
             } else {
                 tx->cur = p + 2;
                 if (is_probe) {
-                    int rc = pno_probe_skip_mem(tx, mod, rm);
+                    int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
                     if (rc)
                         return rc;
                     if ((size_t)(tx->end - tx->cur) < 4)
@@ -1650,7 +1628,7 @@ static inline __attribute__((always_inline)) int pno_parse_group3(
             return PNO_SIMPLE_1;
         } else {
             if (is_probe) {
-                int rc = pno_probe_skip_mem(tx, mod, rm);
+                int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
                 if (rc)
                     return rc;
             } else {
@@ -1699,7 +1677,7 @@ static inline __attribute__((always_inline)) int pno_parse_movsxd(
         return PNO_SIMPLE_2;
     } else {
         if (is_probe) {
-            int rc = pno_probe_skip_mem(tx, mod, rm);
+            int rc = pno_probe_skip_mem(tx, mod, rm, pno_address_width(mode, pfx));
             if (rc)
                 return rc;
         } else {
@@ -2061,6 +2039,41 @@ static int pno_fast_needs_staging(const pno_dec_t *d) {
     return 0;
 }
 
+/* Legacy-mode probe stays in dec.c so it can inline pno_probe_simple before
+ * falling back to pno_decode_general in dec_general.c. */
+static __attribute__((noinline, section(".pno_probe_ext"))) int pno_probe_legacy(
+    pno_dec_t *PNO_RESTRICT d, pno_view_t *PNO_RESTRICT out) {
+    pno_dec_mode_t mode = d->mode;
+    if (__builtin_expect(mode != PNO_DEC_MODE_16 && mode != PNO_DEC_MODE_32, 0))
+        return PNO_DEC_UNSUPPORTED;
+
+    pno_dec_tx_t tx = { .cur = d->p, .start = d->p, .end = d->end, .has_mem = 0 };
+    const uint8_t *fast_cur = tx.cur;
+    int rc;
+    uint64_t start_ip = pno_wrap_ip(d->ip, mode);
+    pno_view_t fast_view;
+    rc = pno_probe_simple(&tx, mode, start_ip, &fast_view);
+    if (rc > 0) {
+        *out = fast_view;
+        d->p = tx.cur;
+        d->ip = pno_wrap_ip(start_ip + (uint64_t)rc, mode);
+        return rc;
+    }
+    if (rc < 0)
+        return rc;
+
+    tx.cur = fast_cur;
+    pno_ins_t full_ins = { .mask = PNO_MASK_NONE };
+    rc = pno_decode_general(&tx, start_ip, mode, &full_ins);
+    if (rc <= 0)
+        return rc;
+
+    d->p = tx.cur;
+    d->ip = pno_wrap_ip(start_ip + (uint64_t)rc, mode);
+    memcpy(out, &full_ins, sizeof(pno_view_t));
+    return rc;
+}
+
 /* Instantiate each staged transaction in the separate entry below, not in
  * the direct-output integer function. The public entry has validated a
  * nonempty 64-bit input belonging to this constant-policy family. */
@@ -2213,6 +2226,24 @@ int pno_dec_probe(pno_dec_t *PNO_RESTRICT d, pno_view_t *PNO_RESTRICT out) {
         return rc;
 
     tx.cur = fast_cur;
+    if (*fast_cur == PNO_PFX_REPNE) {
+        rc = pno_probe_f2_sd64(&tx, start_ip, out);
+        if (rc) {
+            if (rc > 0) {
+                d->p = tx.cur;
+                d->ip = start_ip + (uint64_t)rc;
+            }
+            return rc;
+        }
+    }
+    if (__builtin_expect(*fast_cur == 0xc4 || *fast_cur == 0xc5 || *fast_cur == 0x62, 0)) {
+        rc = pno_vec_probe_bare64(&tx, start_ip, PNO_DEC_MODE_64, out);
+        if (rc > 0) {
+            d->p = tx.cur;
+            d->ip = start_ip + (uint64_t)rc;
+        }
+        return rc;
+    }
     pno_ins_t full_ins = { .mask = PNO_MASK_NONE };
     rc = pno_decode_general(&tx, start_ip, PNO_DEC_MODE_64, &full_ins);
     if (rc > 0) {

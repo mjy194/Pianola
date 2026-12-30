@@ -2620,4 +2620,274 @@ static const pno_vec_emit_fn_t pno_vec_emit_fn[] = {
 };
 _Static_assert(sizeof(pno_vec_emit_fn) / sizeof(pno_vec_emit_fn[0])
                == PNO_VEC_EMIT_X87_M80, "m80 emitter index must be last");
+
+/* Deduplicated probe-only SIMD emitters: skip operand writes,
+ * register decoding, IP fixups, and EVEX displacement scaling. */
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p1(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    if (pno_mod(modrm) != 3) {
+        rc = pno_vec_probe_skip_mem(tx, pno_mod(modrm), pno_rm(modrm),
+                                    pno_address_width(mode, pfx));
+        if (rc) return rc;
+    }
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p2(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p3(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    if (pno_mod(modrm) != 3) {
+        rc = pno_vec_probe_skip_mem(tx, pno_mod(modrm), pno_rm(modrm),
+                                    pno_address_width(mode, pfx));
+        if (rc) return rc;
+    }
+    uint8_t imm_2;
+    rc = pno_tx_read_u8(tx, &imm_2);
+    if (rc) return rc;
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p4(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;
+    if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p5(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    if (pno_mod(modrm) == 3) return PNO_DEC_INVALID;
+    rc = pno_vec_probe_skip_mem(tx, pno_mod(modrm), pno_rm(modrm),
+                                pno_address_width(mode, pfx));
+    if (rc) return rc;
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p6(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p7(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    if (pno_mod(modrm) != 3) return PNO_DEC_UNSUPPORTED;
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p8(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    if (pfx->lock) return PNO_DEC_INVALID;
+    if (pno_mod(modrm) == 3) return PNO_DEC_UNSUPPORTED;
+    if (pno_mod(modrm) == 3) return PNO_DEC_INVALID;
+    rc = pno_vec_probe_skip_mem(tx, pno_mod(modrm), pno_rm(modrm),
+                                pno_address_width(mode, pfx));
+    if (rc) return rc;
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p9(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;
+    if (pno_mod(modrm) != 3) {
+        rc = pno_vec_probe_skip_mem(tx, pno_mod(modrm), pno_rm(modrm),
+                                    pno_address_width(mode, pfx));
+        if (rc) return rc;
+    }
+    uint8_t imm_2;
+    rc = pno_tx_read_u8(tx, &imm_2);
+    if (rc) return rc;
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p10(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    if (pno_mod(modrm) != 3) {
+        rc = pno_vec_probe_skip_mem(tx, pno_mod(modrm), pno_rm(modrm),
+                                    pno_address_width(mode, pfx));
+        if (rc) return rc;
+    }
+    uint8_t imm_1;
+    rc = pno_tx_read_u8(tx, &imm_1);
+    if (rc) return rc;
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p11(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    if (pno_mod(modrm) != 3) {
+        rc = pno_vec_probe_skip_mem(tx, pno_mod(modrm), pno_rm(modrm),
+                                    pno_address_width(mode, pfx));
+        if (rc) return rc;
+    }
+    uint8_t imm_3;
+    rc = pno_tx_read_u8(tx, &imm_3);
+    if (rc) return rc;
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p12(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    uint8_t addr_width = pno_address_width(mode, pfx);
+    uint8_t vidx_ = 0;
+    rc = pno_vec_probe_skip_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, &vidx_);
+    if (rc) return rc;
+    unsigned g_dest_ = pno_reg(modrm) + pno_reg_ext(pfx);
+    unsigned g_mask_ = pno_vvvv(pfx, mode);
+    if (g_dest_ == vidx_ || g_dest_ == g_mask_ || g_mask_ == vidx_) return PNO_DEC_INVALID;
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p13(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    uint8_t addr_width = pno_address_width(mode, pfx);
+    uint8_t vidx_ = 0;
+    rc = pno_vec_probe_skip_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, &vidx_);
+    if (rc) return rc;
+    unsigned g_dest_ = pno_reg(modrm) + pno_reg_ext(pfx);
+    if (g_dest_ == vidx_) return PNO_DEC_INVALID;
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_vec_probe_p14(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;
+    uint8_t addr_width = pno_address_width(mode, pfx);
+    rc = pno_vec_probe_skip_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, NULL);
+    if (rc) return rc;
+    return (int)(tx->cur - tx->start);
+}
+
+static __attribute__((section(".pno_probe_vec"))) int pno_x87_m80_probe(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm, uint64_t info) {
+    pno_dec_mode_t mode = (pno_dec_mode_t)((info >> 16) & 255u);
+    int rc = pno_probe_skip_mem(tx, pno_mod(modrm), pno_rm(modrm),
+                                pno_address_width(mode, pfx));
+    if (rc) return rc;
+    return (int)(tx->cur - tx->start);
+}
+
+typedef int (*pno_vec_probe_fn_t)(
+    pno_dec_tx_t *, const pno_pfx_t *, uint8_t, uint64_t);
+static const pno_vec_probe_fn_t pno_vec_probe_fn[] = {
+    pno_vec_probe_p1,
+    pno_vec_probe_p1,
+    pno_vec_probe_p2,
+    pno_vec_probe_p3,
+    pno_vec_probe_p1,
+    pno_vec_probe_p1,
+    pno_vec_probe_p1,
+    pno_vec_probe_p4,
+    pno_vec_probe_p5,
+    pno_vec_probe_p4,
+    pno_vec_probe_p4,
+    pno_vec_probe_p6,
+    pno_vec_probe_p1,
+    pno_vec_probe_p1,
+    pno_vec_probe_p1,
+    pno_vec_probe_p7,
+    pno_vec_probe_p5,
+    pno_vec_probe_p5,
+    pno_vec_probe_p8,
+    pno_vec_probe_p2,
+    pno_vec_probe_p1,
+    pno_vec_probe_p9,
+    pno_vec_probe_p10,
+    pno_vec_probe_p1,
+    pno_vec_probe_p1,
+    pno_vec_probe_p5,
+    pno_vec_probe_p1,
+    pno_vec_probe_p1,
+    pno_vec_probe_p11,
+    pno_vec_probe_p3,
+    pno_vec_probe_p5,
+    pno_vec_probe_p1,
+    pno_vec_probe_p3,
+    pno_vec_probe_p11,
+    pno_vec_probe_p1,
+    pno_vec_probe_p1,
+    pno_vec_probe_p5,
+    pno_vec_probe_p12,
+    pno_vec_probe_p12,
+    pno_vec_probe_p3,
+    pno_vec_probe_p3,
+    pno_vec_probe_p3,
+    pno_vec_probe_p11,
+    pno_vec_probe_p3,
+    pno_vec_probe_p1,
+    pno_vec_probe_p11,
+    pno_vec_probe_p13,
+    pno_vec_probe_p14,
+    pno_vec_probe_p13,
+    pno_vec_probe_p14,
+    pno_vec_probe_p13,
+    pno_vec_probe_p14,
+    pno_vec_probe_p13,
+    pno_vec_probe_p14,
+    pno_vec_probe_p1,
+    pno_vec_probe_p1,
+    pno_vec_probe_p3,
+    pno_x87_m80_probe,
+};
+_Static_assert(sizeof(pno_vec_probe_fn) / sizeof(pno_vec_probe_fn[0])
+               == PNO_VEC_EMIT_X87_M80, "m80 probe emitter index must be last");
 #endif /* PNO_VEC_EXT_IMPL */

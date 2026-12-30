@@ -136,6 +136,57 @@ static inline int64_t pno_ip_rel_disp(
     return (int64_t)(start_ip + len + (uint64_t)disp);
 }
 
+/* Lightweight ModRM memory skipper for probe mode. Matches pno_modrm_addr16
+ * and pno_modrm_addr32_64 byte counts and TOO_LONG-before-TRUNCATED order. */
+static inline int pno_probe_skip_mem(
+    pno_dec_tx_t *tx, uint8_t mod, uint8_t rm, uint8_t addr_width) {
+    const uint8_t *cur = tx->cur;
+    const uint8_t *start = tx->start;
+    const uint8_t *end = tx->end;
+    if (addr_width == 16) {
+        size_t need = 0;
+        if (mod == 1)
+            need = 1;
+        else if (mod == 2 || (mod == 0 && rm == 6))
+            need = 2;
+        if (need) {
+            if ((size_t)(cur - start) + need > PNO_MAX_INSN_LEN)
+                return PNO_DEC_TOO_LONG;
+            if (end - cur < (ptrdiff_t)need)
+                return PNO_DEC_TRUNCATED;
+            tx->cur = cur + need;
+        }
+        return 0;
+    }
+    int disp32 = 0;
+    if (rm == 4) {
+        if ((size_t)(cur - start) >= PNO_MAX_INSN_LEN)
+            return PNO_DEC_TOO_LONG;
+        if (cur >= end)
+            return PNO_DEC_TRUNCATED;
+        uint8_t sib = *cur++;
+        if ((sib & 7) == 5 && mod == 0)
+            disp32 = 1;
+    } else if (rm == 5 && mod == 0) {
+        disp32 = 1;
+    }
+    if (mod == 1) {
+        if ((size_t)(cur - start) >= PNO_MAX_INSN_LEN)
+            return PNO_DEC_TOO_LONG;
+        if (cur >= end)
+            return PNO_DEC_TRUNCATED;
+        cur++;
+    } else if (mod == 2 || disp32) {
+        if ((size_t)(cur - start) + 4 > PNO_MAX_INSN_LEN)
+            return PNO_DEC_TOO_LONG;
+        if (end - cur < 4)
+            return PNO_DEC_TRUNCATED;
+        cur += 4;
+    }
+    tx->cur = cur;
+    return 0;
+}
+
 static inline __attribute__((always_inline)) void pno_fixup_ip_rel(
     pno_ins_t *out, uint64_t start_ip, uint8_t len) {
     pno_reg_t base = out->mem_base;
