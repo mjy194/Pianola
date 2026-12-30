@@ -63,7 +63,7 @@ typedef struct pno_pfx {
     uint8_t adrsz; /* 67 */
     uint8_t rex;   /* 0 without a valid REX, else 0x40-0x4F */
     uint8_t vex;   /* 1 when a C4/C5 VEX prefix was decoded */
-    uint8_t vex_map;   /* 1 = 0F, 2 = 0F38, 3 = 0F3A */
+    uint8_t vex_map;   /* VEX: 1=0F, 2=0F38, 3=0F3A; EVEX 3-bit mmm: 1-3, 5-6=FP16 */
     uint8_t vex_pp;    /* 0 none, 1 66, 2 F3, 3 F2 */
     uint8_t vex_vvvv;  /* non-inverted vvvv register field, 0-31 */
 
@@ -195,7 +195,9 @@ typedef enum pno_enc_kind {
     PNO_ENC_JCXZ,
     PNO_ENC_MAP_0F38,
     PNO_ENC_VEX,
-    PNO_ENC_REG_IMM8  /* B0-B7: MOV byte register, imm8 */
+    PNO_ENC_REG_IMM8,    /* B0-B7: MOV byte register, imm8 */
+    PNO_ENC_INC_DEC_REG, /* 40-4F: INC/DEC r16/r32 (16/32-bit mode) */
+    PNO_ENC_LOAD_FAR_PTR /* C4/C5: LES/LDS r16/r32, m (16/32-bit mode) */
 } pno_enc_kind_t;
 
 /*
@@ -227,6 +229,8 @@ typedef enum pno_opcode {
     PNO_OPCODE_XOR_R_RM = 0x33,
     PNO_OPCODE_CMP_RM_R = 0x39,
     PNO_OPCODE_CMP_R_RM = 0x3B,
+    PNO_OPCODE_INC_R_BASE = 0x40,
+    PNO_OPCODE_DEC_R_BASE = 0x48,
     PNO_OPCODE_PUSH_R64_BASE = 0x50,
     PNO_OPCODE_POP_R64_BASE = 0x58,
     PNO_OPCODE_JCC_REL8_BASE = 0x70,
@@ -245,6 +249,8 @@ typedef enum pno_opcode {
     PNO_OPCODE_MOV_RM_IMM32 = 0xC7,
     PNO_OPCODE_RET_IMM16 = 0xC2,
     PNO_OPCODE_RET = 0xC3,
+    PNO_OPCODE_LES = 0xC4,
+    PNO_OPCODE_LDS = 0xC5,
     PNO_OPCODE_INT3 = 0xCC,
     PNO_OPCODE_CALL_REL32 = 0xE8,
     PNO_OPCODE_JMP_REL32 = 0xE9,
@@ -368,21 +374,89 @@ enum {
     PNO_VEC_WIDTH_FIXED128 = 4u,
 };
 
+/* EVEX compressed disp8 tuple types (matches iced-x86 TupleType semantics). */
+typedef enum pno_tuple_type {
+    PNO_TT_NONE = 0,
+    PNO_TT_N1,
+    PNO_TT_N2,
+    PNO_TT_N4,
+    PNO_TT_N8,
+    PNO_TT_N16,
+    PNO_TT_N32,
+    PNO_TT_N64,
+    PNO_TT_FV,     /* vec_width / 8 */
+    PNO_TT_HV,     /* vec_width / 16 */
+    PNO_TT_QV,     /* vec_width / 32 */
+    PNO_TT_OV,     /* vec_width / 64 */
+    PNO_TT_FV_B2,  /* evex_b ? 2 : vec_width / 8 */
+    PNO_TT_FV_B4,  /* evex_b ? 4 : vec_width / 8 */
+    PNO_TT_FV_B8,  /* evex_b ? 8 : vec_width / 8 */
+    PNO_TT_HV_B2,  /* evex_b ? 2 : vec_width / 16 */
+    PNO_TT_HV_B4,  /* evex_b ? 4 : vec_width / 16 */
+    PNO_TT_HV_B8,  /* evex_b ? 8 : vec_width / 16 */
+    PNO_TT_MOVDDUP,/* vec_width == 128 ? 8 : vec_width / 8 */
+} pno_tuple_type_t;
+
+/* Per-form vector validation and addressing metadata flags. */
+enum {
+    PNO_VM_CAN_BCAST       = 1u << 0,  /* EVEX.b=1 valid with mod!=3 */
+    PNO_VM_CAN_ER          = 1u << 1,  /* EVEX.b=1 valid with mod==3 (rounding) */
+    PNO_VM_CAN_SAE         = 1u << 2,  /* EVEX.b=1 valid with mod==3 (SAE) */
+    PNO_VM_CAN_MASK        = 1u << 3,  /* EVEX aaa!=0 valid */
+    PNO_VM_CAN_ZERO        = 1u << 4,  /* EVEX z=1 valid */
+    PNO_VM_REQ_MASK        = 1u << 5,  /* EVEX aaa==0 invalid (k1..k7 required) */
+    PNO_VM_VVVV_ZERO       = 1u << 6,  /* VEX/EVEX vvvv[3:0] must be 0 */
+    PNO_VM_MODE64          = 1u << 7,  /* Valid only in 64-bit mode */
+    PNO_VM_MOD3_ONLY       = 1u << 8,  /* ModRM mod!=3 invalid */
+    PNO_VM_VSIB            = 1u << 9,  /* Memory operand uses VSIB */
+    PNO_VM_GATHER_NO_ALIAS = 1u << 10, /* Gather dest!=idx (and VEX mask!=dest/idx) */
+    PNO_VM_NO_LOCK         = 1u << 11, /* Legacy LOCK prefix invalid */
+    PNO_VM_ER_512          = 1u << 12, /* EVEX ER/SAE forces 512-bit width */
+    PNO_VM_VSIB_HALF       = 1u << 13, /* VSIB index width = max(128, vec_width/2) */
+    PNO_VM_NO_ZERO_MEM     = 1u << 14, /* EVEX z=1 invalid with mod!=3 (mem dest) */
+    PNO_VM_MEM_ONLY        = 1u << 15, /* ModRM mod==3 invalid */
+};
+
+/* Allowed VEX/EVEX L values and vvvv mask flag in pno_vec_meta_t.l_mask. */
+enum {
+    PNO_LM_128       = 1u << 0,
+    PNO_LM_256       = 1u << 1,
+    PNO_LM_512       = 1u << 2,
+    PNO_LM_LIG       = 1u << 3,
+    PNO_LM_ALL       = 0x0fu,
+    PNO_LM_VVVV_MASK = 1u << 4, /* VEX/EVEX vvvv encodes k0..k7 (vvvv >= 8 invalid) */
+};
+
+typedef struct pno_vec_meta {
+    uint8_t tuple_type;
+    uint8_t l_mask;
+    uint16_t vflags;
+} pno_vec_meta_t;
+
+enum { PNO_VEC_FORM_COUNT = PNO_FORM_SYSEXIT64 - PNO_FORM_VEC_FIRST };
+extern const pno_vec_meta_t pno_vec_meta[PNO_VEC_FORM_COUNT];
+
+static inline const pno_vec_meta_t *pno_vec_meta_of(pno_form_t form) {
+    return &pno_vec_meta[form - PNO_FORM_VEC_FIRST];
+}
+
 /* Dispatch-row hints in unused flag bits. They do not change the emitter
- * index or the common ModRM/vector-width flags in pno_vec_emit_tab. */
+ * index or the common ModRM/vector-width flags. */
 enum {
     PNO_VEC_DISPATCH_X87_REG = 1u << 27,
     PNO_VEC_DISPATCH_X87_EXCHANGE = 1u << 28,
+    PNO_VEC_GROUP16_FLAG = 1u << 31,
 };
 
-/* Vector form -> emitter id | flags<<8; bit0 ModRM, bit1 vector, bit2 128. */
-extern const uint16_t pno_vec_emit_tab[PNO_FORM_COUNT];
-
-/* Pack a family/map/pp/W key into the index of pno_vec_keyid[]. */
+/* Pack a family/map/pp/W (w in 0..1) key into the index of pno_vec_keyid[]. */
 static inline unsigned pno_vec_key(
     unsigned fam, unsigned map, unsigned pp, unsigned w) {
-    return ((fam * 4u + map) * 4u + pp) * 3u + w;
+    return ((fam * 4u + map) * 4u + pp) * 2u + w;
 }
+
+/* Out-of-line EVEX compressed disp8 scaling and broadcast flag helper. */
+void pno_vec_scale_disp_evex(const pno_pfx_t *pfx, uint8_t mod, uint16_t form,
+                             uint16_t vec_width, pno_ins_t *out);
 
 /*
  * Bridge to the addressing helpers in dec.c. They stay `static inline` so the
@@ -417,15 +491,14 @@ void pno_finish_ins(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_cc_t cc,
 int pno_vec_try_legacy_0f(pno_dec_tx_t *tx, pno_dec_mode_t mode,
                           const pno_pfx_t *pfx, uint8_t opcode2,
                           uint64_t start_ip, pno_ins_t *out);
+int pno_vec_try_legacy_0f_probe(pno_dec_tx_t *tx, pno_dec_mode_t mode,
+                                const pno_pfx_t *pfx, uint8_t opcode2,
+                                uint64_t start_ip, pno_view_t *out);
 /* Only the existing bare C4/C5/62 full64 fallback calls this entry. */
 int pno_vec_decode_bare64(pno_dec_tx_t *tx, uint64_t start_ip,
                           pno_dec_mode_t mode, pno_ins_t *out);
-/* Dedicated length-and-metadata probe entries for bare VEX/EVEX and legacy F2/F3 0F. */
 int pno_vec_probe_bare64(pno_dec_tx_t *tx, uint64_t start_ip,
                          pno_dec_mode_t mode, pno_view_t *out);
-int pno_vec_probe_legacy_0f(pno_dec_tx_t *tx, pno_dec_mode_t mode,
-                            const pno_pfx_t *pfx, uint8_t opcode2,
-                            uint64_t start_ip, pno_view_t *out);
 int pno_vec_prefix_path(pno_dec_tx_t *tx, pno_dec_mode_t mode,
                         const pno_pfx_t *pfx, uint8_t opcode,
                         uint64_t start_ip, pno_ins_t *out);
@@ -437,6 +510,9 @@ int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_
 int pno_decode_vec(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
                    unsigned fam, unsigned map, unsigned pp, unsigned w,
                    uint8_t opcode, uint64_t start_ip, pno_ins_t *out);
+int pno_probe_vec(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
+                  unsigned fam, unsigned map, unsigned pp, unsigned w,
+                  uint8_t opcode, uint64_t start_ip, pno_view_t *out);
 
 extern const uint8_t pno_vec_keyid[PNO_VEC_KEY_PACKED];
 /* Low 16 bits: form; high 16 bits: emitter+flags, or group+1 if form=0. */
@@ -453,10 +529,12 @@ _Static_assert(PNO_VEC_EMIT_X87_M80 <= 255, "emitter id must fit dispatch byte")
 int pno_x87_m80(pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t ip,
                 pno_ins_t *out, uint8_t modrm, uint64_t info);
 
-extern const uint32_t pno_vec_groups[PNO_VEC_GROUP_COUNT][72];
+extern const uint32_t pno_vec_groups16[PNO_VEC_GROUP16_COUNT][16];
+extern const uint32_t pno_vec_groups72[PNO_VEC_GROUP72_COUNT][72];
 
 
 extern const uint8_t pno_form_nops[PNO_FORM_COUNT];
+extern const uint8_t pno_form_lockable[PNO_FORM_COUNT];
 extern const pno_form_desc_t pno_form_descs[PNO_FORM_COUNT];
 extern const uint16_t pno_fast_sse2_tab[256];
 
@@ -534,8 +612,11 @@ static inline pno_form_t pno_group3_form(uint8_t digit, uint8_t width) {
 int pno_decode_general(pno_dec_tx_t *tx, uint64_t start_ip,
                        pno_dec_mode_t mode, pno_ins_t *out);
 int pno_decode_f2_sd64(pno_dec_tx_t *tx, uint64_t ip, pno_ins_t *out);
+int pno_probe_f2_sd64(pno_dec_tx_t *tx, uint64_t ip, pno_view_t *out);
 int pno_decode_f3_0f64(pno_dec_tx_t *tx, uint64_t ip, pno_ins_t *out,
                        uint8_t rex, uint8_t opcode);
+int pno_probe_f3_0f64(pno_dec_tx_t *tx, uint64_t ip, pno_view_t *out,
+                      uint8_t rex, uint8_t opcode);
 int pno_decode_legacy(pno_dec_t *PNO_RESTRICT d, pno_ins_t *PNO_RESTRICT out);
 
 /* Operand count for a form, without the pno_form_info() bounds check. */

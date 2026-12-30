@@ -88,6 +88,8 @@ typedef enum pno_op {
     PNO_OP_SHLX,
     PNO_OP_SHRX,
     PNO_OP_PAUSE,
+    PNO_OP_LES,
+    PNO_OP_LDS,
 
     /*
      * Vector/SIMD semantic families, one per instruction mnemonic. The names
@@ -549,6 +551,14 @@ enum {
     /* REX.W form of SYSEXIT in 64-bit code. */
     PNO_FORM_SYSEXIT64,
     PNO_FORM_MOV_R8_IMM8,
+    PNO_FORM_INC_R16,
+    PNO_FORM_INC_R32,
+    PNO_FORM_DEC_R16,
+    PNO_FORM_DEC_R32,
+    PNO_FORM_LES_R16_M,
+    PNO_FORM_LES_R32_M,
+    PNO_FORM_LDS_R16_M,
+    PNO_FORM_LDS_R32_M,
     PNO_FORM_COUNT,
 };
 
@@ -720,6 +730,20 @@ typedef enum pno_isa_ext {
     PNO_ISA_CET,
     PNO_ISA_FMA,
     PNO_ISA_FMA4,
+    PNO_ISA_F16C,
+    PNO_ISA_AES,
+    PNO_ISA_PCLMULQDQ,
+    PNO_ISA_GFNI,
+    PNO_ISA_SHA,
+    PNO_ISA_AVX512CD,
+    PNO_ISA_AVX512VBMI,
+    PNO_ISA_AVX512VBMI2,
+    PNO_ISA_AVX512BITALG,
+    PNO_ISA_AVX512VPOPCNTDQ,
+    PNO_ISA_AVX512VNNI,
+    PNO_ISA_AVX512IFMA,
+    PNO_ISA_AVX512BF16,
+    PNO_ISA_AVX_VNNI,
 } pno_isa_ext_t;
 
 /*
@@ -762,8 +786,8 @@ typedef struct pno_form_desc {
     /* Vector operand description; zero for scalar forms. */
     uint8_t vec_src[4];
     uint8_t vec_cls[4];
-    uint8_t vec_flags;     /* ModRM, vector operand, and vector width flags. */
-    uint8_t vec_mem_width; /* Fixed memory element width in bytes, else 0. */
+    uint8_t vec_flags;           /* ModRM, vector operand, and vector width flags. */
+    uint8_t vec_mem_width;       /* Fixed memory element width in bytes, else 0. */
     uint8_t vec_broadcast_width; /* Fixed EVEX broadcast element width in bits. */
 
 } pno_form_desc_t;
@@ -782,15 +806,28 @@ typedef enum pno_opd_kind {
     PNO_OPD_REL,
 } pno_opd_kind_t;
 
-/* Dynamic memory addressing data decoded from one instruction instance. */
+/*
+ * Dynamic memory addressing data decoded from one instruction instance.
+ *
+ * VSIB and EVEX memory broadcast are architecturally mutually exclusive in x86:
+ *   - When vsib == 0: index is a GPR (or PNO_REG_NONE), vsib_width == 0,
+ *     and broadcast / element_width describe any EVEX.b broadcast.
+ *   - When vsib == 1: index is a vector register (PNO_REG_XMM0..XMM31),
+ *     vsib_width is 128, 256, or 512 bits, and broadcast == element_width == 0.
+ *
+ * vsib and vsib_width occupy padding bytes before disp, keeping sizeof(pno_mem_t)
+ * unchanged at 24 bytes and offsetof(pno_mem_t, disp) at 16.
+ */
 typedef struct pno_mem {
     pno_reg_t base;
     pno_reg_t index;
     pno_reg_t segment;
     uint8_t addr_width; /* Effective address size: 16, 32, or 64 bits. */
     uint8_t scale;
-    uint16_t element_width; /* Broadcast element width in bits, else 0. */
-    uint8_t broadcast;      /* EVEX.b selects a memory broadcast. */
+    uint16_t element_width; /* Broadcast element width in bits (0 when vsib==1). */
+    uint8_t broadcast;      /* EVEX.b selects a memory broadcast (0 when vsib==1). */
+    uint8_t vsib;           /* 1 when index is a vector register (VSIB). */
+    uint16_t vsib_width;    /* VSIB index vector width in bits (128/256/512), else 0. */
     int64_t disp;
 } pno_mem_t;
 
@@ -827,12 +864,14 @@ typedef struct pno_ins {
     uint8_t opd_kind[4];
 
     /*
-     * Byte 23: bit-packed memory operand attributes:
+     * Byte 23: bit-packed memory operand attributes (use pno_mem_flags_* helpers):
      *   bits 0..1: addr_width    (0=16, 1=32, 2=64)
      *   bits 2..3: scale         (0=1,  1=2,  2=4,  3=8)
-     *   bits 4..5: element_width (0=0,  1=16, 2=32, 3=64)
-     *   bit  6:    broadcast     (0/1)
-     *   bit  7:    reserved      (0)
+     *   bits 4..5: mutually exclusive width field selected by bit 7 (vsib):
+     *                when vsib==0: element_width (0=0, 1=16, 2=32, 3=64 bits)
+     *                when vsib==1: vsib_width    (1=128, 2=256, 3=512 bits)
+     *   bit  6:    broadcast     (0/1; architecturally 0 whenever vsib==1)
+     *   bit  7:    vsib          (0/1; 1 = vector SIB index register)
      */
     uint8_t mem_flags;
 
@@ -885,17 +924,23 @@ typedef struct pno_view {
 #if defined(__cplusplus)
 static_assert(sizeof(pno_ins_t) == 56, "pno_ins_t must be 56 bytes");
 static_assert(alignof(pno_ins_t) == 8, "pno_ins_t must be 8-byte aligned");
+static_assert(offsetof(pno_ins_t, mem_flags) == 23, "pno_ins_t.mem_flags must stay at byte 23");
 static_assert(offsetof(pno_ins_t, vec_width) == offsetof(pno_view_t, vec_width),
               "pno_ins_t prefix must match pno_view_t");
 static_assert(offsetof(pno_ins_t, evex_b) == offsetof(pno_view_t, evex_b),
               "pno_ins_t prefix must match pno_view_t");
+static_assert(sizeof(pno_mem_t) == 24, "pno_mem_t must remain 24 bytes");
+static_assert(offsetof(pno_mem_t, disp) == 16, "pno_mem_t.disp offset must remain 16");
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(pno_ins_t) == 56, "pno_ins_t must be 56 bytes");
 _Static_assert(_Alignof(pno_ins_t) == 8, "pno_ins_t must be 8-byte aligned");
+_Static_assert(offsetof(pno_ins_t, mem_flags) == 23, "pno_ins_t.mem_flags must stay at byte 23");
 _Static_assert(offsetof(pno_ins_t, vec_width) == offsetof(pno_view_t, vec_width),
                "pno_ins_t prefix must match pno_view_t");
 _Static_assert(offsetof(pno_ins_t, evex_b) == offsetof(pno_view_t, evex_b),
                "pno_ins_t prefix must match pno_view_t");
+_Static_assert(sizeof(pno_mem_t) == 24, "pno_mem_t must remain 24 bytes");
+_Static_assert(offsetof(pno_mem_t, disp) == 16, "pno_mem_t.disp offset must remain 16");
 #endif
 
 /* Bit-packing helpers for pno_ins_t.mem_flags. */
@@ -917,12 +962,34 @@ static inline uint8_t pno_mem_flags_scale(uint8_t flags) {
 }
 
 static inline uint16_t pno_mem_flags_element_width(uint8_t flags) {
+    if (flags & 0x80u)
+        return 0u;
     unsigned ew = (flags >> 4) & 3u;
     return ew ? (uint16_t)(8u << ew) : 0u;
 }
 
 static inline uint8_t pno_mem_flags_broadcast(uint8_t flags) {
-    return (uint8_t)((flags >> 6) & 1u);
+    return (flags & 0x80u) ? 0u : (uint8_t)((flags >> 6) & 1u);
+}
+
+static inline uint8_t pno_mem_flags_vsib(uint8_t flags) {
+    return (uint8_t)((flags >> 7) & 1u);
+}
+
+static inline uint16_t pno_mem_flags_vsib_width(uint8_t flags) {
+    if (!(flags & 0x80u))
+        return 0u;
+    unsigned vw = (flags >> 4) & 3u;
+    return vw ? (uint16_t)(64u << vw) : 0u;
+}
+
+static inline uint8_t pno_mem_flags_pack_vsib(
+    uint8_t addr_width, uint8_t scale, uint16_t vsib_width) {
+    uint8_t aw = (uint8_t)((addr_width >> 5) & 3u);
+    uint8_t sc = (uint8_t)(((scale >> 1) - (scale >> 3)) & 3u);
+    uint8_t vw = vsib_width == 512u ? 3u
+        : (vsib_width == 256u ? 2u : (vsib_width == 128u ? 1u : 0u));
+    return (uint8_t)(aw | (sc << 2) | (vw << 4) | 0x80u);
 }
 
 /* Inline operand accessors for the flat 56-byte pno_ins_t layout. */
@@ -980,6 +1047,14 @@ static inline uint8_t pno_ins_mem_broadcast(const pno_ins_t *ins) {
     return pno_mem_flags_broadcast(ins->mem_flags);
 }
 
+static inline uint8_t pno_ins_mem_vsib(const pno_ins_t *ins) {
+    return pno_mem_flags_vsib(ins->mem_flags);
+}
+
+static inline uint16_t pno_ins_mem_vsib_width(const pno_ins_t *ins) {
+    return pno_mem_flags_vsib_width(ins->mem_flags);
+}
+
 static inline pno_mem_t pno_ins_mem(const pno_ins_t *ins) {
     pno_mem_t mem;
     mem.base = ins->mem_base;
@@ -989,6 +1064,8 @@ static inline pno_mem_t pno_ins_mem(const pno_ins_t *ins) {
     mem.scale = pno_mem_flags_scale(ins->mem_flags);
     mem.element_width = pno_mem_flags_element_width(ins->mem_flags);
     mem.broadcast = pno_mem_flags_broadcast(ins->mem_flags);
+    mem.vsib = pno_mem_flags_vsib(ins->mem_flags);
+    mem.vsib_width = pno_mem_flags_vsib_width(ins->mem_flags);
     mem.disp = ins->mem_disp;
     return mem;
 }

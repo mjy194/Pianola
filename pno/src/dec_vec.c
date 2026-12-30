@@ -12,35 +12,123 @@
 #include "dec_prefix.h"
 #include "dec_vec_shared.h"
 
+static uint8_t pno_evex_disp8_scale(
+    uint8_t tt, uint16_t vec_width, uint8_t evex_b) {
+    uint8_t vw_bytes = (uint8_t)(vec_width >> 3);
+    switch (tt) {
+    case PNO_TT_N1:    return 1u;
+    case PNO_TT_N2:    return 2u;
+    case PNO_TT_N4:    return 4u;
+    case PNO_TT_N8:    return 8u;
+    case PNO_TT_N16:   return 16u;
+    case PNO_TT_N32:   return 32u;
+    case PNO_TT_N64:   return 64u;
+    case PNO_TT_FV:    return vw_bytes ? vw_bytes : 1u;
+    case PNO_TT_HV:    return (uint8_t)(vw_bytes >= 2u ? (vw_bytes >> 1) : 1u);
+    case PNO_TT_QV:    return (uint8_t)(vw_bytes >= 4u ? (vw_bytes >> 2) : 1u);
+    case PNO_TT_OV:    return (uint8_t)(vw_bytes >= 8u ? (vw_bytes >> 3) : 1u);
+    case PNO_TT_FV_B2: return evex_b ? 2u : (vw_bytes ? vw_bytes : 1u);
+    case PNO_TT_FV_B4: return evex_b ? 4u : (vw_bytes ? vw_bytes : 1u);
+    case PNO_TT_FV_B8: return evex_b ? 8u : (vw_bytes ? vw_bytes : 1u);
+    case PNO_TT_HV_B2: return evex_b ? 2u : (uint8_t)(vw_bytes >= 2u ? (vw_bytes >> 1) : 1u);
+    case PNO_TT_HV_B4: return evex_b ? 4u : (uint8_t)(vw_bytes >= 2u ? (vw_bytes >> 1) : 1u);
+    case PNO_TT_HV_B8: return evex_b ? 8u : (uint8_t)(vw_bytes >= 2u ? (vw_bytes >> 1) : 1u);
+    case PNO_TT_MOVDDUP: return vec_width == 128u ? 8u : (vw_bytes ? vw_bytes : 1u);
+    default:           return vw_bytes ? vw_bytes : 1u;
+    }
+}
+
+__attribute__((noinline)) void pno_vec_scale_disp_evex(
+    const pno_pfx_t *pfx, uint8_t mod, uint16_t form, uint16_t vec_width,
+    pno_ins_t *out) {
+    const pno_vec_meta_t *m = pno_vec_meta_of(form);
+    uint8_t bcast = (uint8_t)(pfx->evex_b && (m->vflags & PNO_VM_CAN_BCAST));
+    uint8_t scale = pno_evex_disp8_scale(m->tuple_type, vec_width, bcast);
+    if (mod == 1 && scale > 1)
+        out->mem_disp *= scale;
+    if (bcast) {
+        uint8_t bw = pno_form_descs[form].vec_broadcast_width;
+        uint8_t ew = bw == 16u ? 1u
+                   : bw == 32u ? 2u
+                   : bw == 64u ? 3u : 0u;
+        out->mem_flags = (uint8_t)((out->mem_flags & 0x0Fu) | (ew << 4) | 0x40u);
+    }
+}
+
 static inline uint32_t pno_vec_group_row(uint32_t group, unsigned modrm) {
-    unsigned slot = modrm >= 0xc0 ? 8 + (modrm & 63) : ((modrm >> 3) & 7);
-    return pno_vec_groups[(group >> 16) - 1][slot];
+    if (group & PNO_VEC_GROUP16_FLAG) {
+        unsigned idx = ((group & ~PNO_VEC_GROUP16_FLAG) >> 16) - 1u;
+        unsigned slot = (modrm >= 0xc0 ? 8u : 0u) + ((modrm >> 3) & 7u);
+        return pno_vec_groups16[idx][slot];
+    }
+    unsigned idx = (group >> 16) - 1u;
+    unsigned slot = modrm >= 0xc0 ? 8u + (modrm & 63u) : ((modrm >> 3) & 7u);
+    return pno_vec_groups72[idx][slot];
+}
+
+static int pno_vec_group_all_populated(uint32_t group) {
+    if (group & PNO_VEC_GROUP16_FLAG) {
+        const uint32_t *grp = pno_vec_groups16[((group & ~PNO_VEC_GROUP16_FLAG) >> 16) - 1u];
+        for (unsigned i = 0; i < 16u; i++) {
+            if (!grp[i])
+                return 0;
+        }
+        return 1;
+    }
+    const uint32_t *grp = pno_vec_groups72[(group >> 16) - 1u];
+    return grp[0] && grp[1] && grp[2] && grp[3] && grp[4] && grp[5] && grp[6] && grp[7]
+        && grp[8] && grp[16] && grp[24] && grp[32] && grp[40] && grp[48] && grp[56] && grp[64];
+}
+
+static __attribute__((noinline)) int pno_vec_lookup_slow(
+    const pno_dec_tx_t *tx, unsigned fam, unsigned map, unsigned pp,
+    unsigned w, uint8_t opcode, uint32_t dispatch, uint32_t *out_dispatch) {
+    if (!dispatch) {
+        if (fam != PNO_VEC_FAM_LEGACY) {
+            uint8_t alt = pno_vec_keyid[pno_vec_key(fam, map, pp, w ^ 1u)];
+            if (alt != 0xff && pno_vec_tab[alt][opcode])
+                return PNO_DEC_INVALID;
+        }
+        return PNO_DEC_UNSUPPORTED;
+    }
+    if (tx->cur >= tx->end) {
+        if ((size_t)(tx->cur - tx->start) >= PNO_MAX_INSN_LEN
+            && pno_vec_group_all_populated(dispatch))
+            return PNO_DEC_TOO_LONG;
+        return PNO_DEC_TRUNCATED;
+    }
+    if ((size_t)(tx->cur - tx->start) >= PNO_MAX_INSN_LEN)
+        return PNO_DEC_TOO_LONG;
+    unsigned modrm = *tx->cur;
+    uint32_t row = pno_vec_group_row(dispatch, modrm);
+    if (!row) {
+        if (fam != PNO_VEC_FAM_LEGACY) {
+            uint8_t alt = pno_vec_keyid[pno_vec_key(fam, map, pp, w ^ 1u)];
+            if (alt != 0xff) {
+                uint32_t alt_d = pno_vec_tab[alt][opcode];
+                if (alt_d && ((pno_form_t)alt_d != PNO_FORM_INVALID
+                              || pno_vec_group_row(alt_d, modrm) != 0))
+                    return PNO_DEC_INVALID;
+            }
+        }
+        return PNO_DEC_UNSUPPORTED;
+    }
+    *out_dispatch = row;
+    return 0;
 }
 
 /* WIG fallback is baked into vec_keyid at generation time: one load. */
-static int pno_vec_lookup(
+static inline int pno_vec_lookup(
     const pno_dec_tx_t *tx, unsigned fam, unsigned map, unsigned pp,
     unsigned w, uint8_t opcode, uint32_t *out_dispatch) {
     uint8_t kid = pno_vec_keyid[pno_vec_key(fam, map, pp, w)];
-    uint32_t dispatch;
+    uint32_t dispatch = kid == 0xff ? 0u : pno_vec_tab[kid][opcode];
 
-    if (kid == 0xff)
-        return PNO_DEC_UNSUPPORTED;
-    dispatch = pno_vec_tab[kid][opcode];
-    if ((pno_form_t)dispatch != PNO_FORM_INVALID) {
+    if (__builtin_expect((pno_form_t)dispatch != PNO_FORM_INVALID, 1)) {
         *out_dispatch = dispatch;
         return 0;
     }
-    if (tx->cur >= tx->end)
-        return PNO_DEC_TRUNCATED;
-    if (!dispatch)
-        return PNO_DEC_UNSUPPORTED;
-    unsigned modrm = *tx->cur;
-    dispatch = pno_vec_group_row(dispatch, modrm);
-    if (!dispatch)
-        return PNO_DEC_UNSUPPORTED;
-    *out_dispatch = dispatch;
-    return 0;
+    return pno_vec_lookup_slow(tx, fam, map, pp, w, opcode, dispatch, out_dispatch);
 }
 
 
@@ -52,6 +140,78 @@ static uint16_t pno_vec_width(const pno_pfx_t *pfx, unsigned fam, uint8_t flags)
     if (pfx->vex_l == 1)
         return 256;
     return 512;
+}
+
+static __attribute__((noinline)) int pno_vec_validate_meta_slow(
+    pno_dec_mode_t mode, const pno_pfx_t *pfx, unsigned fam,
+    uint8_t modrm, pno_form_t form, uint16_t *io_vec_width) {
+    const pno_vec_meta_t *m = pno_vec_meta_of(form);
+    uint16_t vf = m->vflags;
+    if ((vf & PNO_VM_NO_LOCK) && pfx->lock)
+        return PNO_DEC_INVALID;
+    if (vf & PNO_VM_MOD3_ONLY) {
+        if (pno_mod(modrm) != 3)
+            return PNO_DEC_INVALID;
+    } else if (vf & PNO_VM_MEM_ONLY) {
+        if (pno_mod(modrm) == 3)
+            return PNO_DEC_INVALID;
+    }
+    if (fam == PNO_VEC_FAM_LEGACY)
+        return ((vf & PNO_VM_MODE64) && mode != PNO_DEC_MODE_64) ? PNO_DEC_UNSUPPORTED : 0;
+    if (vf & PNO_VM_VVVV_ZERO) {
+        if (fam == PNO_VEC_FAM_EVEX && (vf & PNO_VM_VSIB)) {
+            if ((pfx->vex_vvvv & 0x0fu) != 0)
+                return PNO_DEC_INVALID;
+        } else if (pfx->vex_vvvv != 0) {
+            return PNO_DEC_INVALID;
+        }
+    }
+    if ((m->l_mask & PNO_LM_VVVV_MASK) && (pno_vvvv(pfx, mode) & ~7u) != 0)
+        return PNO_DEC_INVALID;
+    if (fam == PNO_VEC_FAM_EVEX) {
+        int is_reg = pno_mod(modrm) == 3;
+        if (pfx->evex_aaa) {
+            if (!(vf & PNO_VM_CAN_MASK))
+                return PNO_DEC_INVALID;
+        } else if (vf & PNO_VM_REQ_MASK) {
+            return PNO_DEC_INVALID;
+        }
+        if (pfx->evex_z && (!(vf & PNO_VM_CAN_ZERO)
+                            || (!is_reg && (vf & PNO_VM_NO_ZERO_MEM))))
+            return PNO_DEC_INVALID;
+        if (pfx->evex_b) {
+            if (is_reg) {
+                if (!(vf & (PNO_VM_CAN_ER | PNO_VM_CAN_SAE)))
+                    return PNO_DEC_INVALID;
+                if (vf & PNO_VM_ER_512)
+                    *io_vec_width = 512;
+                return ((vf & PNO_VM_MODE64) && mode != PNO_DEC_MODE_64)
+                    ? PNO_DEC_UNSUPPORTED : 0; /* L'L is rounding mode / ignored for ER/SAE */
+            } else {
+                if (pfx->vex_l == 3 || !(vf & PNO_VM_CAN_BCAST))
+                    return PNO_DEC_INVALID;
+            }
+        }
+    }
+    {
+        uint8_t lm = m->l_mask & PNO_LM_ALL;
+        if (lm && !(lm & PNO_LM_LIG)) {
+            if (pfx->vex_l >= 3 || !(lm & (1u << pfx->vex_l)))
+                return PNO_DEC_INVALID;
+        }
+    }
+    if ((vf & PNO_VM_MODE64) && mode != PNO_DEC_MODE_64)
+        return PNO_DEC_UNSUPPORTED;
+    return 0;
+}
+
+static inline int pno_vec_validate_meta(
+    pno_dec_mode_t mode, const pno_pfx_t *pfx, unsigned fam,
+    uint8_t modrm, pno_form_t form, uint16_t *io_vec_width) {
+    const pno_vec_meta_t *m = pno_vec_meta_of(form);
+    if (__builtin_expect(!m->vflags && m->l_mask == PNO_LM_ALL, 1))
+        return 0;
+    return pno_vec_validate_meta_slow(mode, pfx, fam, modrm, form, io_vec_width);
 }
 
 static uint8_t pno_vec_operand_width(pno_dec_mode_t mode, const pno_pfx_t *pfx) {
@@ -208,7 +368,7 @@ static inline __attribute__((always_inline)) int pno_vec_emit_ip_imm(
     out->opd_kind[2] = PNO_OPD_MEM;
     out->mem_base = base;
     out->mem_disp = pno_ip_rel_disp(start_ip, len, disp, base);
-    pno_vec_scale_disp(pfx, 0, (uint8_t)((uint16_t)info / 8), 0, out);
+    pno_vec_scale_disp_form(pfx, 0, (uint16_t)(info >> 40), (uint16_t)info, out);
     out->opd_kind[3] = PNO_OPD_IMM;
     out->imm = imm;
     return len;
@@ -245,7 +405,7 @@ static inline __attribute__((always_inline)) int pno_vec_commit_sib_imm(
     out->mem_segment = pfx->seg;
     out->mem_flags = m_flags;
     out->mem_disp = disp;
-    pno_vec_scale_disp(pfx, mod, (uint8_t)((uint16_t)info / 8), 0, out);
+    pno_vec_scale_disp_form(pfx, mod, (uint16_t)(info >> 40), (uint16_t)info, out);
     return len;
 }
 
@@ -276,9 +436,50 @@ static inline __attribute__((always_inline)) int pno_vec_emit_sib_imm(
                                   sib, disp, imm, len);
 }
 
+static __attribute__((noinline, section(".pno_probe_vec"))) int pno_vec_probe_skip_mem(
+    pno_dec_tx_t *tx, uint8_t mod, uint8_t rm, uint8_t addr_width) {
+    return pno_probe_skip_mem(tx, mod, rm, addr_width);
+}
+
+static __attribute__((noinline, section(".pno_probe_vec"))) int pno_vec_probe_skip_vsib(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
+    uint8_t mod, uint8_t rm, uint8_t addr_width, uint8_t *out_vidx) {
+    uint8_t sib = 0;
+    int rc;
+
+    if (mod == 3 || rm != 4 || addr_width == 16)
+        return PNO_DEC_INVALID;
+
+    rc = pno_tx_read_u8(tx, &sib);
+    if (rc)
+        return rc;
+
+    uint8_t base = (uint8_t)(sib & 7u);
+    if (mod == 1) {
+        int8_t disp;
+        rc = pno_tx_read_i8(tx, &disp);
+        if (rc)
+            return rc;
+    } else if (mod == 2 || (mod == 0 && base == 5)) {
+        int32_t disp;
+        rc = pno_tx_read_i32(tx, &disp);
+        if (rc)
+            return rc;
+    }
+    if (out_vidx) {
+        unsigned vidx = (unsigned)((sib >> 3) & 7u);
+        if (mode == PNO_DEC_MODE_64) {
+            if (pfx->rex & PNO_REX_X)
+                vidx |= 8u;
+            if (pfx->evex && (pfx->vex_vvvv & 0x10u))
+                vidx |= 16u;
+        }
+        *out_vidx = (uint8_t)vidx;
+    }
+    return 0;
+}
+
 #include "vec_emitters.def"
-
-
 
 /*
  * SIMD/vector decode driven entirely by the form's vec_src/vec_cls arrays.
@@ -290,10 +491,25 @@ static inline __attribute__((always_inline)) int pno_vec_emit_sib_imm(
  * an explicit inline core, GCC inlines VEX but sends EVEX through the generic
  * ten-argument entry, adding a stack frame and repeated family checks. The
  * external entry below keeps one implementation for dec.c's legacy fallback. */
+static inline __attribute__((always_inline)) int pno_vec_probe_imm64(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint8_t modrm) {
+    if (modrm < 0xc0) {
+        int rc = pno_probe_skip_mem(tx, pno_mod(modrm), pno_rm(modrm),
+                                    pno_address_width(PNO_DEC_MODE_64, pfx));
+        if (rc)
+            return rc;
+    }
+    uint8_t imm;
+    int rc = pno_tx_read_u8(tx, &imm);
+    if (rc)
+        return rc;
+    return (int)(tx->cur - tx->start);
+}
+
 static inline __attribute__((always_inline)) int pno_decode_vec_core(
     pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
     unsigned fam, unsigned map, unsigned pp, unsigned w,
-    uint8_t opcode, uint64_t start_ip, pno_ins_t *out) {
+    uint8_t opcode, uint64_t start_ip, void *dst_ptr, const bool is_probe) {
     pno_form_t form;
     uint8_t modrm = 0;
     uint16_t vec_width, emit;
@@ -308,14 +524,31 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
     form = (pno_form_t)dispatch;
     emit = (uint16_t)(dispatch >> 16);
     if (fam == PNO_VEC_FAM_VEX && map == PNO_VEC_MAP_0F && opcode == 0x77) {
-        if (pfx->vex_pp != 0 || pfx->vex_w || pfx->vex_vvvv != 0)
+        if (pfx->vex_pp != 0 || pfx->vex_vvvv != 0)
             return PNO_DEC_INVALID;
         form = pfx->vex_l ? PNO_FORM_VEC_VZEROALL : PNO_FORM_VEC_VZEROUPPER;
-        emit = pno_vec_emit_tab[form];
     } else if (fam == PNO_VEC_FAM_LEGACY && map == PNO_VEC_MAP_ONE
                && (opcode == 0xa5 || opcode == 0xab)) {
         form = pno_string_form(mode, pfx, opcode);
-        emit = pno_vec_emit_tab[form];
+    } else if (fam == PNO_VEC_FAM_LEGACY) {
+        if (form == PNO_FORM_VEC_POPCNT_RG32_MG) {
+            uint8_t width = pno_vec_operand_width(mode, pfx);
+            form = width == 16 ? PNO_FORM_VEC_POPCNT_RG16_MG
+                 : (width == 64 ? PNO_FORM_VEC_POPCNT_RG64_MG : PNO_FORM_VEC_POPCNT_RG32_MG);
+        } else if (form == PNO_FORM_VEC_CRC32_RG32_MG8) {
+            if (mode == PNO_DEC_MODE_64 && (pfx->rex & PNO_REX_W))
+                form = PNO_FORM_VEC_CRC32_RG64_MG8;
+        } else if (form == PNO_FORM_VEC_CRC32_RG32_MG32) {
+            uint8_t width = pno_vec_operand_width(mode, pfx);
+            form = width == 16 ? PNO_FORM_VEC_CRC32_RG32_MG16
+                 : (width == 64 ? PNO_FORM_VEC_CRC32_RG64_MG64 : PNO_FORM_VEC_CRC32_RG32_MG32);
+        } else if (form == PNO_FORM_VEC_ADCX_RG32_MG) {
+            if (mode == PNO_DEC_MODE_64 && (pfx->rex & PNO_REX_W))
+                form = PNO_FORM_VEC_ADCX_RG64_MG;
+        } else if (form == PNO_FORM_VEC_ADOX_RG32_MG) {
+            if (mode == PNO_DEC_MODE_64 && (pfx->rex & PNO_REX_W))
+                form = PNO_FORM_VEC_ADOX_RG64_MG;
+        }
     }
 
     if (!(emit & 0xffu))
@@ -332,8 +565,15 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
         if (rc)
             return rc;
         vec_width = pno_vec_width(pfx, fam, (uint8_t)(emit >> 8));
-        rc = PNO_VEC_IMM_EMITTER(tx, pfx, start_ip, out, modrm,
-                                ((uint64_t)mode << 16) | vec_width);
+        rc = pno_vec_validate_meta(mode, pfx, fam, modrm, form, &vec_width);
+        if (rc)
+            return rc;
+        if (is_probe) {
+            rc = pno_vec_probe_imm64(tx, pfx, modrm);
+        } else {
+            rc = PNO_VEC_IMM_EMITTER(tx, pfx, start_ip, (pno_ins_t *)dst_ptr, modrm,
+                                    ((uint64_t)form << 40) | ((uint64_t)mode << 16) | vec_width);
+        }
     } else {
         if (emit & (PNO_VEC_HAS_MODRM << 8)) {
             rc = pno_tx_read_u8(tx, &modrm);
@@ -345,11 +585,20 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
             ? pno_vec_width(pfx, fam, vflags) : 0;
         if (form == PNO_FORM_VEC_VZEROUPPER || form == PNO_FORM_VEC_VZEROALL)
             vec_width = pno_vec_width(pfx, fam, vflags);
+        rc = pno_vec_validate_meta(mode, pfx, fam, modrm, form, &vec_width);
+        if (rc)
+            return rc;
 
-        /* info[15:0] is width, followed by mode, family and opcode bytes. */
+        /* info[15:0] is width, [23:16] mode, [31:24] family, [39:32] opcode, [55:40] form. */
         uint32_t tag = (uint32_t)mode | (fam << 8) | ((uint32_t)opcode << 16);
-        rc = pno_vec_emit_fn[(emit & 0xffu) - 1](tx, pfx, start_ip, out, modrm,
-                                               ((uint64_t)tag << 16) | vec_width);
+        if (is_probe) {
+            rc = pno_vec_probe_fn[(emit & 0xffu) - 1](tx, pfx, modrm,
+                                                      ((uint64_t)form << 40) | ((uint64_t)tag << 16) | vec_width);
+        } else {
+            rc = pno_vec_emit_fn[(emit & 0xffu) - 1](tx, pfx, start_ip,
+                                                     (pno_ins_t *)dst_ptr, modrm,
+                                                     ((uint64_t)form << 40) | ((uint64_t)tag << 16) | vec_width);
+        }
     }
     if (rc <= 0)
         return rc;
@@ -357,6 +606,8 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
      * keep the original guarded footer. No classified failure remains. */
     const int known_evex = __builtin_constant_p(fam) && fam == PNO_VEC_FAM_EVEX;
     const int known_vex = __builtin_constant_p(fam) && fam == PNO_VEC_FAM_VEX;
+    if (!known_vex && !known_evex && __builtin_expect(pfx->lock, 0))
+        return PNO_DEC_INVALID;
     uint8_t mask = PNO_MASK_NONE, zero = 0, evex_b = 0;
     if (known_evex) {
         if (pfx->evex_aaa)
@@ -364,28 +615,56 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
         zero = pfx->evex_z;
         evex_b = pfx->evex_b;
     }
-    /* A validated VEX/EVEX prefix rejects LOCK before entering this core. */
-    out->lock = known_vex || known_evex ? 0 : pfx->lock;
-    out->cc = PNO_CC_NONE;
-    out->ip = start_ip;
-    out->code_size = mode;
-    out->len = (uint8_t)rc;
-    out->form = form;
-    if (known_evex) {
-        out->mask = mask;
-        out->zero = zero;
-        out->vec_width = vec_width;
-        out->evex_b = evex_b;
+    /* VEX/EVEX reject LOCK during prefix collection; legacy vector forms reject it above. */
+    if (is_probe) {
+        pno_view_t *view = (pno_view_t *)dst_ptr;
+        view->lock = 0;
+        view->cc = PNO_CC_NONE;
+        view->ip = start_ip;
+        view->code_size = mode;
+        view->len = (uint8_t)rc;
+        view->form = form;
+        if (known_evex) {
+            view->mask = mask;
+            view->zero = zero;
+            view->vec_width = vec_width;
+            view->evex_b = evex_b;
+        } else {
+            view->mask = PNO_MASK_NONE;
+            view->zero = 0;
+            view->vec_width = vec_width;
+            view->evex_b = 0;
+            if (!known_vex && pfx->evex) {
+                if (pfx->evex_aaa)
+                    view->mask = pfx->evex_aaa;
+                view->zero = pfx->evex_z;
+                view->evex_b = pfx->evex_b;
+            }
+        }
     } else {
-        out->mask = PNO_MASK_NONE;
-        out->zero = 0;
-        out->vec_width = vec_width;
-        out->evex_b = 0;
-        if (!known_vex && pfx->evex) {
-            if (pfx->evex_aaa)
-                out->mask = pfx->evex_aaa;
-            out->zero = pfx->evex_z;
-            out->evex_b = pfx->evex_b;
+        pno_ins_t *out = (pno_ins_t *)dst_ptr;
+        out->lock = 0;
+        out->cc = PNO_CC_NONE;
+        out->ip = start_ip;
+        out->code_size = mode;
+        out->len = (uint8_t)rc;
+        out->form = form;
+        if (known_evex) {
+            out->mask = mask;
+            out->zero = zero;
+            out->vec_width = vec_width;
+            out->evex_b = evex_b;
+        } else {
+            out->mask = PNO_MASK_NONE;
+            out->zero = 0;
+            out->vec_width = vec_width;
+            out->evex_b = 0;
+            if (!known_vex && pfx->evex) {
+                if (pfx->evex_aaa)
+                    out->mask = pfx->evex_aaa;
+                out->zero = pfx->evex_z;
+                out->evex_b = pfx->evex_b;
+            }
         }
     }
     return rc;
@@ -396,7 +675,15 @@ int pno_decode_vec(
     unsigned fam, unsigned map, unsigned pp, unsigned w,
     uint8_t opcode, uint64_t start_ip, pno_ins_t *out) {
     return pno_decode_vec_core(tx, mode, pfx, fam, map, pp, w, opcode,
-                               start_ip, out);
+                               start_ip, out, false);
+}
+
+__attribute__((noinline, section(".pno_probe_vec"))) int pno_probe_vec(
+    pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
+    unsigned fam, unsigned map, unsigned pp, unsigned w,
+    uint8_t opcode, uint64_t start_ip, pno_view_t *out) {
+    return pno_decode_vec_core(tx, mode, pfx, fam, map, pp, w, opcode,
+                               start_ip, out, true);
 }
 
 /*
@@ -415,12 +702,12 @@ int pno_decode_vec(
  * Returns the length on success, 0 when the opcode is not a vector form (the
  * scalar handling continues), or a classified error.
  */
-PNO_NOINLINE int pno_vec_try_legacy_0f(
+static inline __attribute__((always_inline)) int pno_vec_try_legacy_0f_core(
     pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx, uint8_t opcode2,
-    uint64_t start_ip, pno_ins_t *out) {
+    uint64_t start_ip, void *dst_ptr, const bool is_probe) {
     unsigned vpp = pno_vec_pp(pfx);
-    /* Scalar conversions ignore 66 when F2/F3 selects 0F 2D. */
-    if (opcode2 == 0x2d && pfx->rep)
+    /* Scalar conversions, POPCNT, and 0F 38 extensions give F2/F3 priority over 66. */
+    if ((opcode2 == 0x2d || opcode2 == 0xb8 || opcode2 == PNO_OPCODE_ESCAPE_0F38) && pfx->rep)
         vpp = pfx->rep == 2 ? 2u : 3u;
     unsigned vw = (pfx->rex & PNO_REX_W) ? 1u : 0u;
     const uint8_t *save = tx->cur;
@@ -458,11 +745,23 @@ PNO_NOINLINE int pno_vec_try_legacy_0f(
     }
 
     rc = pno_decode_vec_core(tx, mode, pfx, PNO_VEC_FAM_LEGACY, vmap, vpp, vw, op3,
-                        start_ip, out);
+                        start_ip, dst_ptr, is_probe);
     if (rc > 0)
         return rc;
     tx->cur = save;
     return rc == PNO_DEC_UNSUPPORTED ? 0 : rc;
+}
+
+PNO_NOINLINE int pno_vec_try_legacy_0f(
+    pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx, uint8_t opcode2,
+    uint64_t start_ip, pno_ins_t *out) {
+    return pno_vec_try_legacy_0f_core(tx, mode, pfx, opcode2, start_ip, out, false);
+}
+
+__attribute__((noinline, section(".pno_probe_vec"))) int pno_vec_try_legacy_0f_probe(
+    pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx, uint8_t opcode2,
+    uint64_t start_ip, pno_view_t *out) {
+    return pno_vec_try_legacy_0f_core(tx, mode, pfx, opcode2, start_ip, out, true);
 }
 
 static PNO_NOINLINE int pno_vec_bmi_path(
@@ -480,26 +779,40 @@ static PNO_NOINLINE int pno_vec_bmi_path(
     return rc;
 }
 
+static __attribute__((noinline, section(".pno_probe_vec"))) int pno_vec_bmi_probe_path(
+    pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx, uint8_t opcode,
+    uint64_t start_ip, pno_view_t *out) {
+    pno_ins_t ins = { .mask = PNO_MASK_NONE };
+    int rc = pno_aux_decode_vex(tx, mode, pfx, pno_address_width(mode, pfx), opcode, &ins);
+    if (rc > 0) {
+        pno_finish_ins(tx, pfx, PNO_CC_NONE, start_ip, mode, &ins);
+        memcpy(out, &ins, sizeof(pno_view_t));
+    }
+    return rc;
+}
+
 /* VEX/EVEX instruction, including the BMI scalars that share the prefix. */
 static inline __attribute__((always_inline)) int pno_vec_prefix_core(
     pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx, uint8_t opcode,
-    uint64_t start_ip, pno_ins_t *out) {
+    uint64_t start_ip, void *dst_ptr, const bool is_probe) {
     int rc;
 
     if (pfx->evex) {
         return pno_decode_vec_core(tx, mode, pfx, PNO_VEC_FAM_EVEX, pfx->vex_map,
                               pfx->vex_pp, pfx->vex_w ? 1u : 0u, opcode,
-                              start_ip, out);
+                              start_ip, dst_ptr, is_probe);
     }
 
     rc = pno_decode_vec_core(tx, mode, pfx, PNO_VEC_FAM_VEX, pfx->vex_map,
                         pfx->vex_pp, pfx->vex_w ? 1u : 0u, opcode,
-                        start_ip, out);
+                        start_ip, dst_ptr, is_probe);
     if (rc > 0)
         return rc;
     if (rc != PNO_DEC_UNSUPPORTED)
         return rc;
-    return pno_vec_bmi_path(tx, mode, pfx, opcode, start_ip, out);
+    if (is_probe)
+        return pno_vec_bmi_probe_path(tx, mode, pfx, opcode, start_ip, (pno_view_t *)dst_ptr);
+    return pno_vec_bmi_path(tx, mode, pfx, opcode, start_ip, (pno_ins_t *)dst_ptr);
 }
 
 
@@ -507,7 +820,7 @@ static inline __attribute__((always_inline)) int pno_vec_prefix_core(
 PNO_NOINLINE int pno_vec_prefix_path(
     pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx, uint8_t opcode,
     uint64_t start_ip, pno_ins_t *out) {
-    return pno_vec_prefix_core(tx, mode, pfx, opcode, start_ip, out);
+    return pno_vec_prefix_core(tx, mode, pfx, opcode, start_ip, out, false);
 }
 
 /* Same checked prefix collector, without the scalar general decoder's frame.
@@ -523,7 +836,19 @@ PNO_NOINLINE int pno_vec_decode_bare64(
     rc = pno_collect_bare64_pfx(tx, &pfx, &opcode, PNO_DEC_MODE_64);
     if (rc)
         return rc;
-    return pno_vec_prefix_core(tx, PNO_DEC_MODE_64, &pfx, opcode, start_ip, out);
+    return pno_vec_prefix_core(tx, PNO_DEC_MODE_64, &pfx, opcode, start_ip, out, false);
+}
+
+__attribute__((noinline, section(".pno_probe_vec"))) int pno_vec_probe_bare64(
+    pno_dec_tx_t *tx, uint64_t start_ip, pno_dec_mode_t mode, pno_view_t *out) {
+    pno_pfx_t pfx = { .seg = PNO_REG_NONE };
+    uint8_t opcode;
+    int rc;
+    (void)mode;
+    rc = pno_collect_bare64_pfx(tx, &pfx, &opcode, PNO_DEC_MODE_64);
+    if (rc)
+        return rc;
+    return pno_vec_prefix_core(tx, PNO_DEC_MODE_64, &pfx, opcode, start_ip, out, true);
 }
 
 
@@ -582,10 +907,10 @@ int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_
     int rc;
     pno_form_t form = (pno_form_t)row;
     if (!form) {
-        if (tx->cur >= tx->end)
-            return PNO_DEC_TRUNCATED;
         if (!row)
             return PNO_DEC_UNSUPPORTED;
+        if (tx->cur >= tx->end)
+            return PNO_DEC_TRUNCATED;
         modrm = *tx->cur;
         row = pno_vec_group_row(row, modrm);
         if (!row)
@@ -595,28 +920,32 @@ int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_
             return PNO_DEC_TOO_LONG;
         ++tx->cur;
         form = (pno_form_t)row;
+        if ((pno_vec_meta_of(form)->vflags & PNO_VM_NO_LOCK) && pfx->lock)
+            return PNO_DEC_INVALID;
         /* Only register selector cells carry the packed-commit hint. */
         if (pno_mod(modrm) == 3 && (row & PNO_VEC_DISPATCH_X87_REG)) {
+            if (__builtin_expect(pfx->lock, 0))
+                return PNO_DEC_INVALID;
             rc = (int)(tx->cur - tx->start);
-            pno_x87_commit_regs(out, start_ip, (uint8_t)rc, mode, pfx->lock,
+            pno_x87_commit_regs(out, start_ip, (uint8_t)rc, mode, 0,
                                form, pno_rm(modrm),
                                (row & PNO_VEC_DISPATCH_X87_EXCHANGE) != 0);
             return rc;
         }
     }
     uint16_t emit = (uint16_t)(row >> 16);
-    if (opcode == 0xa5 || opcode == 0xab) {
+    if (opcode == 0xa5 || opcode == 0xab)
         form = pno_string_form(mode, pfx, opcode);
-        emit = pno_vec_emit_tab[form];
-    }
     uint64_t info = ((uint64_t)opcode << 32) | ((uint64_t)mode << 16);
     rc = pno_vec_emit_fn[(emit & 255u) - 1](tx, pfx, start_ip, out, modrm, info);
     if (rc <= 0)
         return rc;
+    if (__builtin_expect(pfx->lock, 0))
+        return PNO_DEC_INVALID;
     out->len = (uint8_t)rc;
     out->form = form;
     out->ip = start_ip;
-    out->lock = pfx->lock;
+    out->lock = 0;
     out->cc = PNO_CC_NONE;
     out->code_size = mode;
     out->mask = PNO_MASK_NONE;
@@ -624,308 +953,4 @@ int pno_decode_vec_onebyte(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_
     out->evex_b = 0;
     out->vec_width = 0;
     return rc;
-}
-
-/*
- * Dedicated length-and-metadata probe paths for bare 64-bit VEX/EVEX and
- * legacy F2/F3 0F vector instructions. Placed in .pno_decode_ext so the
- * full-decode vector layout stays untouched.
- */
-enum {
-    PNO_VPM_NO_MEM    = 0u,
-    PNO_VPM_RM        = 1u,
-    PNO_VPM_MEM_ONLY  = 2u,
-    PNO_VPM_REG_ONLY  = 3u,
-    PNO_VPM_RM_MASK   = 3u,
-    PNO_VPM_IMM8      = 1u << 2,
-    PNO_VPM_VVVV0     = 1u << 3,
-    PNO_VPM_L0        = 1u << 4,
-    PNO_VPM_W0        = 1u << 5,
-    PNO_VPM_MOD_UNSUP = 1u << 6,
-    PNO_VPM_LOCK_INV  = 1u << 7,
-    PNO_VPM_SPECIAL_MASK = PNO_VPM_VVVV0 | PNO_VPM_L0 | PNO_VPM_W0
-                         | PNO_VPM_MOD_UNSUP | PNO_VPM_LOCK_INV,
-};
-
-_Static_assert(PNO_VEC_EMIT_COUNT == 53, "pno_vec_probe_meta must match PNO_VEC_EMIT_COUNT");
-
-/* Compact 1-byte-per-emitter length & validation table matching vec_emitters.def. */
-static const uint8_t pno_vec_probe_meta[PNO_VEC_EMIT_X87_M80 + 1] = {
-    [0]  = PNO_VPM_NO_MEM,
-    [1]  = PNO_VPM_RM,
-    [2]  = PNO_VPM_RM,
-    [3]  = PNO_VPM_NO_MEM,
-    [4]  = PNO_VPM_RM,
-    [5]  = PNO_VPM_NO_MEM,
-    [6]  = PNO_VPM_NO_MEM,
-    [7]  = PNO_VPM_RM,
-    [8]  = PNO_VPM_RM | PNO_VPM_IMM8,
-    [9]  = PNO_VPM_RM | PNO_VPM_IMM8,
-    [10] = PNO_VPM_RM,
-    [11] = PNO_VPM_RM,
-    [12] = PNO_VPM_MEM_ONLY,
-    [13] = PNO_VPM_RM,
-    [14] = PNO_VPM_RM,
-    [15] = PNO_VPM_REG_ONLY,
-    [16] = PNO_VPM_MEM_ONLY,
-    [17] = PNO_VPM_RM | PNO_VPM_IMM8,
-    [18] = PNO_VPM_RM,
-    [19] = PNO_VPM_RM,
-    [20] = PNO_VPM_NO_MEM,
-    [21] = PNO_VPM_RM | PNO_VPM_IMM8,
-    [22] = PNO_VPM_MEM_ONLY,
-    [23] = PNO_VPM_REG_ONLY,
-    [24] = PNO_VPM_RM | PNO_VPM_IMM8,
-    [25] = PNO_VPM_RM,
-    [26] = PNO_VPM_REG_ONLY,
-    [27] = PNO_VPM_REG_ONLY | PNO_VPM_MOD_UNSUP,
-    [28] = PNO_VPM_REG_ONLY,
-    [29] = PNO_VPM_NO_MEM,
-    [30] = PNO_VPM_RM,
-    [31] = PNO_VPM_NO_MEM,
-    [32] = PNO_VPM_MEM_ONLY,
-    [33] = PNO_VPM_MEM_ONLY,
-    [34] = PNO_VPM_MEM_ONLY,
-    [35] = PNO_VPM_NO_MEM,
-    [36] = PNO_VPM_MEM_ONLY | PNO_VPM_MOD_UNSUP | PNO_VPM_VVVV0,
-    [37] = PNO_VPM_RM | PNO_VPM_IMM8,
-    [38] = PNO_VPM_RM | PNO_VPM_IMM8,
-    [39] = PNO_VPM_RM | PNO_VPM_VVVV0,
-    [40] = PNO_VPM_MEM_ONLY | PNO_VPM_VVVV0 | PNO_VPM_L0,
-    [41] = PNO_VPM_RM | PNO_VPM_VVVV0,
-    [42] = PNO_VPM_RM,
-    [43] = PNO_VPM_NO_MEM | PNO_VPM_LOCK_INV,
-    [44] = PNO_VPM_RM | PNO_VPM_LOCK_INV,
-    [45] = PNO_VPM_REG_ONLY | PNO_VPM_LOCK_INV,
-    [46] = PNO_VPM_MEM_ONLY | PNO_VPM_LOCK_INV,
-    [47] = PNO_VPM_REG_ONLY | PNO_VPM_LOCK_INV,
-    [48] = PNO_VPM_RM | PNO_VPM_IMM8 | PNO_VPM_VVVV0 | PNO_VPM_L0,
-    [49] = PNO_VPM_REG_ONLY | PNO_VPM_IMM8 | PNO_VPM_LOCK_INV,
-    [50] = PNO_VPM_REG_ONLY | PNO_VPM_LOCK_INV,
-    [51] = PNO_VPM_RM | PNO_VPM_IMM8 | PNO_VPM_VVVV0 | PNO_VPM_W0,
-    [52] = PNO_VPM_RM | PNO_VPM_LOCK_INV,
-    [53] = PNO_VPM_RM | PNO_VPM_LOCK_INV,
-    [PNO_VEC_EMIT_X87_M80] = PNO_VPM_MEM_ONLY,
-};
-
-static inline int pno_vec_probe_skip_mem64(pno_dec_tx_t *tx, uint8_t mod, uint8_t rm) {
-    const uint8_t *cur = tx->cur;
-    const uint8_t *start = tx->start;
-    const uint8_t *end = tx->end;
-    int disp32 = 0;
-
-    if (rm == 4) {
-        if (__builtin_expect((size_t)(cur - start) >= PNO_MAX_INSN_LEN, 0))
-            return PNO_DEC_TOO_LONG;
-        if (cur >= end)
-            return PNO_DEC_TRUNCATED;
-        uint8_t sib = *cur++;
-        if ((sib & 7u) == 5u && mod == 0)
-            disp32 = 1;
-    } else if (rm == 5 && mod == 0) {
-        disp32 = 1;
-    }
-
-    if (mod == 1) {
-        if (__builtin_expect((size_t)(cur - start) >= PNO_MAX_INSN_LEN, 0))
-            return PNO_DEC_TOO_LONG;
-        if (cur >= end)
-            return PNO_DEC_TRUNCATED;
-        cur++;
-    } else if (mod == 2 || disp32) {
-        if (__builtin_expect((size_t)(cur - start) + 4 > PNO_MAX_INSN_LEN, 0))
-            return PNO_DEC_TOO_LONG;
-        if (end - cur < 4)
-            return PNO_DEC_TRUNCATED;
-        cur += 4;
-    }
-
-    tx->cur = cur;
-    return 0;
-}
-
-static inline __attribute__((always_inline)) int pno_vec_probe_core(
-    pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
-    unsigned fam, unsigned map, unsigned pp, unsigned w,
-    uint8_t opcode, uint64_t start_ip, pno_view_t *out) {
-    pno_form_t form;
-    uint8_t modrm = 0;
-    uint16_t vec_width, emit;
-    uint32_t dispatch;
-    int rc;
-
-    rc = pno_vec_lookup(tx, fam, map, pp, w, opcode, &dispatch);
-    if (rc)
-        return rc;
-
-    form = (pno_form_t)dispatch;
-    emit = (uint16_t)(dispatch >> 16);
-    if (fam == PNO_VEC_FAM_VEX && map == PNO_VEC_MAP_0F && opcode == 0x77) {
-        if (pfx->vex_pp != 0 || pfx->vex_w || pfx->vex_vvvv != 0)
-            return PNO_DEC_INVALID;
-        form = pfx->vex_l ? PNO_FORM_VEC_VZEROALL : PNO_FORM_VEC_VZEROUPPER;
-        emit = pno_vec_emit_tab[form];
-    }
-
-    uint8_t emit_id = (uint8_t)(emit & 0xffu);
-    if (!emit_id)
-        return PNO_DEC_UNSUPPORTED;
-
-    uint8_t vflags = (uint8_t)(emit >> 8);
-    if (vflags & PNO_VEC_HAS_MODRM) {
-        rc = pno_tx_read_u8(tx, &modrm);
-        if (rc)
-            return rc;
-    }
-
-    uint8_t meta = pno_vec_probe_meta[emit_id];
-    uint8_t rm_mode = (uint8_t)(meta & PNO_VPM_RM_MASK);
-    uint8_t mod = pno_mod(modrm);
-
-    if (__builtin_expect(meta & PNO_VPM_SPECIAL_MASK, 0)) {
-        if ((meta & PNO_VPM_LOCK_INV) && pfx->lock)
-            return PNO_DEC_INVALID;
-        if (meta & PNO_VPM_MOD_UNSUP) {
-            if (rm_mode == PNO_VPM_REG_ONLY && mod != 3)
-                return PNO_DEC_UNSUPPORTED;
-            if (rm_mode == PNO_VPM_MEM_ONLY && mod == 3)
-                return PNO_DEC_UNSUPPORTED;
-        }
-        if ((meta & PNO_VPM_VVVV0) && pfx->vex_vvvv != 0)
-            return PNO_DEC_INVALID;
-        if ((meta & PNO_VPM_L0) && pfx->vex_l != 0)
-            return PNO_DEC_INVALID;
-        if ((meta & PNO_VPM_W0) && pfx->vex_w)
-            return PNO_DEC_INVALID;
-    }
-
-    if (rm_mode == PNO_VPM_RM) {
-        if (mod != 3) {
-            rc = pno_vec_probe_skip_mem64(tx, mod, pno_rm(modrm));
-            if (rc)
-                return rc;
-        }
-    } else if (rm_mode == PNO_VPM_MEM_ONLY) {
-        if (mod == 3)
-            return PNO_DEC_INVALID;
-        rc = pno_vec_probe_skip_mem64(tx, mod, pno_rm(modrm));
-        if (rc)
-            return rc;
-    } else if (rm_mode == PNO_VPM_REG_ONLY) {
-        if (mod != 3)
-            return PNO_DEC_INVALID;
-    }
-
-    if (meta & PNO_VPM_IMM8) {
-        if (__builtin_expect((size_t)(tx->cur - tx->start) >= PNO_MAX_INSN_LEN, 0))
-            return PNO_DEC_TOO_LONG;
-        if (tx->cur >= tx->end)
-            return PNO_DEC_TRUNCATED;
-        tx->cur++;
-    }
-
-    /* All fallible reads and validation checks have succeeded. */
-    vec_width = (vflags & PNO_VEC_HAS_VEC)
-        ? pno_vec_width(pfx, fam, vflags) : 0;
-    if (form == PNO_FORM_VEC_VZEROUPPER || form == PNO_FORM_VEC_VZEROALL)
-        vec_width = pno_vec_width(pfx, fam, vflags);
-
-    uint8_t len = (uint8_t)(tx->cur - tx->start);
-    out->ip = start_ip;
-    out->len = len;
-    out->cc = PNO_CC_NONE;
-    out->lock = (fam == PNO_VEC_FAM_VEX || fam == PNO_VEC_FAM_EVEX) ? 0 : pfx->lock;
-    out->code_size = mode;
-    out->form = form;
-    if (fam == PNO_VEC_FAM_EVEX) {
-        out->mask = pfx->evex_aaa ? pfx->evex_aaa : PNO_MASK_NONE;
-        out->zero = pfx->evex_z;
-        out->vec_width = vec_width;
-        out->evex_b = pfx->evex_b;
-    } else {
-        out->mask = PNO_MASK_NONE;
-        out->zero = 0;
-        out->vec_width = vec_width;
-        out->evex_b = 0;
-    }
-    return (int)len;
-}
-
-static __attribute__((noinline, cold, section(".pno_decode_ext"))) int pno_vec_probe_bmi_path(
-    pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx, uint8_t opcode,
-    uint64_t start_ip, pno_view_t *out) {
-    pno_ins_t ins;
-    int rc = pno_vec_bmi_path(tx, mode, pfx, opcode, start_ip, &ins);
-    if (rc > 0)
-        memcpy(out, &ins, sizeof(pno_view_t));
-    return rc;
-}
-
-__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_probe_bare64(
-    pno_dec_tx_t *tx, uint64_t start_ip, pno_dec_mode_t mode, pno_view_t *out) {
-    pno_pfx_t pfx = { .seg = PNO_REG_NONE };
-    uint8_t opcode;
-    int rc;
-    (void)mode;
-
-    rc = pno_collect_bare64_pfx(tx, &pfx, &opcode, PNO_DEC_MODE_64);
-    if (rc)
-        return rc;
-
-    if (pfx.evex) {
-        return pno_vec_probe_core(tx, PNO_DEC_MODE_64, &pfx, PNO_VEC_FAM_EVEX,
-                                  pfx.vex_map, pfx.vex_pp, pfx.vex_w ? 1u : 0u,
-                                  opcode, start_ip, out);
-    }
-
-    rc = pno_vec_probe_core(tx, PNO_DEC_MODE_64, &pfx, PNO_VEC_FAM_VEX,
-                            pfx.vex_map, pfx.vex_pp, pfx.vex_w ? 1u : 0u,
-                            opcode, start_ip, out);
-    if (rc > 0)
-        return rc;
-    if (rc != PNO_DEC_UNSUPPORTED)
-        return rc;
-    return pno_vec_probe_bmi_path(tx, PNO_DEC_MODE_64, &pfx, opcode, start_ip, out);
-}
-
-__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_probe_legacy_0f(
-    pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx, uint8_t opcode2,
-    uint64_t start_ip, pno_view_t *out) {
-    unsigned vpp = pno_vec_pp(pfx);
-    if (opcode2 == 0x2d && pfx->rep)
-        vpp = pfx->rep == 2 ? 2u : 3u;
-    unsigned vw = (pfx->rex & PNO_REX_W) ? 1u : 0u;
-    const uint8_t *save = tx->cur;
-    uint8_t op3 = opcode2;
-    unsigned vmap = PNO_VEC_MAP_0F;
-    int rc;
-
-    if (opcode2 == PNO_OPCODE_ESCAPE_0F38 || opcode2 == PNO_OPCODE_ESCAPE_0F3A) {
-        vmap = opcode2 == PNO_OPCODE_ESCAPE_0F38 ? PNO_VEC_MAP_0F38 : PNO_VEC_MAP_0F3A;
-        rc = pno_tx_read_u8(tx, &op3);
-        if (rc)
-            return rc;
-    } else if (opcode2 == PNO_OPCODE_ENDBR) {
-        vmap = PNO_VEC_MAP_0F;
-    } else if (pno_map_twobyte[opcode2].kind != PNO_ENC_NONE) {
-        return 0;
-    }
-
-    if ((opcode2 & 0xfeu) == 0x10) {
-        if (pfx->rep)
-            vpp = pfx->rep == 2 ? 2u : 3u;
-        if (__builtin_expect(pfx->lock, 0)) {
-            uint8_t ignored;
-            rc = pno_tx_read_u8(tx, &ignored);
-            tx->cur = save;
-            return rc ? rc : PNO_DEC_INVALID;
-        }
-    }
-
-    rc = pno_vec_probe_core(tx, mode, pfx, PNO_VEC_FAM_LEGACY, vmap, vpp, vw,
-                            op3, start_ip, out);
-    if (rc > 0)
-        return rc;
-    tx->cur = save;
-    return rc == PNO_DEC_UNSUPPORTED ? 0 : rc;
 }

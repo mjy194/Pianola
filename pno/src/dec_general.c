@@ -1,3 +1,4 @@
+#include <stdbool.h>
 #include "dec_internal.h"
 #include "dec_read.h"
 #include "dec_prefix.h"
@@ -87,7 +88,7 @@ static __attribute__((noinline, section(".pno_decode_ext"))) int pno_decode_reg_
     int rc = pno_tx_read_u8(tx, &imm);
     if (rc)
         return rc;
-    if (pfx->lock)
+    if (__builtin_expect(pfx->lock, 0))
         return PNO_DEC_INVALID;
     out->form = PNO_FORM_MOV_R8_IMM8;
     out->opd_kind[0] = PNO_OPD_REG;
@@ -136,7 +137,9 @@ __attribute__((noinline)) int pno_decode_general(
      */
     if (pfx.rep && opcode != PNO_OPCODE_ESCAPE_0F
         && !(opcode == PNO_OPCODE_NOP && pfx.rep == 2)
-        && opcode != PNO_OPCODE_RET && opcode != PNO_OPCODE_RET_IMM16)
+        && opcode != PNO_OPCODE_RET && opcode != PNO_OPCODE_RET_IMM16
+        && entry->kind != PNO_ENC_REL8 && entry->kind != PNO_ENC_REL32
+        && entry->kind != PNO_ENC_JCC_REL8 && entry->kind != PNO_ENC_JCXZ)
         return PNO_DEC_UNSUPPORTED;
 
     if (__builtin_expect(entry->kind == PNO_ENC_REG_IMM8, 0))
@@ -176,6 +179,8 @@ __attribute__((noinline)) int pno_decode_general(
         rc = pno_decode_rel(tx, start_ip, form, entry->kind, rel_width, mode, out);
         if (rc <= 0)
             return rc;
+        if (pfx.lock)
+            return PNO_DEC_INVALID;
         break;
     }
 
@@ -356,6 +361,8 @@ __attribute__((noinline)) int pno_decode_general(
         rc = pno_decode_rel(tx, start_ip, entry->form, entry->kind, 8, mode, out);
         if (rc <= 0)
             return rc;
+        if (pfx.lock)
+            return PNO_DEC_INVALID;
         break;
 
     case PNO_ENC_JCXZ: {
@@ -365,6 +372,8 @@ __attribute__((noinline)) int pno_decode_general(
         rc = pno_decode_rel(tx, start_ip, form, PNO_ENC_JCC_REL8, 8, mode, out);
         if (rc <= 0)
             return rc;
+        if (pfx.lock)
+            return PNO_DEC_INVALID;
         break;
     }
 
@@ -417,6 +426,7 @@ __attribute__((noinline)) int pno_decode_general(
         if (entry2->kind == PNO_ENC_NONE)
             return PNO_DEC_UNSUPPORTED;
         if (pfx.rep && entry2->kind != PNO_ENC_ENDBR
+            && entry2->kind != PNO_ENC_JCC_REL32
             && !(pfx.rep == 2 && (opcode2 == PNO_OPCODE_BSF || opcode2 == PNO_OPCODE_BSR)))
             return PNO_DEC_UNSUPPORTED;
 
@@ -428,6 +438,8 @@ __attribute__((noinline)) int pno_decode_general(
             rc = pno_decode_rel(tx, start_ip, form, entry2->kind, rel_width, mode, out);
             if (rc <= 0)
                 return rc;
+            if (pfx.lock)
+                return PNO_DEC_INVALID;
             break;
         }
         case PNO_ENC_NOP_RM: {
@@ -920,8 +932,11 @@ __attribute__((noinline)) int pno_decode_general(
             group_form16 = op_width == 16 ? pno_grp1_imm8s16[digit] : PNO_FORM_INVALID;
             break;
         default:
-            if (digit != 0)
+            if (digit != 0) {
+                if (digit == 7 && mod == 3 && rm == 0 && !pfx.lock)
+                    return PNO_DEC_UNSUPPORTED;
                 return PNO_DEC_INVALID;
+            }
             break;
         }
 
@@ -1151,9 +1166,46 @@ __attribute__((noinline)) int pno_decode_general(
         break;
     }
 
+    case PNO_ENC_INC_DEC_REG:
+        if (mode == PNO_DEC_MODE_64 || pfx.lock)
+            return PNO_DEC_INVALID;
+        out->form = op_width == 16 ? form16 : entry->form;
+        out->opd_kind[0] = PNO_OPD_REG;
+        out->reg[0] = pno_gpr(0, (uint8_t)(opcode & 7));
+        break;
+
+    case PNO_ENC_LOAD_FAR_PTR: {
+        uint8_t modrm, mod, reg, rm;
+
+        if (mode == PNO_DEC_MODE_64)
+            return PNO_DEC_INVALID;
+        rc = pno_tx_read_u8(tx, &modrm);
+        if (rc)
+            return rc;
+        mod = (uint8_t)(modrm >> 6);
+        reg = (uint8_t)((modrm >> 3) & 7);
+        rm = (uint8_t)(modrm & 7);
+        if (mod == 3)
+            return PNO_DEC_INVALID;
+        rc = pno_modrm_rm_to(tx, &pfx, mode, mod, rm, op_width, addr_width, out, 1);
+        if (rc)
+            return rc;
+        if (pfx.lock)
+            return PNO_DEC_INVALID;
+        out->form = op_width == 16 ? form16 : entry->form;
+        out->opd_kind[0] = PNO_OPD_REG;
+        out->reg[0] = pno_gpr(0, reg);
+        break;
+    }
+
     case PNO_ENC_NONE:
     default:
         return PNO_DEC_INVALID;
+    }
+
+    if (__builtin_expect(pfx.lock, 0)) {
+        if (!pno_form_lockable[out->form] || out->opd_kind[0] != PNO_OPD_MEM)
+            return PNO_DEC_INVALID;
     }
 
     pno_finish_ins(tx, &pfx, cc, start_ip, mode, out);
@@ -1181,10 +1233,11 @@ void pno_finish_ins(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_cc_t cc,
     out->len = len;
 }
 
-/* Full decode after a leading F2. The scalar double move, add and multiply
- * emitters finish every fallible read before writing their operands. */
-__attribute__((noinline, section(".pno_decode_ext"))) int pno_decode_f2_sd64(
-    pno_dec_tx_t *tx, uint64_t ip, pno_ins_t *out) {
+/* Full decode or lightweight probe after a leading F2. The scalar double
+ * move, add and multiply emitters finish every fallible read before writing
+ * their output. */
+static inline __attribute__((always_inline)) int pno_f2_sd64_core(
+    pno_dec_tx_t *tx, uint64_t ip, void *dst_ptr, const bool is_probe) {
     const uint8_t *p = tx->start + 1;
     pno_pfx_t pfx = { .seg = PNO_REG_NONE, .rep = 1 };
     if (p < tx->end && *p >= PNO_PFX_REX_FIRST && *p <= PNO_PFX_REX_LAST)
@@ -1193,38 +1246,88 @@ __attribute__((noinline, section(".pno_decode_ext"))) int pno_decode_f2_sd64(
         return 0;
     uint8_t opcode = p[1];
     tx->cur = p + 2;
-    if ((opcode & 0xfeu) == 0x10 || opcode == 0x58 || opcode == 0x59)
+    if ((opcode & 0xfeu) == 0x10 || opcode == 0x58 || opcode == 0x59) {
+        if (is_probe)
+            return pno_probe_vec(tx, PNO_DEC_MODE_64, &pfx, PNO_VEC_FAM_LEGACY,
+                                 PNO_VEC_MAP_0F, 3, (pfx.rex & PNO_REX_W) != 0,
+                                 opcode, ip, (pno_view_t *)dst_ptr);
         return pno_decode_vec(tx, PNO_DEC_MODE_64, &pfx, PNO_VEC_FAM_LEGACY,
                               PNO_VEC_MAP_0F, 3, (pfx.rex & PNO_REX_W) != 0,
-                              opcode, ip, out);
+                              opcode, ip, (pno_ins_t *)dst_ptr);
+    }
 
     /* Other mandatory-F2 vector forms reuse the prefix, with staging.
      * A scalar sibling or unknown row still goes through general decode. */
-    pno_ins_t staged;
-    int rc = pno_vec_try_legacy_0f(tx, PNO_DEC_MODE_64, &pfx, opcode, ip, &staged);
-    if (rc > 0)
-        *out = staged;
-    else if (rc == 0)
-        tx->cur = tx->start;
-    return rc;
+    if (is_probe) {
+        pno_view_t staged;
+        int rc = pno_vec_try_legacy_0f_probe(tx, PNO_DEC_MODE_64, &pfx, opcode, ip, &staged);
+        if (rc > 0)
+            *(pno_view_t *)dst_ptr = staged;
+        else if (rc == 0)
+            tx->cur = tx->start;
+        return rc;
+    } else {
+        pno_ins_t staged;
+        int rc = pno_vec_try_legacy_0f(tx, PNO_DEC_MODE_64, &pfx, opcode, ip, &staged);
+        if (rc > 0)
+            *(pno_ins_t *)dst_ptr = staged;
+        else if (rc == 0)
+            tx->cur = tx->start;
+        return rc;
+    }
+}
+
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_decode_f2_sd64(
+    pno_dec_tx_t *tx, uint64_t ip, pno_ins_t *out) {
+    return pno_f2_sd64_core(tx, ip, out, false);
+}
+
+__attribute__((noinline, section(".pno_probe_ext"))) int pno_probe_f2_sd64(
+    pno_dec_tx_t *tx, uint64_t ip, pno_view_t *out) {
+    return pno_f2_sd64_core(tx, ip, out, true);
 }
 
 /* Canonical F3 [REX] 0F reuses the existing vector selector, except MOVSS:
  * its two forms need only addressing, followed by whole result block stores.
  * All forms retain the caller's transaction buffer and shared error ordering. */
-__attribute__((noinline, section(".pno_decode_ext"))) int pno_decode_f3_0f64(
-    pno_dec_tx_t *tx, uint64_t ip, pno_ins_t *out, uint8_t rex, uint8_t opcode) {
+static inline __attribute__((always_inline)) int pno_f3_0f64_core(
+    pno_dec_tx_t *tx, uint64_t ip, void *dst_ptr, uint8_t rex, uint8_t opcode,
+    const bool is_probe) {
     if ((opcode & 0xfeu) != 0x10) {
         /* Reuse the canonical prefix for other vector forms. Scalar and
          * unrecognized opcodes decline to the caller's general fallback. */
         pno_pfx_t pfx = { .seg = PNO_REG_NONE, .rep = 2, .rex = rex };
-        return pno_vec_try_legacy_0f(tx, PNO_DEC_MODE_64, &pfx, opcode, ip, out);
+        if (is_probe)
+            return pno_vec_try_legacy_0f_probe(tx, PNO_DEC_MODE_64, &pfx, opcode,
+                                               ip, (pno_view_t *)dst_ptr);
+        return pno_vec_try_legacy_0f(tx, PNO_DEC_MODE_64, &pfx, opcode,
+                                     ip, (pno_ins_t *)dst_ptr);
     }
     uint8_t modrm;
     int rc = pno_tx_read_u8(tx, &modrm);
     if (rc)
         return rc;
     unsigned mod = modrm >> 6;
+    if (is_probe) {
+        if (mod != 3) {
+            rc = pno_probe_skip_mem(tx, (uint8_t)mod, (uint8_t)(modrm & 7), 64);
+            if (rc)
+                return rc;
+        }
+        /* No input reads or classified failures remain. */
+        uint8_t len = (uint8_t)(tx->cur - tx->start);
+        pno_form_t form = (opcode == 0x10)
+            ? PNO_FORM_VEC_MOVSS_RV_MV : PNO_FORM_VEC_MOVSS_MV_RV;
+        pno_view_t *view = (pno_view_t *)dst_ptr;
+        uint64_t header = len | ((uint64_t)PNO_CC_NONE << 8)
+            | ((uint64_t)PNO_DEC_MODE_64 << 24) | ((uint64_t)form << 32)
+            | ((uint64_t)PNO_MASK_NONE << 48);
+        view->ip = ip;
+        memcpy((char *)view + 8, &header, sizeof(header));
+        pno_set_vec_attrs(view, 128, 0);
+        return len;
+    }
+    pno_ins_t *out = (pno_ins_t *)dst_ptr;
     pno_reg_t reg = (pno_reg_t)(PNO_REG_XMM0 + ((modrm >> 3) & 7)
         + ((rex & PNO_REX_R) ? 8 : 0));
     pno_reg_t rm = (pno_reg_t)(PNO_REG_XMM0 + (modrm & 7)
@@ -1266,6 +1369,16 @@ __attribute__((noinline, section(".pno_decode_ext"))) int pno_decode_f3_0f64(
     }
     out->imm = 0;
     return len;
+}
+
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_decode_f3_0f64(
+    pno_dec_tx_t *tx, uint64_t ip, pno_ins_t *out, uint8_t rex, uint8_t opcode) {
+    return pno_f3_0f64_core(tx, ip, out, rex, opcode, false);
+}
+
+__attribute__((noinline, section(".pno_probe_ext"))) int pno_probe_f3_0f64(
+    pno_dec_tx_t *tx, uint64_t ip, pno_view_t *out, uint8_t rex, uint8_t opcode) {
+    return pno_f3_0f64_core(tx, ip, out, rex, opcode, true);
 }
 
 /* Legacy modes have their own register/width state. The public entries route
