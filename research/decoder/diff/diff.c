@@ -275,9 +275,18 @@ static int coverage_extension_matches(const iced_t *exp, const pno_ins_t *got,
         || !strcmp(exp->code, "Fyl2xp1") || !strcmp(exp->code, "Movlps_m64_xmm")
         || !strncmp(exp->code, "Andnps_", 7) || !strncmp(exp->code, "Unpcklps_", 9)
         || !strncmp(exp->code, "Mulpd_", 6) || !strncmp(exp->code, "Addpd_", 6)
+        || !strncmp(exp->code, "Subpd_", 6) || !strncmp(exp->code, "Divpd_", 6)
+        || !strncmp(exp->code, "Packuswb_", 9) || !strncmp(exp->code, "Pinsrw_", 7)
+        || !strncmp(exp->code, "Psrlw_", 6) || !strncmp(exp->code, "Psllw_", 6)
+        || !strncmp(exp->code, "Psrld_", 6)
+        || !strcmp(exp->code, "Fcmovb_st0_sti") || !strcmp(exp->code, "Fcmovu_st0_sti")
+        || !strcmp(exp->code, "Fcmovnb_st0_sti") || !strcmp(exp->code, "Fdiv_m32fp")
+        || !strcmp(exp->code, "Fst_m64fp") || !strcmp(exp->code, "Xend")
+        || !strncmp(exp->code, "Popcnt_", 7) || !strncmp(exp->code, "Crc32_", 6)
+        || !strncmp(exp->code, "Adcx_", 5) || !strncmp(exp->code, "Adox_", 5)
         || !strncmp(exp->code, "VEX_Vaddss_", 11);
     int x87_extension = name && (!strcmp(name, "FCOMPP") || !strcmp(name, "FPREM1") || !strcmp(name, "FUCOMPP") || !strcmp(name, "FLDL2T") || !strcmp(name, "FDIV") || !strcmp(name, "FLDLG2") || !strcmp(name, "FLDL2E")
-        || !strcmp(name, "FCMOVBE")
+        || !strcmp(name, "FCMOVBE") || !strcmp(name, "FCMOVB") || !strcmp(name, "FCMOVU") || !strcmp(name, "FCMOVNB") || !strcmp(name, "FST")
         || !strcmp(name, "FFREEP")
         || !strcmp(name, "FLDLN2")
         || !strcmp(name, "FXTRACT")
@@ -287,10 +296,14 @@ static int coverage_extension_matches(const iced_t *exp, const pno_ins_t *got,
         || !strcmp(name, "FCMOVE") || !strcmp(name, "FISTP") || !strcmp(name, "FCOMP") || !strcmp(name, "FSUB") || !strcmp(name, "FDIVRP")
         || !strcmp(name, "FSUBR") || !strcmp(name, "FCMOVNBE") || !strcmp(name, "FCMOVNE") || !strcmp(name, "FNCLEX")
         || !strcmp(name, "FYL2XP1") || !strcmp(name, "FSQRT") || !strcmp(name, "FPATAN") || !strcmp(name, "FRNDINT"));
+    int scalar_ext = name && (!strcmp(name, "XEND") || !strcmp(name, "POPCNT")
+        || !strcmp(name, "CRC32") || !strcmp(name, "ADCX") || !strcmp(name, "ADOX"));
     int mxcsr_extension = name && (!strcmp(name, "VSTMXCSR") || !strcmp(name, "VLDMXCSR"));
     int packed_vector = name && (!strcmp(name, "CVTSS2SI") || !strcmp(name, "MINSS") || !strcmp(name, "ADDPS") || !strcmp(name, "CVTSD2SI") || !strcmp(name, "VUNPCKHPD") || !strcmp(name, "VPERMILPD") || !strcmp(name, "CVTPD2PS") || !strcmp(name, "CVTTPD2DQ") || !strcmp(name, "CVTDQ2PD") || !strcmp(name, "VCVTPD2PS") || !strcmp(name, "VFMADD213PD") || !strcmp(name, "VMOVDDUP") || !strcmp(name, "VFMADD132PD") || !strcmp(name, "VUNPCKLPD") || !strcmp(name, "VMULPD")
+        || !strcmp(name, "SUBPD") || !strcmp(name, "DIVPD") || !strcmp(name, "PACKUSWB")
+        || !strcmp(name, "PINSRW") || !strcmp(name, "PSRLW") || !strcmp(name, "PSLLW") || !strcmp(name, "PSRLD")
         || !strcmp(name, "VXORPS") || !strcmp(name, "VXORPD") || !strcmp(name, "VBLENDVPD"));
-    if (!name || (!coverage_expected && !x87_extension && !mxcsr_extension && !packed_vector
+    if (!name || (!coverage_expected && !x87_extension && !scalar_ext && !mxcsr_extension && !packed_vector
         && strcmp(name, "VEXTRACTPS") && strcmp(name, "VMULSD") && strcmp(name, "VMOVSD")
         && strcmp(name, "VADDSD") && strcmp(name, "VDIVSS") && strcmp(name, "VDIVSD")
         && strcmp(name, "VUCOMISD") && strcmp(name, "VCOMISD") && strcmp(name, "CVTSD2SS")
@@ -342,8 +355,37 @@ static int coverage_extension_matches(const iced_t *exp, const pno_ins_t *got,
             : got->form == PNO_FORM_VEC_FDIVR_MS_MS ? "Fdivr_st0_sti" : NULL;
         if (!expected || strcmp(exp->code, expected)) return 0;
     }
-    if (!strcmp(name, "FDIV") && fd->op_count == 1
-        && strcmp(exp->code, "Fdiv_m64fp")) return 0;
+    if (!strcmp(name, "FDIV") && fd->op_count == 1) {
+        const char *expected = got->form == PNO_FORM_VEC_FDIV_M32 ? "Fdiv_m32fp"
+            : got->form == PNO_FORM_VEC_FDIV_M64 ? "Fdiv_m64fp" : NULL;
+        if (!expected || strcmp(exp->code, expected)) return 0;
+    }
+    if (!strcmp(name, "FST") && fd->op_count == 1
+        && strcmp(exp->code, "Fst_m64fp")) return 0;
+    if (!strcmp(name, "POPCNT")) {
+        const char *expected = got->form == PNO_FORM_VEC_POPCNT_RG16_MG ? "Popcnt_r16_rm16"
+            : got->form == PNO_FORM_VEC_POPCNT_RG32_MG ? "Popcnt_r32_rm32"
+            : got->form == PNO_FORM_VEC_POPCNT_RG64_MG ? "Popcnt_r64_rm64" : NULL;
+        if (!expected || strcmp(exp->code, expected)) return 0;
+    }
+    if (!strcmp(name, "CRC32")) {
+        const char *expected = got->form == PNO_FORM_VEC_CRC32_RG32_MG8 ? "Crc32_r32_rm8"
+            : got->form == PNO_FORM_VEC_CRC32_RG64_MG8 ? "Crc32_r64_rm8"
+            : got->form == PNO_FORM_VEC_CRC32_RG32_MG16 ? "Crc32_r32_rm16"
+            : got->form == PNO_FORM_VEC_CRC32_RG32_MG32 ? "Crc32_r32_rm32"
+            : got->form == PNO_FORM_VEC_CRC32_RG64_MG64 ? "Crc32_r64_rm64" : NULL;
+        if (!expected || strcmp(exp->code, expected)) return 0;
+    }
+    if (!strcmp(name, "ADCX")) {
+        const char *expected = got->form == PNO_FORM_VEC_ADCX_RG32_MG ? "Adcx_r32_rm32"
+            : got->form == PNO_FORM_VEC_ADCX_RG64_MG ? "Adcx_r64_rm64" : NULL;
+        if (!expected || strcmp(exp->code, expected)) return 0;
+    }
+    if (!strcmp(name, "ADOX")) {
+        const char *expected = got->form == PNO_FORM_VEC_ADOX_RG32_MG ? "Adox_r32_rm32"
+            : got->form == PNO_FORM_VEC_ADOX_RG64_MG ? "Adox_r64_rm64" : NULL;
+        if (!expected || strcmp(exp->code, expected)) return 0;
+    }
     if (!strcmp(name, "FSUB") && fd->op_count == 1) {
         const char *expected = got->form == PNO_FORM_VEC_FSUB_M32 ? "Fsub_m32fp"
             : got->form == PNO_FORM_VEC_FSUB_M64 ? "Fsub_m64fp" : NULL;
@@ -396,7 +438,7 @@ static int coverage_extension_matches(const iced_t *exp, const pno_ins_t *got,
     if (!strncmp(code, "VEX_", 4)) code += 4;
     else if (!strncmp(code, "EVEX_", 5)) code += 5;
     size_t n = strcspn(code, "_");
-    unsigned expected_width = (x87_extension || mxcsr_extension) ? 0
+    unsigned expected_width = (x87_extension || scalar_ext || mxcsr_extension) ? 0
         : (strstr(exp->code, "_zmm")) ? 512
         : (strstr(exp->code, "_ymm")) ? 256 : 128;
     if (strlen(name) != n || got->vec_width != expected_width) return 0;

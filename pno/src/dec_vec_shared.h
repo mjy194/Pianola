@@ -39,7 +39,7 @@ static inline void pno_vec_scale_disp_form(
  * Index register is XMM0..31 (idx == 4 is valid; 64-bit extends via REX.X
  * and EVEX.V'). Commits directly to `out` only after all fallible reads pass.
  */
-static __attribute__((noinline)) int pno_vec_modrm_vsib(
+static __attribute__((noinline, unused)) int pno_vec_modrm_vsib(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
     uint8_t mod, uint8_t rm, uint8_t addr_width, uint16_t vsib_width,
     uint8_t *out_vidx, pno_ins_t *out) {

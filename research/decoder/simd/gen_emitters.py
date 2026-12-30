@@ -30,6 +30,7 @@ SPECIAL_OPS = {
     'FDIVR_REVERSE',
     'FFREEP',
     'FNSTSW_MEM',
+    'CRC32_RM8',
     'F2XM1', 'FDIVR', 'UNPCKHPD',
     'MOVMSKPS', 'MOVMSKPD', 'MOVHLPS', 'MOVHPS_RV_ME', 'PMOVMSKB',
     'FXCH', 'FUCOMI', 'FUCOMIP', 'FCOMI', 'FCOMIP', 'FCMOVE',
@@ -70,6 +71,21 @@ def cluster(forms):
         vflags = fd['vflags']
         emission_op = {
             'MOVUPD': 'UNPCKHPD',
+            'SUBPD': 'UNPCKHPD',
+            'DIVPD': 'UNPCKHPD',
+            'PACKUSWB': 'UNPCKHPD',
+            'PINSRW': 'UNPCKHPD',
+            'PSRLW': 'UNPCKHPD',
+            'PSLLW': 'UNPCKHPD',
+            'PSRLD': 'UNPCKHPD',
+            'POPCNT': 'UNPCKHPD',
+            'ADCX': 'UNPCKHPD',
+            'ADOX': 'UNPCKHPD',
+            'CRC32': 'UNPCKHPD',
+            'XEND': 'F2XM1',
+            'FCMOVB': 'FDIVR',
+            'FCMOVU': 'FDIVR',
+            'FCMOVNB': 'FDIVR',
             'CVTSS2SI': 'UNPCKHPD',
             'MINSS': 'UNPCKHPD',
             'ADDPS': 'UNPCKHPD',
@@ -99,8 +115,10 @@ def cluster(forms):
             emission_op = "FMUL"
         if name == 'FDIVR_STI_ST0':
             emission_op = 'FDIVR_REVERSE'
-        if name in ('FDIV_M64', 'FDIVR_M32', 'FDIVR_M64', 'FSUBR_M64', 'FNSTSW_M16'):
+        if name in ('FDIV_M64', 'FDIV_M32', 'FST_M64', 'FDIVR_M32', 'FDIVR_M64', 'FSUBR_M64', 'FNSTSW_M16'):
             emission_op = 'FNSTSW_MEM'
+        if name in ('CRC32_RG32_MG8', 'CRC32_RG64_MG8'):
+            emission_op = 'CRC32_RM8'
         if name == 'MOVHPS_RV_ME':
             emission_op = 'MOVHPS_RV_ME'
 
@@ -260,7 +278,10 @@ def slot_lines(i, op, s, c, is_vsib, gather_no_alias, vsib_half,
     if c == 'PNO_RC_MEM' or memory_only:
         return parse, store_mem
     if c == 'PNO_RC_GPR':
-        value = 'pno_gpr(pfx->rex & PNO_REX_B, pno_rm(modrm))'
+        if op == 'CRC32_RM8':
+            value = 'pno_reg8(pfx, pno_rm(modrm), pfx->rex & PNO_REX_B)'
+        else:
+            value = 'pno_gpr(pfx->rex & PNO_REX_B, pno_rm(modrm))'
     else:
         ext = ' + pno_rm_ext(pfx)' if c == 'PNO_RC_VEC' else ''
         value = f'pno_vec_reg({c}, pno_rm(modrm){ext})'
@@ -529,7 +550,7 @@ def main():
         split_imm_shape = sib_shape and not op
         extension = (is_vsib
                      or op in ('PEXTRW', 'FDIVR_REVERSE', 'FFREEP', 'FNSTSW_MEM',
-                               'F2XM1', 'FDIVR', 'UNPCKHPD')
+                               'CRC32_RM8', 'F2XM1', 'FDIVR', 'UNPCKHPD')
                      or any(src == 'PNO_SRC_IS4' for src, _ in sc))
         body = render_emitter_body(
             op, sc, is_vsib, gather_no_alias, vsib_half,

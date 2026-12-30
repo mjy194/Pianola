@@ -885,7 +885,178 @@ static int pno_vec_emit_h23(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h24(
+int pno_vec_emit_h24(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
+    pno_ins_t *, uint8_t, uint64_t);
+#else
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h24(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
+    pno_ins_t *out, uint8_t modrm, uint64_t info) {
+    uint16_t vec_width = (uint16_t)info;
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    unsigned fam = (tag >> 8) & 255u;
+    uint8_t opcode = (uint8_t)(tag >> 16);
+    uint16_t form_id = (uint16_t)(info >> 40);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;
+    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
+    pno_ins_t mem_1;
+    if (pno_mod(modrm) != 3) {
+        uint8_t addr_width = pno_address_width(mode, pfx);
+        rc = pno_vec_modrm_mem(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, &mem_1);
+        if (rc) return rc;
+        pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, &mem_1);
+    }
+    uint8_t imm_2;
+    rc = pno_tx_read_u8(tx, &imm_2);
+    if (rc) return rc;
+    uint8_t len = (uint8_t)(tx->cur - tx->start);
+    /* No input reads or classified failures below this point. */
+    out->opd_kind[0] = PNO_OPD_REG;
+    out->reg[0] = pno_vec_reg(PNO_RC_VEC, pno_reg(modrm) + pno_reg_ext(pfx));
+    if (pno_mod(modrm) == 3) {
+        out->opd_kind[1] = PNO_OPD_REG;
+        out->reg[1] = pno_gpr(pfx->rex & PNO_REX_B, pno_rm(modrm));
+    } else {
+        out->opd_kind[1] = PNO_OPD_MEM;
+        out->mem_flags = mem_1.mem_flags;
+        out->mem_base = mem_1.mem_base;
+        out->mem_index = mem_1.mem_index;
+        out->mem_segment = mem_1.mem_segment;
+        out->mem_disp = mem_1.mem_disp;
+    }
+    out->opd_kind[2] = PNO_OPD_IMM;
+    out->imm = imm_2;
+    if (pno_mod(modrm) != 3)
+        pno_fixup_ip_rel(out, start_ip, len);
+    {
+        for (int j_ = 3; j_ < 4; j_++)
+            out->opd_kind[j_] = PNO_OPD_NONE;
+        return (int)len;
+    }
+}
+
+#endif /* PNO_VEC_EXT_IMPL */
+
+#ifndef PNO_VEC_EXT_IMPL
+int pno_vec_emit_h25(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
+    pno_ins_t *, uint8_t, uint64_t);
+#else
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h25(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
+    pno_ins_t *out, uint8_t modrm, uint64_t info) {
+    uint16_t vec_width = (uint16_t)info;
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    unsigned fam = (tag >> 8) & 255u;
+    uint8_t opcode = (uint8_t)(tag >> 16);
+    uint16_t form_id = (uint16_t)(info >> 40);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;
+    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
+    uint8_t len = (uint8_t)(tx->cur - tx->start);
+    /* No input reads or classified failures below this point. */
+    out->opd_kind[0] = PNO_OPD_REG;
+    out->reg[0] = (1) ? PNO_REG_ST0 : pno_vec_reg(PNO_RC_X87, pno_rm(modrm));
+    out->opd_kind[1] = PNO_OPD_REG;
+    out->reg[1] = (0) ? PNO_REG_ST0 : pno_vec_reg(PNO_RC_X87, pno_rm(modrm));
+    {
+        for (int j_ = 2; j_ < 4; j_++)
+            out->opd_kind[j_] = PNO_OPD_NONE;
+        return (int)len;
+    }
+}
+
+#endif /* PNO_VEC_EXT_IMPL */
+
+#ifndef PNO_VEC_EXT_IMPL
+int pno_vec_emit_h26(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
+    pno_ins_t *, uint8_t, uint64_t);
+#else
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h26(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
+    pno_ins_t *out, uint8_t modrm, uint64_t info) {
+    uint16_t vec_width = (uint16_t)info;
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    unsigned fam = (tag >> 8) & 255u;
+    uint8_t opcode = (uint8_t)(tag >> 16);
+    uint16_t form_id = (uint16_t)(info >> 40);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;
+    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
+    if (pno_mod(modrm) != 3) {
+        uint8_t addr_width = pno_address_width(mode, pfx);
+        rc = pno_vec_modrm_mem(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, out);
+        if (rc) return rc;
+        pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, out);
+    }
+    uint8_t len = (uint8_t)(tx->cur - tx->start);
+    /* No input reads or classified failures below this point. */
+    out->opd_kind[0] = PNO_OPD_REG;
+    out->reg[0] = pno_gpr(pfx->rex & PNO_REX_R, pno_reg(modrm));
+    if (pno_mod(modrm) == 3) {
+        out->opd_kind[1] = PNO_OPD_REG;
+        out->reg[1] = pno_gpr(pfx->rex & PNO_REX_B, pno_rm(modrm));
+    } else {
+        out->opd_kind[1] = PNO_OPD_MEM;
+    }
+    if (pno_mod(modrm) != 3)
+        pno_fixup_ip_rel(out, start_ip, len);
+    {
+        for (int j_ = 2; j_ < 4; j_++)
+            out->opd_kind[j_] = PNO_OPD_NONE;
+        return (int)len;
+    }
+}
+
+#endif /* PNO_VEC_EXT_IMPL */
+
+#ifndef PNO_VEC_EXT_IMPL
+int pno_vec_emit_h27(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
+    pno_ins_t *, uint8_t, uint64_t);
+#else
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h27(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
+    pno_ins_t *out, uint8_t modrm, uint64_t info) {
+    uint16_t vec_width = (uint16_t)info;
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    unsigned fam = (tag >> 8) & 255u;
+    uint8_t opcode = (uint8_t)(tag >> 16);
+    uint16_t form_id = (uint16_t)(info >> 40);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;
+    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
+    if (pno_mod(modrm) != 3) {
+        uint8_t addr_width = pno_address_width(mode, pfx);
+        rc = pno_vec_modrm_mem(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, out);
+        if (rc) return rc;
+        pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, out);
+    }
+    uint8_t len = (uint8_t)(tx->cur - tx->start);
+    /* No input reads or classified failures below this point. */
+    out->opd_kind[0] = PNO_OPD_REG;
+    out->reg[0] = pno_gpr(pfx->rex & PNO_REX_R, pno_reg(modrm));
+    if (pno_mod(modrm) == 3) {
+        out->opd_kind[1] = PNO_OPD_REG;
+        out->reg[1] = pno_reg8(pfx, pno_rm(modrm), pfx->rex & PNO_REX_B);
+    } else {
+        out->opd_kind[1] = PNO_OPD_MEM;
+    }
+    if (pno_mod(modrm) != 3)
+        pno_fixup_ip_rel(out, start_ip, len);
+    {
+        for (int j_ = 2; j_ < 4; j_++)
+            out->opd_kind[j_] = PNO_OPD_NONE;
+        return (int)len;
+    }
+}
+
+#endif /* PNO_VEC_EXT_IMPL */
+
+#ifndef PNO_VEC_EXT_IMPL
+static int pno_vec_emit_h28(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -927,7 +1098,7 @@ static int pno_vec_emit_h24(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h25(
+static int pno_vec_emit_h29(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -967,7 +1138,7 @@ static int pno_vec_emit_h25(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h26(
+static int pno_vec_emit_h30(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1001,7 +1172,7 @@ static int pno_vec_emit_h26(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h27(
+static int pno_vec_emit_h31(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1041,7 +1212,7 @@ static int pno_vec_emit_h27(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h28(
+static int pno_vec_emit_h32(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1081,7 +1252,7 @@ static int pno_vec_emit_h28(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h29(
+static int pno_vec_emit_h33(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1132,7 +1303,7 @@ static int pno_vec_emit_h29(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h30(
+static int pno_vec_emit_h34(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1183,7 +1354,7 @@ static int pno_vec_emit_h30(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h31(
+static int pno_vec_emit_h35(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1219,7 +1390,7 @@ static int pno_vec_emit_h31(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h32(
+static int pno_vec_emit_h36(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1261,7 +1432,7 @@ static int pno_vec_emit_h32(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h33(
+static int pno_vec_emit_h37(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1312,7 +1483,7 @@ static int pno_vec_emit_h33(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static __attribute__((noinline)) int pno_vec_emit_h34_memory(
+static __attribute__((noinline)) int pno_vec_emit_h38_memory(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1351,33 +1522,33 @@ static __attribute__((noinline)) int pno_vec_emit_h34_memory(
     }
 }
 
-static __attribute__((noinline)) int pno_vec_emit_h34_sib(
+static __attribute__((noinline)) int pno_vec_emit_h38_sib(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     if ((modrm & 7u) != 4 || (unsigned)(pno_mod(modrm) - 1u) >= 2u)
-        return pno_vec_emit_h34_memory(tx, pfx, start_ip, out, modrm, info);
+        return pno_vec_emit_h38_memory(tx, pfx, start_ip, out, modrm, info);
     pno_dec_mode_t mode = (pno_dec_mode_t)((info >> 16) & 255u);
     if (__builtin_expect(mode != PNO_DEC_MODE_64, 0))
-        return pno_vec_emit_h34_memory(tx, pfx, start_ip, out, modrm, info);
+        return pno_vec_emit_h38_memory(tx, pfx, start_ip, out, modrm, info);
     return pno_vec_emit_sib_imm(tx, pfx, out, modrm, info, pno_address_width(mode, pfx));
 }
 
-#define PNO_VEC_IMM_EMIT_ID 34u
-#define PNO_VEC_IMM_EMITTER pno_vec_emit_h34
-static inline __attribute__((always_inline)) int pno_vec_emit_h34(
+#define PNO_VEC_IMM_EMIT_ID 38u
+#define PNO_VEC_IMM_EMITTER pno_vec_emit_h38
+static inline __attribute__((always_inline)) int pno_vec_emit_h38(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     if (modrm >= 0xc0)
         return pno_vec_emit_reg_imm(tx, pfx, start_ip, out, modrm, info);
     if ((modrm & 0xc7) == 5 && ((info >> 16) & 255u) == PNO_DEC_MODE_64)
         return pno_vec_emit_ip_imm(tx, pfx, start_ip, out, modrm, info);
-    return pno_vec_emit_h34_sib(tx, pfx, start_ip, out, modrm, info);
+    return pno_vec_emit_h38_sib(tx, pfx, start_ip, out, modrm, info);
 }
 
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h35(
+static int pno_vec_emit_h39(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1419,7 +1590,7 @@ static int pno_vec_emit_h35(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h36(
+static int pno_vec_emit_h40(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1461,7 +1632,7 @@ static int pno_vec_emit_h36(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h37(
+static int pno_vec_emit_h41(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1497,10 +1668,10 @@ static int pno_vec_emit_h37(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-int pno_vec_emit_h38(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
+int pno_vec_emit_h42(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
     pno_ins_t *, uint8_t, uint64_t);
 #else
-__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h38(
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h42(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1543,10 +1714,10 @@ __attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h38(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-int pno_vec_emit_h39(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
+int pno_vec_emit_h43(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
     pno_ins_t *, uint8_t, uint64_t);
 #else
-__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h39(
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h43(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1589,7 +1760,7 @@ __attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h39(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h40(
+static int pno_vec_emit_h44(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1640,7 +1811,7 @@ static int pno_vec_emit_h40(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h41(
+static int pno_vec_emit_h45(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1691,7 +1862,7 @@ static int pno_vec_emit_h41(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h42(
+static int pno_vec_emit_h46(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1742,10 +1913,10 @@ static int pno_vec_emit_h42(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-int pno_vec_emit_h43(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
+int pno_vec_emit_h47(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
     pno_ins_t *, uint8_t, uint64_t);
 #else
-__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h43(
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h47(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1796,10 +1967,10 @@ __attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h43(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-int pno_vec_emit_h44(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
+int pno_vec_emit_h48(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
     pno_ins_t *, uint8_t, uint64_t);
 #else
-__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h44(
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h48(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1850,7 +2021,7 @@ __attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h44(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h45(
+static int pno_vec_emit_h49(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1892,7 +2063,7 @@ static int pno_vec_emit_h45(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h46(
+static int pno_vec_emit_h50(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -1943,158 +2114,6 @@ static int pno_vec_emit_h46(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-int pno_vec_emit_h47(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
-    pno_ins_t *, uint8_t, uint64_t);
-#else
-__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h47(
-    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
-    pno_ins_t *out, uint8_t modrm, uint64_t info) {
-    uint16_t vec_width = (uint16_t)info;
-    uint32_t tag = (uint32_t)(info >> 16);
-    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
-    unsigned fam = (tag >> 8) & 255u;
-    uint8_t opcode = (uint8_t)(tag >> 16);
-    uint16_t form_id = (uint16_t)(info >> 40);
-    int rc;
-    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;
-    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
-    pno_ins_t mem_1;
-    uint8_t addr_width = pno_address_width(mode, pfx);
-    uint8_t vidx_ = 0;
-    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width ? vec_width : 128u), &vidx_, &mem_1);
-    if (rc) return rc;
-    unsigned g_dest_ = pno_reg(modrm) + pno_reg_ext(pfx);
-    if (g_dest_ == vidx_) return PNO_DEC_INVALID;
-    pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, &mem_1);
-    uint8_t len = (uint8_t)(tx->cur - tx->start);
-    /* No input reads or classified failures below this point. */
-    out->opd_kind[0] = PNO_OPD_REG;
-    out->reg[0] = pno_vec_reg(PNO_RC_VEC, pno_reg(modrm) + pno_reg_ext(pfx));
-    out->opd_kind[1] = PNO_OPD_MEM;
-    out->mem_flags = mem_1.mem_flags;
-    out->mem_base = mem_1.mem_base;
-    out->mem_index = mem_1.mem_index;
-    out->mem_segment = mem_1.mem_segment;
-    out->mem_disp = mem_1.mem_disp;
-    {
-        for (int j_ = 2; j_ < 4; j_++)
-            out->opd_kind[j_] = PNO_OPD_NONE;
-        return (int)len;
-    }
-}
-
-#endif /* PNO_VEC_EXT_IMPL */
-
-#ifndef PNO_VEC_EXT_IMPL
-int pno_vec_emit_h48(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
-    pno_ins_t *, uint8_t, uint64_t);
-#else
-__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h48(
-    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
-    pno_ins_t *out, uint8_t modrm, uint64_t info) {
-    uint16_t vec_width = (uint16_t)info;
-    uint32_t tag = (uint32_t)(info >> 16);
-    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
-    unsigned fam = (tag >> 8) & 255u;
-    uint8_t opcode = (uint8_t)(tag >> 16);
-    uint16_t form_id = (uint16_t)(info >> 40);
-    int rc;
-    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;
-    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
-    uint8_t addr_width = pno_address_width(mode, pfx);
-    uint8_t vidx_ = 0;
-    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width ? vec_width : 128u), &vidx_, out);
-    if (rc) return rc;
-    pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, out);
-    uint8_t len = (uint8_t)(tx->cur - tx->start);
-    /* No input reads or classified failures below this point. */
-    out->opd_kind[0] = PNO_OPD_MEM;
-    out->opd_kind[1] = PNO_OPD_REG;
-    out->reg[1] = pno_vec_reg(PNO_RC_VEC, pno_reg(modrm) + pno_reg_ext(pfx));
-    {
-        for (int j_ = 2; j_ < 4; j_++)
-            out->opd_kind[j_] = PNO_OPD_NONE;
-        return (int)len;
-    }
-}
-
-#endif /* PNO_VEC_EXT_IMPL */
-
-#ifndef PNO_VEC_EXT_IMPL
-int pno_vec_emit_h49(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
-    pno_ins_t *, uint8_t, uint64_t);
-#else
-__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h49(
-    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
-    pno_ins_t *out, uint8_t modrm, uint64_t info) {
-    uint16_t vec_width = (uint16_t)info;
-    uint32_t tag = (uint32_t)(info >> 16);
-    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
-    unsigned fam = (tag >> 8) & 255u;
-    uint8_t opcode = (uint8_t)(tag >> 16);
-    uint16_t form_id = (uint16_t)(info >> 40);
-    int rc;
-    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;
-    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
-    pno_ins_t mem_0;
-    uint8_t addr_width = pno_address_width(mode, pfx);
-    uint8_t vidx_ = 0;
-    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width ? vec_width : 128u), &vidx_, &mem_0);
-    if (rc) return rc;
-    unsigned g_dest_ = pno_reg(modrm) + pno_reg_ext(pfx);
-    if (g_dest_ == vidx_) return PNO_DEC_INVALID;
-    pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, &mem_0);
-    uint8_t len = (uint8_t)(tx->cur - tx->start);
-    /* No input reads or classified failures below this point. */
-    out->opd_kind[0] = PNO_OPD_MEM;
-    out->mem_flags = mem_0.mem_flags;
-    out->mem_base = mem_0.mem_base;
-    out->mem_index = mem_0.mem_index;
-    out->mem_segment = mem_0.mem_segment;
-    out->mem_disp = mem_0.mem_disp;
-    {
-        for (int j_ = 1; j_ < 4; j_++)
-            out->opd_kind[j_] = PNO_OPD_NONE;
-        return (int)len;
-    }
-}
-
-#endif /* PNO_VEC_EXT_IMPL */
-
-#ifndef PNO_VEC_EXT_IMPL
-int pno_vec_emit_h50(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
-    pno_ins_t *, uint8_t, uint64_t);
-#else
-__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h50(
-    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
-    pno_ins_t *out, uint8_t modrm, uint64_t info) {
-    uint16_t vec_width = (uint16_t)info;
-    uint32_t tag = (uint32_t)(info >> 16);
-    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
-    unsigned fam = (tag >> 8) & 255u;
-    uint8_t opcode = (uint8_t)(tag >> 16);
-    uint16_t form_id = (uint16_t)(info >> 40);
-    int rc;
-    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;
-    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
-    uint8_t addr_width = pno_address_width(mode, pfx);
-    uint8_t vidx_ = 0;
-    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width ? vec_width : 128u), &vidx_, out);
-    if (rc) return rc;
-    pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, out);
-    uint8_t len = (uint8_t)(tx->cur - tx->start);
-    /* No input reads or classified failures below this point. */
-    out->opd_kind[0] = PNO_OPD_MEM;
-    {
-        for (int j_ = 1; j_ < 4; j_++)
-            out->opd_kind[j_] = PNO_OPD_NONE;
-        return (int)len;
-    }
-}
-
-#endif /* PNO_VEC_EXT_IMPL */
-
-#ifndef PNO_VEC_EXT_IMPL
 int pno_vec_emit_h51(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
     pno_ins_t *, uint8_t, uint64_t);
 #else
@@ -2113,7 +2132,7 @@ __attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h51(
     pno_ins_t mem_1;
     uint8_t addr_width = pno_address_width(mode, pfx);
     uint8_t vidx_ = 0;
-    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width == 512u ? 256u : 128u), &vidx_, &mem_1);
+    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width ? vec_width : 128u), &vidx_, &mem_1);
     if (rc) return rc;
     unsigned g_dest_ = pno_reg(modrm) + pno_reg_ext(pfx);
     if (g_dest_ == vidx_) return PNO_DEC_INVALID;
@@ -2155,7 +2174,7 @@ __attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h52(
     (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
     uint8_t addr_width = pno_address_width(mode, pfx);
     uint8_t vidx_ = 0;
-    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width == 512u ? 256u : 128u), &vidx_, out);
+    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width ? vec_width : 128u), &vidx_, out);
     if (rc) return rc;
     pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, out);
     uint8_t len = (uint8_t)(tx->cur - tx->start);
@@ -2191,7 +2210,7 @@ __attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h53(
     pno_ins_t mem_0;
     uint8_t addr_width = pno_address_width(mode, pfx);
     uint8_t vidx_ = 0;
-    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width == 512u ? 256u : 128u), &vidx_, &mem_0);
+    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width ? vec_width : 128u), &vidx_, &mem_0);
     if (rc) return rc;
     unsigned g_dest_ = pno_reg(modrm) + pno_reg_ext(pfx);
     if (g_dest_ == vidx_) return PNO_DEC_INVALID;
@@ -2231,6 +2250,158 @@ __attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h54(
     (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
     uint8_t addr_width = pno_address_width(mode, pfx);
     uint8_t vidx_ = 0;
+    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width ? vec_width : 128u), &vidx_, out);
+    if (rc) return rc;
+    pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, out);
+    uint8_t len = (uint8_t)(tx->cur - tx->start);
+    /* No input reads or classified failures below this point. */
+    out->opd_kind[0] = PNO_OPD_MEM;
+    {
+        for (int j_ = 1; j_ < 4; j_++)
+            out->opd_kind[j_] = PNO_OPD_NONE;
+        return (int)len;
+    }
+}
+
+#endif /* PNO_VEC_EXT_IMPL */
+
+#ifndef PNO_VEC_EXT_IMPL
+int pno_vec_emit_h55(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
+    pno_ins_t *, uint8_t, uint64_t);
+#else
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h55(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
+    pno_ins_t *out, uint8_t modrm, uint64_t info) {
+    uint16_t vec_width = (uint16_t)info;
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    unsigned fam = (tag >> 8) & 255u;
+    uint8_t opcode = (uint8_t)(tag >> 16);
+    uint16_t form_id = (uint16_t)(info >> 40);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;
+    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
+    pno_ins_t mem_1;
+    uint8_t addr_width = pno_address_width(mode, pfx);
+    uint8_t vidx_ = 0;
+    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width == 512u ? 256u : 128u), &vidx_, &mem_1);
+    if (rc) return rc;
+    unsigned g_dest_ = pno_reg(modrm) + pno_reg_ext(pfx);
+    if (g_dest_ == vidx_) return PNO_DEC_INVALID;
+    pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, &mem_1);
+    uint8_t len = (uint8_t)(tx->cur - tx->start);
+    /* No input reads or classified failures below this point. */
+    out->opd_kind[0] = PNO_OPD_REG;
+    out->reg[0] = pno_vec_reg(PNO_RC_VEC, pno_reg(modrm) + pno_reg_ext(pfx));
+    out->opd_kind[1] = PNO_OPD_MEM;
+    out->mem_flags = mem_1.mem_flags;
+    out->mem_base = mem_1.mem_base;
+    out->mem_index = mem_1.mem_index;
+    out->mem_segment = mem_1.mem_segment;
+    out->mem_disp = mem_1.mem_disp;
+    {
+        for (int j_ = 2; j_ < 4; j_++)
+            out->opd_kind[j_] = PNO_OPD_NONE;
+        return (int)len;
+    }
+}
+
+#endif /* PNO_VEC_EXT_IMPL */
+
+#ifndef PNO_VEC_EXT_IMPL
+int pno_vec_emit_h56(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
+    pno_ins_t *, uint8_t, uint64_t);
+#else
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h56(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
+    pno_ins_t *out, uint8_t modrm, uint64_t info) {
+    uint16_t vec_width = (uint16_t)info;
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    unsigned fam = (tag >> 8) & 255u;
+    uint8_t opcode = (uint8_t)(tag >> 16);
+    uint16_t form_id = (uint16_t)(info >> 40);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;
+    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
+    uint8_t addr_width = pno_address_width(mode, pfx);
+    uint8_t vidx_ = 0;
+    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width == 512u ? 256u : 128u), &vidx_, out);
+    if (rc) return rc;
+    pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, out);
+    uint8_t len = (uint8_t)(tx->cur - tx->start);
+    /* No input reads or classified failures below this point. */
+    out->opd_kind[0] = PNO_OPD_MEM;
+    out->opd_kind[1] = PNO_OPD_REG;
+    out->reg[1] = pno_vec_reg(PNO_RC_VEC, pno_reg(modrm) + pno_reg_ext(pfx));
+    {
+        for (int j_ = 2; j_ < 4; j_++)
+            out->opd_kind[j_] = PNO_OPD_NONE;
+        return (int)len;
+    }
+}
+
+#endif /* PNO_VEC_EXT_IMPL */
+
+#ifndef PNO_VEC_EXT_IMPL
+int pno_vec_emit_h57(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
+    pno_ins_t *, uint8_t, uint64_t);
+#else
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h57(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
+    pno_ins_t *out, uint8_t modrm, uint64_t info) {
+    uint16_t vec_width = (uint16_t)info;
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    unsigned fam = (tag >> 8) & 255u;
+    uint8_t opcode = (uint8_t)(tag >> 16);
+    uint16_t form_id = (uint16_t)(info >> 40);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;
+    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
+    pno_ins_t mem_0;
+    uint8_t addr_width = pno_address_width(mode, pfx);
+    uint8_t vidx_ = 0;
+    rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width == 512u ? 256u : 128u), &vidx_, &mem_0);
+    if (rc) return rc;
+    unsigned g_dest_ = pno_reg(modrm) + pno_reg_ext(pfx);
+    if (g_dest_ == vidx_) return PNO_DEC_INVALID;
+    pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, &mem_0);
+    uint8_t len = (uint8_t)(tx->cur - tx->start);
+    /* No input reads or classified failures below this point. */
+    out->opd_kind[0] = PNO_OPD_MEM;
+    out->mem_flags = mem_0.mem_flags;
+    out->mem_base = mem_0.mem_base;
+    out->mem_index = mem_0.mem_index;
+    out->mem_segment = mem_0.mem_segment;
+    out->mem_disp = mem_0.mem_disp;
+    {
+        for (int j_ = 1; j_ < 4; j_++)
+            out->opd_kind[j_] = PNO_OPD_NONE;
+        return (int)len;
+    }
+}
+
+#endif /* PNO_VEC_EXT_IMPL */
+
+#ifndef PNO_VEC_EXT_IMPL
+int pno_vec_emit_h58(pno_dec_tx_t *, const pno_pfx_t *, uint64_t,
+    pno_ins_t *, uint8_t, uint64_t);
+#else
+__attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h58(
+    pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
+    pno_ins_t *out, uint8_t modrm, uint64_t info) {
+    uint16_t vec_width = (uint16_t)info;
+    uint32_t tag = (uint32_t)(info >> 16);
+    pno_dec_mode_t mode = (pno_dec_mode_t)(tag & 255u);
+    unsigned fam = (tag >> 8) & 255u;
+    uint8_t opcode = (uint8_t)(tag >> 16);
+    uint16_t form_id = (uint16_t)(info >> 40);
+    int rc;
+    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;
+    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;
+    uint8_t addr_width = pno_address_width(mode, pfx);
+    uint8_t vidx_ = 0;
     rc = pno_vec_modrm_vsib(tx, pfx, mode, pno_mod(modrm), pno_rm(modrm), addr_width, (uint16_t)(vec_width == 512u ? 256u : 128u), &vidx_, out);
     if (rc) return rc;
     pno_vec_scale_disp_form(pfx, pno_mod(modrm), form_id, vec_width, out);
@@ -2247,7 +2418,7 @@ __attribute__((noinline, section(".pno_decode_ext"))) int pno_vec_emit_h54(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h55(
+static int pno_vec_emit_h59(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -2287,7 +2458,7 @@ static int pno_vec_emit_h55(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h56(
+static int pno_vec_emit_h60(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -2327,7 +2498,7 @@ static int pno_vec_emit_h56(
 #endif /* PNO_VEC_EXT_IMPL */
 
 #ifndef PNO_VEC_EXT_IMPL
-static int pno_vec_emit_h57(
+static int pno_vec_emit_h61(
     pno_dec_tx_t *tx, const pno_pfx_t *pfx, uint64_t start_ip,
     pno_ins_t *out, uint8_t modrm, uint64_t info) {
     uint16_t vec_width = (uint16_t)info;
@@ -2440,6 +2611,10 @@ static const pno_vec_emit_fn_t pno_vec_emit_fn[] = {
     pno_vec_emit_h55,
     pno_vec_emit_h56,
     pno_vec_emit_h57,
+    pno_vec_emit_h58,
+    pno_vec_emit_h59,
+    pno_vec_emit_h60,
+    pno_vec_emit_h61,
     /* Selector-specific m80 memory constructor; see dec_tables.c. */
     pno_x87_m80,
 };

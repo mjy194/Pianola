@@ -6187,6 +6187,622 @@
       "fixed128": 0,
       "mem_w": 0,
       "no_lock": 0
+    },
+    {
+      "name": "SUBPD_RV_MV",
+      "op": "SUBPD",
+      "nops": 2,
+      "isa": "SSE2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_VEC"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_VEC"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 0,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "DIVPD_RV_MV",
+      "op": "DIVPD",
+      "nops": 2,
+      "isa": "SSE2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_VEC"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_VEC"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 0,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "PINSRW_RV_MG_II",
+      "op": "PINSRW",
+      "nops": 3,
+      "isa": "SSE2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_VEC"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_IMM",
+          "PNO_RC_IMM"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 32,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "PSRLD_MV_II",
+      "op": "PSRLD",
+      "nops": 2,
+      "isa": "SSE2",
+      "sc": [
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_VEC"
+        ],
+        [
+          "PNO_SRC_IMM",
+          "PNO_RC_IMM"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 0,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "FCMOVB_MS_MS",
+      "op": "FCMOVB",
+      "nops": 2,
+      "isa": "BASE",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_X87"
+        ],
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_X87"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 0,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "FCMOVU_MS_MS",
+      "op": "FCMOVU",
+      "nops": 2,
+      "isa": "BASE",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_X87"
+        ],
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_X87"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 0,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "FCMOVNB_MS_MS",
+      "op": "FCMOVNB",
+      "nops": 2,
+      "isa": "BASE",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_X87"
+        ],
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_X87"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 0,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "FDIV_M32",
+      "op": "FDIV",
+      "nops": 1,
+      "isa": "BASE",
+      "sc": [
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_MEM"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 0,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "FST_M64",
+      "op": "FST",
+      "nops": 1,
+      "isa": "BASE",
+      "sc": [
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_MEM"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 0,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "XEND_DNONE",
+      "op": "XEND",
+      "nops": 0,
+      "isa": "BASE",
+      "sc": [
+        [
+          "PNO_SRC_DISCARD",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 0,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "POPCNT_RG16_MG",
+      "op": "POPCNT",
+      "nops": 2,
+      "isa": "SSE4_2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 16,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "POPCNT_RG32_MG",
+      "op": "POPCNT",
+      "nops": 2,
+      "isa": "SSE4_2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 32,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "POPCNT_RG64_MG",
+      "op": "POPCNT",
+      "nops": 2,
+      "isa": "SSE4_2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 64,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "CRC32_RG32_MG8",
+      "op": "CRC32",
+      "nops": 2,
+      "isa": "SSE4_2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 32,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "CRC32_RG64_MG8",
+      "op": "CRC32",
+      "nops": 2,
+      "isa": "SSE4_2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 64,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "CRC32_RG32_MG16",
+      "op": "CRC32",
+      "nops": 2,
+      "isa": "SSE4_2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 32,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "CRC32_RG32_MG32",
+      "op": "CRC32",
+      "nops": 2,
+      "isa": "SSE4_2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 32,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "CRC32_RG64_MG64",
+      "op": "CRC32",
+      "nops": 2,
+      "isa": "SSE4_2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 64,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "ADCX_RG32_MG",
+      "op": "ADCX",
+      "nops": 2,
+      "isa": "BASE",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 32,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "ADCX_RG64_MG",
+      "op": "ADCX",
+      "nops": 2,
+      "isa": "BASE",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 64,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "ADOX_RG32_MG",
+      "op": "ADOX",
+      "nops": 2,
+      "isa": "BASE",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 32,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "ADOX_RG64_MG",
+      "op": "ADOX",
+      "nops": 2,
+      "isa": "BASE",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 64,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
     }
   ],
   "tab": [
@@ -7749,6 +8365,96 @@
       ],
       "opcode": 230,
       "form": "CVTDQ2PD_RV_MV"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F",
+        "66",
+        "WIG"
+      ],
+      "opcode": 92,
+      "form": "SUBPD_RV_MV"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F",
+        "66",
+        "WIG"
+      ],
+      "opcode": 94,
+      "form": "DIVPD_RV_MV"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F",
+        "66",
+        "WIG"
+      ],
+      "opcode": 196,
+      "form": "PINSRW_RV_MG_II"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F",
+        "F3",
+        "WIG"
+      ],
+      "opcode": 184,
+      "form": "POPCNT_RG32_MG"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F",
+        "F3",
+        "W1"
+      ],
+      "opcode": 184,
+      "form": "POPCNT_RG32_MG"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F38",
+        "66",
+        "WIG"
+      ],
+      "opcode": 246,
+      "form": "ADCX_RG32_MG"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F38",
+        "F3",
+        "WIG"
+      ],
+      "opcode": 246,
+      "form": "ADOX_RG32_MG"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F38",
+        "F2",
+        "WIG"
+      ],
+      "opcode": 240,
+      "form": "CRC32_RG32_MG8"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F38",
+        "F2",
+        "WIG"
+      ],
+      "opcode": 241,
+      "form": "CRC32_RG32_MG32"
     }
   ],
   "dtab": [
@@ -9143,6 +9849,90 @@
       "sel": 5,
       "mod3": 0,
       "form": "FSUBR_M64"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F",
+        "66",
+        "WIG"
+      ],
+      "opcode": 114,
+      "sel": 2,
+      "mod3": 1,
+      "form": "PSRLD_MV_II"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F",
+        "NP",
+        "WIG"
+      ],
+      "opcode": 1,
+      "sel": 213,
+      "mod3": 1,
+      "form": "XEND_DNONE"
+    },
+    {
+      "key": [
+        "legacy",
+        "one",
+        "NP",
+        "WIG"
+      ],
+      "opcode": 216,
+      "sel": 6,
+      "mod3": 0,
+      "form": "FDIV_M32"
+    },
+    {
+      "key": [
+        "legacy",
+        "one",
+        "NP",
+        "WIG"
+      ],
+      "opcode": 218,
+      "sel": 0,
+      "mod3": 1,
+      "form": "FCMOVB_MS_MS"
+    },
+    {
+      "key": [
+        "legacy",
+        "one",
+        "NP",
+        "WIG"
+      ],
+      "opcode": 218,
+      "sel": 3,
+      "mod3": 1,
+      "form": "FCMOVU_MS_MS"
+    },
+    {
+      "key": [
+        "legacy",
+        "one",
+        "NP",
+        "WIG"
+      ],
+      "opcode": 219,
+      "sel": 0,
+      "mod3": 1,
+      "form": "FCMOVNB_MS_MS"
+    },
+    {
+      "key": [
+        "legacy",
+        "one",
+        "NP",
+        "WIG"
+      ],
+      "opcode": 221,
+      "sel": 2,
+      "mod3": 0,
+      "form": "FST_M64"
     }
   ]
 }

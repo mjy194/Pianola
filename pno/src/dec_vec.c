@@ -472,6 +472,25 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
     } else if (fam == PNO_VEC_FAM_LEGACY && map == PNO_VEC_MAP_ONE
                && (opcode == 0xa5 || opcode == 0xab)) {
         form = pno_string_form(mode, pfx, opcode);
+    } else if (fam == PNO_VEC_FAM_LEGACY) {
+        if (form == PNO_FORM_VEC_POPCNT_RG32_MG) {
+            uint8_t width = pno_vec_operand_width(mode, pfx);
+            form = width == 16 ? PNO_FORM_VEC_POPCNT_RG16_MG
+                 : (width == 64 ? PNO_FORM_VEC_POPCNT_RG64_MG : PNO_FORM_VEC_POPCNT_RG32_MG);
+        } else if (form == PNO_FORM_VEC_CRC32_RG32_MG8) {
+            if (mode == PNO_DEC_MODE_64 && (pfx->rex & PNO_REX_W))
+                form = PNO_FORM_VEC_CRC32_RG64_MG8;
+        } else if (form == PNO_FORM_VEC_CRC32_RG32_MG32) {
+            uint8_t width = pno_vec_operand_width(mode, pfx);
+            form = width == 16 ? PNO_FORM_VEC_CRC32_RG32_MG16
+                 : (width == 64 ? PNO_FORM_VEC_CRC32_RG64_MG64 : PNO_FORM_VEC_CRC32_RG32_MG32);
+        } else if (form == PNO_FORM_VEC_ADCX_RG32_MG) {
+            if (mode == PNO_DEC_MODE_64 && (pfx->rex & PNO_REX_W))
+                form = PNO_FORM_VEC_ADCX_RG64_MG;
+        } else if (form == PNO_FORM_VEC_ADOX_RG32_MG) {
+            if (mode == PNO_DEC_MODE_64 && (pfx->rex & PNO_REX_W))
+                form = PNO_FORM_VEC_ADOX_RG64_MG;
+        }
     }
 
     if (!(emit & 0xffu))
@@ -583,8 +602,8 @@ PNO_NOINLINE int pno_vec_try_legacy_0f(
     pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx, uint8_t opcode2,
     uint64_t start_ip, pno_ins_t *out) {
     unsigned vpp = pno_vec_pp(pfx);
-    /* Scalar conversions ignore 66 when F2/F3 selects 0F 2D. */
-    if (opcode2 == 0x2d && pfx->rep)
+    /* Scalar conversions, POPCNT, and 0F 38 extensions give F2/F3 priority over 66. */
+    if ((opcode2 == 0x2d || opcode2 == 0xb8 || opcode2 == PNO_OPCODE_ESCAPE_0F38) && pfx->rep)
         vpp = pfx->rep == 2 ? 2u : 3u;
     unsigned vw = (pfx->rex & PNO_REX_W) ? 1u : 0u;
     const uint8_t *save = tx->cur;
