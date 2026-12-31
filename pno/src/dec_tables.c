@@ -127,6 +127,11 @@ const uint8_t pno_vec_keyid[PNO_VEC_KEY_PACKED] = {
 #include "vec_keyid.def"
 #undef PNO_VEC_KEYID
 };
+const uint8_t pno_vec_legacy_pfx_policy[3][PNO_MAP_SIZE] = {
+#define PNO_VEC_LEGACY_PFX(map_idx, opcode, policy) [map_idx][opcode] = (uint8_t)(policy),
+#include "vec_legacy_pfx.def"
+#undef PNO_VEC_LEGACY_PFX
+};
 #define PNO_VEC_DISPATCH(form) \
     ((uint32_t)PNO_FORM_VEC_##form | ((uint32_t)PNO_VEC_EMIT_##form << 16))
 const uint32_t pno_vec_tab[PNO_VEC_KEY_COUNT][PNO_MAP_SIZE] = {

@@ -467,14 +467,15 @@ pno_reg_t pno_aux_gpr(uint8_t rex_bit, uint8_t n);
 int pno_aux_modrm_mem(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
                       uint8_t mod, uint8_t rm, uint8_t addr_width, pno_ins_t *out);
 
-/* Mandatory-prefix index for a legacy encoding: 0 none, 1 66, 2 F3, 3 F2. */
+/* Mandatory-prefix index for a legacy encoding: 0 none, 1 66, 2 F3, 3 F2.
+ * Per x86 mandatory-prefix precedence, F2/F3 override 66. */
 static inline unsigned pno_vec_pp(const pno_pfx_t *pfx) {
-    if (pfx->opsz)
-        return 1;
     if (pfx->rep == 2)
         return 2;
     if (pfx->rep == 1)
         return 3;
+    if (pfx->opsz)
+        return 1;
     return 0;
 }
 
@@ -517,6 +518,13 @@ int pno_probe_vec(pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx,
 extern const uint8_t pno_vec_keyid[PNO_VEC_KEY_PACKED];
 /* Low 16 bits: form; high 16 bits: emitter+flags, or group+1 if form=0. */
 extern const uint32_t pno_vec_tab[PNO_VEC_KEY_COUNT][PNO_MAP_SIZE];
+/* Legacy 0F/0F38/0F3A declarative mandatory-prefix policy (bits 0..3 valid pp mask). */
+enum {
+    PNO_VEC_LPFX_VALID_MASK    = 0x0fu,
+    PNO_VEC_LPFX_HAS_VEC       = 0x10u,
+    PNO_VEC_LPFX_ALLOW_66_OPSZ = 0x20u,
+};
+extern const uint8_t pno_vec_legacy_pfx_policy[3][PNO_MAP_SIZE];
 
 /*
  * ModRM-selected rows: x87 (D8-DF) and the SSE group shifts pick the form

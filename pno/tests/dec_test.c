@@ -2770,6 +2770,185 @@ static int test_evex_32bit_and_bound(void) {
     return 0;
 }
 
+static int test_legacy_0f_rexw_and_fast_slow_parity(void) {
+    static const struct {
+        const char *name;
+        pno_dec_mode_t mode;
+        uint8_t bytes[16];
+        size_t len;
+        pno_form_t expected_form;
+        pno_op_t expected_op;
+        uint8_t expected_width;
+    } cases[] = {
+        /* MOVD/MOVQ 64-bit fast path (mod=3, no seg) vs slow path (seg 3E or mem) */
+        { "64 movd fast 660f7ec1", PNO_DEC_MODE_64, { 0x66, 0x0f, 0x7e, 0xc1 }, 4,
+          PNO_FORM_VEC_MOVD_MG_RV, PNO_OP_MOVD, 32 },
+        { "64 movd slow seg 3e660f7ec1", PNO_DEC_MODE_64, { 0x3e, 0x66, 0x0f, 0x7e, 0xc1 }, 5,
+          PNO_FORM_VEC_MOVD_MG_RV, PNO_OP_MOVD, 32 },
+        { "64 movd slow mem 660f7e00", PNO_DEC_MODE_64, { 0x66, 0x0f, 0x7e, 0x00 }, 4,
+          PNO_FORM_VEC_MOVD_MG_RV, PNO_OP_MOVD, 32 },
+        { "64 movq fast 66480f7ec1", PNO_DEC_MODE_64, { 0x66, 0x48, 0x0f, 0x7e, 0xc1 }, 5,
+          PNO_FORM_VEC_MOVQ_MG_RV, PNO_OP_MOVQ, 64 },
+        { "64 movq slow seg 3e66480f7ec1", PNO_DEC_MODE_64, { 0x3e, 0x66, 0x48, 0x0f, 0x7e, 0xc1 }, 6,
+          PNO_FORM_VEC_MOVQ_MG_RV, PNO_OP_MOVQ, 64 },
+        { "64 movq slow mem 66480f7e00", PNO_DEC_MODE_64, { 0x66, 0x48, 0x0f, 0x7e, 0x00 }, 5,
+          PNO_FORM_VEC_MOVQ_MG_RV, PNO_OP_MOVQ, 64 },
+        { "64 movd fast 660f6ec1", PNO_DEC_MODE_64, { 0x66, 0x0f, 0x6e, 0xc1 }, 4,
+          PNO_FORM_VEC_MOVD_RV_MG, PNO_OP_MOVD, 32 },
+        { "64 movd slow seg 3e660f6ec1", PNO_DEC_MODE_64, { 0x3e, 0x66, 0x0f, 0x6e, 0xc1 }, 5,
+          PNO_FORM_VEC_MOVD_RV_MG, PNO_OP_MOVD, 32 },
+        { "64 movq fast 66480f6ec1", PNO_DEC_MODE_64, { 0x66, 0x48, 0x0f, 0x6e, 0xc1 }, 5,
+          PNO_FORM_VEC_MOVQ_RV_MG, PNO_OP_MOVQ, 64 },
+        { "64 movq slow mem 66480f6e00", PNO_DEC_MODE_64, { 0x66, 0x48, 0x0f, 0x6e, 0x00 }, 5,
+          PNO_FORM_VEC_MOVQ_RV_MG, PNO_OP_MOVQ, 64 },
+        /* 16/32-bit modes always select W=0 32-bit forms */
+        { "32 movd 660f7ec1", PNO_DEC_MODE_32, { 0x66, 0x0f, 0x7e, 0xc1 }, 4,
+          PNO_FORM_VEC_MOVD_MG_RV, PNO_OP_MOVD, 32 },
+        { "16 movd 660f7ec1", PNO_DEC_MODE_16, { 0x66, 0x0f, 0x7e, 0xc1 }, 4,
+          PNO_FORM_VEC_MOVD_MG_RV, PNO_OP_MOVD, 32 },
+        /* PINSRW / PEXTRW explicit 32/64-bit forms */
+        { "64 pinsrw32", PNO_DEC_MODE_64, { 0x66, 0x0f, 0xc4, 0xc1, 0x01 }, 5,
+          PNO_FORM_VEC_PINSRW_RV_MG_II, PNO_OP_PINSRW, 32 },
+        { "64 pinsrw64", PNO_DEC_MODE_64, { 0x66, 0x48, 0x0f, 0xc4, 0xc1, 0x01 }, 6,
+          PNO_FORM_VEC_PINSRW_RV_MG64_II, PNO_OP_PINSRW, 64 },
+        { "64 pextrw32", PNO_DEC_MODE_64, { 0x66, 0x0f, 0xc5, 0xc1, 0x01 }, 5,
+          PNO_FORM_VEC_PEXTRW_RG_O_NONE_II, PNO_OP_PEXTRW, 32 },
+        { "64 pextrw64", PNO_DEC_MODE_64, { 0x66, 0x48, 0x0f, 0xc5, 0xc1, 0x01 }, 6,
+          PNO_FORM_VEC_PEXTRW_RG64_O_NONE_II, PNO_OP_PEXTRW, 64 },
+        /* CVTSI2SS / CVTTSS2SI / CVTSI2SD explicit 32/64-bit forms */
+        { "64 cvtsi2ss32", PNO_DEC_MODE_64, { 0xf3, 0x0f, 0x2a, 0xc1 }, 4,
+          PNO_FORM_VEC_CVTSI2SS_RV_MG, PNO_OP_CVTSI2SS, 32 },
+        { "64 cvtsi2ss64", PNO_DEC_MODE_64, { 0xf3, 0x48, 0x0f, 0x2a, 0xc1 }, 5,
+          PNO_FORM_VEC_CVTSI2SS_RV_MG64, PNO_OP_CVTSI2SS, 64 },
+        { "64 cvttss2si32", PNO_DEC_MODE_64, { 0xf3, 0x0f, 0x2c, 0xc1 }, 4,
+          PNO_FORM_VEC_CVTTSS2SI_RG_MV, PNO_OP_CVTTSS2SI, 32 },
+        { "64 cvttss2si64", PNO_DEC_MODE_64, { 0xf3, 0x48, 0x0f, 0x2c, 0xc1 }, 5,
+          PNO_FORM_VEC_CVTTSS2SI_RG64_MV, PNO_OP_CVTTSS2SI, 64 },
+        { "64 cvtsi2sd32", PNO_DEC_MODE_64, { 0xf2, 0x0f, 0x2a, 0xc1 }, 4,
+          PNO_FORM_VEC_CVTSI2SD_RV_MG, PNO_OP_CVTSI2SD, 32 },
+        { "64 cvtsi2sd64", PNO_DEC_MODE_64, { 0xf2, 0x48, 0x0f, 0x2a, 0xc1 }, 5,
+          PNO_FORM_VEC_CVTSI2SD_RV_MG64, PNO_OP_CVTSI2SD, 64 },
+        /* CET RDSSPD/RDSSPQ and INCSSPD/INCSSPQ across 16/32/64-bit */
+        { "64 rdsspd", PNO_DEC_MODE_64, { 0xf3, 0x0f, 0x1e, 0xc8 }, 4,
+          PNO_FORM_VEC_RDSSPD_MG, PNO_OP_RDSSPD, 32 },
+        { "32 rdsspd", PNO_DEC_MODE_32, { 0xf3, 0x0f, 0x1e, 0xc8 }, 4,
+          PNO_FORM_VEC_RDSSPD_MG, PNO_OP_RDSSPD, 32 },
+        { "16 rdsspd", PNO_DEC_MODE_16, { 0xf3, 0x0f, 0x1e, 0xc8 }, 4,
+          PNO_FORM_VEC_RDSSPD_MG, PNO_OP_RDSSPD, 32 },
+        { "64 rdsspq", PNO_DEC_MODE_64, { 0xf3, 0x48, 0x0f, 0x1e, 0xc8 }, 5,
+          PNO_FORM_VEC_RDSSPQ_MG, PNO_OP_RDSSPQ, 64 },
+        { "64 incsspd", PNO_DEC_MODE_64, { 0xf3, 0x0f, 0xae, 0xe8 }, 4,
+          PNO_FORM_VEC_INCSSPD_MG, PNO_OP_INCSSPD, 32 },
+        { "32 incsspd", PNO_DEC_MODE_32, { 0xf3, 0x0f, 0xae, 0xe8 }, 4,
+          PNO_FORM_VEC_INCSSPD_MG, PNO_OP_INCSSPD, 32 },
+        { "16 incsspd", PNO_DEC_MODE_16, { 0xf3, 0x0f, 0xae, 0xe8 }, 4,
+          PNO_FORM_VEC_INCSSPD_MG, PNO_OP_INCSSPD, 32 },
+        { "64 incsspq", PNO_DEC_MODE_64, { 0xf3, 0x48, 0x0f, 0xae, 0xe8 }, 5,
+          PNO_FORM_VEC_INCSSPQ_MG, PNO_OP_INCSSPQ, 64 },
+    };
+    const size_t n = sizeof(cases) / sizeof(cases[0]);
+    for (size_t i = 0; i < n; i++) {
+        pno_dec_t d1, d2;
+        pno_ins_t ins;
+        pno_view_t view;
+        pno_dec_init(&d1, cases[i].bytes, cases[i].len, 0x1000, cases[i].mode);
+        pno_dec_init(&d2, cases[i].bytes, cases[i].len, 0x1000, cases[i].mode);
+        int rc = pno_dec_decode(&d1, &ins);
+        int prc = pno_dec_probe(&d2, &view);
+        if (rc != (int)cases[i].len || prc != rc || ins.form != cases[i].expected_form
+            || view.form != ins.form || view.len != ins.len) {
+            fprintf(stderr, "[legacy_0f_rexw] FAIL [%s]: rc=%d prc=%d form=%u exp=%u\n",
+                    cases[i].name, rc, prc, (unsigned)ins.form, (unsigned)cases[i].expected_form);
+            return 1;
+        }
+        const pno_form_desc_t *fd = pno_form_info(ins.form);
+        if (!fd || fd->op != cases[i].expected_op || fd->width != cases[i].expected_width) {
+            fprintf(stderr, "[legacy_0f_rexw] FAIL [%s]: op=%u width=%u exp_op=%u exp_w=%u\n",
+                    cases[i].name, fd ? (unsigned)fd->op : 0u, fd ? (unsigned)fd->width : 0u,
+                    (unsigned)cases[i].expected_op, (unsigned)cases[i].expected_width);
+            return 1;
+        }
+        pno_test_form_seen[ins.form] = 1;
+    }
+    printf("  [PASS] %-28s (%zu cases)\n", "legacy_0f_rexw_parity", n);
+    return 0;
+}
+
+static int test_legacy_mandatory_prefix_priority(void) {
+    static const struct {
+        const char *name;
+        pno_dec_mode_t mode;
+        uint8_t bytes[16];
+        size_t len;
+        int expected_rc;
+        pno_form_t expected_form;
+    } cases[] = {
+        /* 0F 6F / 0F 7F: F2 invalid, F3 overrides 66 -> MOVDQU */
+        { "64 66f20f6fc1 invalid", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0x6f, 0xc1 }, 5, PNO_DEC_INVALID, PNO_FORM_INVALID },
+        { "64 f2660f6fc1 invalid", PNO_DEC_MODE_64, { 0xf2, 0x66, 0x0f, 0x6f, 0xc1 }, 5, PNO_DEC_INVALID, PNO_FORM_INVALID },
+        { "32 66f20f6fc1 invalid", PNO_DEC_MODE_32, { 0x66, 0xf2, 0x0f, 0x6f, 0xc1 }, 5, PNO_DEC_INVALID, PNO_FORM_INVALID },
+        { "64 66f30f6fc1 movdqu", PNO_DEC_MODE_64, { 0x66, 0xf3, 0x0f, 0x6f, 0xc1 }, 5, 5, PNO_FORM_VEC_MOVDQU_RV_MV },
+        { "64 f3660f7fc1 movdqu", PNO_DEC_MODE_64, { 0xf3, 0x66, 0x0f, 0x7f, 0xc1 }, 5, 5, PNO_FORM_VEC_MOVDQU_MV_RV },
+        { "64 66f20f7fc1 invalid", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0x7f, 0xc1 }, 5, PNO_DEC_INVALID, PNO_FORM_INVALID },
+        /* 0F 28: F2/F3 invalid even with 66 */
+        { "64 f2660f28c0 invalid", PNO_DEC_MODE_64, { 0xf2, 0x66, 0x0f, 0x28, 0xc0 }, 5, PNO_DEC_INVALID, PNO_FORM_INVALID },
+        /* 0F 7E: F3 overrides 66 -> MOVQ xmm, xmm/m64; F2 invalid */
+        { "64 66f30f7ec1 movq load", PNO_DEC_MODE_64, { 0x66, 0xf3, 0x0f, 0x7e, 0xc1 }, 5, 5, PNO_FORM_VEC_MOVQ_RV_MV },
+        { "32 f3660f7ec1 movq load", PNO_DEC_MODE_32, { 0xf3, 0x66, 0x0f, 0x7e, 0xc1 }, 5, 5, PNO_FORM_VEC_MOVQ_RV_MV },
+        { "64 66f20f7ec1 invalid", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0x7e, 0xc1 }, 5, PNO_DEC_INVALID, PNO_FORM_INVALID },
+        /* 0F 12 / 0F 16 / 0F D6: F2/F3 are valid x86 ops (unsupported, not invalid/wrong-form) */
+        { "64 66f20f12c1 movddup unsup", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0x12, 0xc1 }, 5, PNO_DEC_UNSUPPORTED, PNO_FORM_INVALID },
+        { "64 66f30f12c1 movsldup unsup", PNO_DEC_MODE_64, { 0x66, 0xf3, 0x0f, 0x12, 0xc1 }, 5, PNO_DEC_UNSUPPORTED, PNO_FORM_INVALID },
+        { "64 66f30f16c1 movshdup unsup", PNO_DEC_MODE_64, { 0x66, 0xf3, 0x0f, 0x16, 0xc1 }, 5, PNO_DEC_UNSUPPORTED, PNO_FORM_INVALID },
+        { "64 66f20fd6c1 movdq2q unsup", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0xd6, 0xc1 }, 5, PNO_DEC_UNSUPPORTED, PNO_FORM_INVALID },
+        { "64 66f30fd6c1 movq2dq unsup", PNO_DEC_MODE_64, { 0x66, 0xf3, 0x0f, 0xd6, 0xc1 }, 5, PNO_DEC_UNSUPPORTED, PNO_FORM_INVALID },
+        /* 0F 58/59/5A/5C/5E/70/E6: F2/F3 override 66 */
+        { "64 66f30f58c1 addss", PNO_DEC_MODE_64, { 0x66, 0xf3, 0x0f, 0x58, 0xc1 }, 5, 5, PNO_FORM_VEC_ADDSS_RV_MV },
+        { "64 66f20f59c1 mulsd", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0x59, 0xc1 }, 5, 5, PNO_FORM_VEC_MULSD_RV_MV },
+        { "64 66f20f5ac1 cvtsd2ss", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0x5a, 0xc1 }, 5, 5, PNO_FORM_VEC_CVTSD2SS_RV_MV },
+        { "64 66f30f5cc1 subss", PNO_DEC_MODE_64, { 0x66, 0xf3, 0x0f, 0x5c, 0xc1 }, 5, 5, PNO_FORM_VEC_SUBSS_RV_MV },
+        { "64 66f20f5ec1 divsd", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0x5e, 0xc1 }, 5, 5, PNO_FORM_VEC_DIVSD_RV_MV },
+        { "64 66f20f70c101 pshuflw", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0x70, 0xc1, 0x01 }, 6, 6, PNO_FORM_VEC_PSHUFLW_RV_MV_II },
+        { "64 66f30fe6c1 cvtdq2pd", PNO_DEC_MODE_64, { 0x66, 0xf3, 0x0f, 0xe6, 0xc1 }, 5, 5, PNO_FORM_VEC_CVTDQ2PD_RV_MV },
+        /* POPCNT (0F B8), CRC32/MOVBE (0F 38 F0/F1), ADCX/ADOX (0F 38 F6), 0F 3A */
+        { "64 66f30fb8c1 popcnt16", PNO_DEC_MODE_64, { 0x66, 0xf3, 0x0f, 0xb8, 0xc1 }, 5, 5, PNO_FORM_VEC_POPCNT_RG16_MG },
+        { "32 66f30fb8c1 popcnt16", PNO_DEC_MODE_32, { 0x66, 0xf3, 0x0f, 0xb8, 0xc1 }, 5, 5, PNO_FORM_VEC_POPCNT_RG16_MG },
+        { "64 66f20fb8c1 invalid", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0xb8, 0xc1 }, 5, PNO_DEC_INVALID, PNO_FORM_INVALID },
+        { "64 66f20f38f1c1 crc32_16", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0x38, 0xf1, 0xc1 }, 6, 6, PNO_FORM_VEC_CRC32_RG32_MG16 },
+        { "32 66f20f38f1c1 crc32_16", PNO_DEC_MODE_32, { 0x66, 0xf2, 0x0f, 0x38, 0xf1, 0xc1 }, 6, 6, PNO_FORM_VEC_CRC32_RG32_MG16 },
+        { "64 66f20f38f0c1 crc32_8", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0x38, 0xf0, 0xc1 }, 6, 6, PNO_FORM_VEC_CRC32_RG32_MG8 },
+        { "64 660f38f000 movbe16", PNO_DEC_MODE_64, { 0x66, 0x0f, 0x38, 0xf0, 0x00 }, 5, 5, PNO_FORM_MOVBE_R16_M16 },
+        { "64 f30f38f000 invalid", PNO_DEC_MODE_64, { 0xf3, 0x0f, 0x38, 0xf0, 0x00 }, 5, PNO_DEC_INVALID, PNO_FORM_INVALID },
+        { "64 66f30f38f100 invalid", PNO_DEC_MODE_64, { 0x66, 0xf3, 0x0f, 0x38, 0xf1, 0x00 }, 6, PNO_DEC_INVALID, PNO_FORM_INVALID },
+        { "64 66f30f38f6c1 adox32", PNO_DEC_MODE_64, { 0x66, 0xf3, 0x0f, 0x38, 0xf6, 0xc1 }, 6, 6, PNO_FORM_VEC_ADOX_RG32_MG },
+        { "32 66f30f38f6c1 adox32", PNO_DEC_MODE_32, { 0x66, 0xf3, 0x0f, 0x38, 0xf6, 0xc1 }, 6, 6, PNO_FORM_VEC_ADOX_RG32_MG },
+        { "64 66f20f38f6c1 invalid", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0x38, 0xf6, 0xc1 }, 6, PNO_DEC_INVALID, PNO_FORM_INVALID },
+        { "64 66f20f3a0fc101 invalid", PNO_DEC_MODE_64, { 0x66, 0xf2, 0x0f, 0x3a, 0x0f, 0xc1, 0x01 }, 7, PNO_DEC_INVALID, PNO_FORM_INVALID },
+        { "64 66f30f3a0fc101 invalid", PNO_DEC_MODE_64, { 0x66, 0xf3, 0x0f, 0x3a, 0x0f, 0xc1, 0x01 }, 7, PNO_DEC_INVALID, PNO_FORM_INVALID },
+    };
+    const size_t n = sizeof(cases) / sizeof(cases[0]);
+    for (size_t i = 0; i < n; i++) {
+        pno_dec_t d1, d2;
+        pno_ins_t ins;
+        pno_view_t view;
+        memset(&ins, 0, sizeof(ins));
+        memset(&view, 0, sizeof(view));
+        pno_dec_init(&d1, cases[i].bytes, cases[i].len, 0x1000, cases[i].mode);
+        pno_dec_init(&d2, cases[i].bytes, cases[i].len, 0x1000, cases[i].mode);
+        int rc = pno_dec_decode(&d1, &ins);
+        int prc = pno_dec_probe(&d2, &view);
+        if (rc != cases[i].expected_rc || prc != rc
+            || (rc > 0 && (ins.form != cases[i].expected_form || view.form != ins.form || view.len != ins.len))) {
+            fprintf(stderr, "[legacy_pfx_priority] FAIL [%s]: rc=%d prc=%d exp_rc=%d form=%u exp_form=%u\n",
+                    cases[i].name, rc, prc, cases[i].expected_rc,
+                    (unsigned)ins.form, (unsigned)cases[i].expected_form);
+            return 1;
+        }
+    }
+    printf("  [PASS] %-28s (%zu cases)\n", "legacy_pfx_priority", n);
+    return 0;
+}
+
 int main(void) {
     int failures = 0;
 
@@ -2777,6 +2956,8 @@ int main(void) {
     failures += test_vsib_forms();
     failures += test_evex32_and_extended_vec_forms();
     failures += test_evex32_and_w_mismatch_boundaries();
+    failures += test_legacy_0f_rexw_and_fast_slow_parity();
+    failures += test_legacy_mandatory_prefix_priority();
 
     failures += pno_test_run_suite("reg_width_rex", SUITE_REG,
         sizeof(SUITE_REG) / sizeof(SUITE_REG[0]));
