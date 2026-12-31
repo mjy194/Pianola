@@ -88,6 +88,10 @@ static __attribute__((noinline)) int pno_vec_lookup_slow(
             uint8_t alt = pno_vec_keyid[pno_vec_key(fam, map, pp, w ^ 1u)];
             if (alt != 0xff && pno_vec_tab[alt][opcode])
                 return PNO_DEC_INVALID;
+        } else if (map >= PNO_VEC_MAP_0F) {
+            uint8_t pol = pno_vec_legacy_pfx_policy[map - PNO_VEC_MAP_0F][opcode];
+            if ((pol & PNO_VEC_LPFX_VALID_MASK) && !(pol & (1u << pp)))
+                return PNO_DEC_INVALID;
         }
         return PNO_DEC_UNSUPPORTED;
     }
@@ -706,10 +710,7 @@ static inline __attribute__((always_inline)) int pno_vec_try_legacy_0f_core(
     pno_dec_tx_t *tx, pno_dec_mode_t mode, const pno_pfx_t *pfx, uint8_t opcode2,
     uint64_t start_ip, void *dst_ptr, const bool is_probe) {
     unsigned vpp = pno_vec_pp(pfx);
-    /* Scalar conversions, POPCNT, and 0F 38 extensions give F2/F3 priority over 66. */
-    if ((opcode2 == 0x2d || opcode2 == 0xb8 || opcode2 == PNO_OPCODE_ESCAPE_0F38) && pfx->rep)
-        vpp = pfx->rep == 2 ? 2u : 3u;
-    unsigned vw = (pfx->rex & PNO_REX_W) ? 1u : 0u;
+    unsigned vw = (mode == PNO_DEC_MODE_64 && (pfx->rex & PNO_REX_W)) ? 1u : 0u;
     const uint8_t *save = tx->cur;
     uint8_t op3 = opcode2;
     unsigned vmap = PNO_VEC_MAP_0F;
@@ -731,11 +732,9 @@ static inline __attribute__((always_inline)) int pno_vec_try_legacy_0f_core(
         return 0; /* scalar two-byte opcode keeps priority */
     }
 
-    /* F2/F3 override 66 for moves. Classify LOCK after the checked ModRM
-     * read and before addressing; keep this outside prefix preparation. */
+    /* Classify LOCK after the checked ModRM read and before addressing;
+     * keep this outside prefix preparation. */
     if ((opcode2 & 0xfeu) == 0x10) {
-        if (pfx->rep)
-            vpp = pfx->rep == 2 ? 2u : 3u;
         if (__builtin_expect(pfx->lock, 0)) {
             uint8_t ignored;
             rc = pno_tx_read_u8(tx, &ignored);

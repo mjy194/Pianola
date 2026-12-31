@@ -555,7 +555,7 @@
           "PNO_RC_NONE"
         ]
       ],
-      "gpr_w": 0,
+      "gpr_w": 32,
       "fixed128": 1,
       "mem_w": 0,
       "no_lock": 0
@@ -583,7 +583,7 @@
           "PNO_RC_NONE"
         ]
       ],
-      "gpr_w": 0,
+      "gpr_w": 32,
       "fixed128": 1,
       "mem_w": 0,
       "no_lock": 0
@@ -779,7 +779,7 @@
           "PNO_RC_NONE"
         ]
       ],
-      "gpr_w": 0,
+      "gpr_w": 32,
       "fixed128": 1,
       "mem_w": 0,
       "no_lock": 0
@@ -2851,7 +2851,7 @@
           "PNO_RC_NONE"
         ]
       ],
-      "gpr_w": 0,
+      "gpr_w": 64,
       "fixed128": 0,
       "mem_w": 0,
       "no_lock": 0
@@ -3215,7 +3215,7 @@
           "PNO_RC_NONE"
         ]
       ],
-      "gpr_w": 0,
+      "gpr_w": 32,
       "fixed128": 1,
       "mem_w": 4,
       "no_lock": 0
@@ -3243,7 +3243,7 @@
           "PNO_RC_NONE"
         ]
       ],
-      "gpr_w": 0,
+      "gpr_w": 32,
       "fixed128": 1,
       "mem_w": 4,
       "no_lock": 0
@@ -3551,7 +3551,7 @@
           "PNO_RC_NONE"
         ]
       ],
-      "gpr_w": 0,
+      "gpr_w": 64,
       "fixed128": 1,
       "mem_w": 8,
       "no_lock": 0
@@ -3607,7 +3607,7 @@
           "PNO_RC_NONE"
         ]
       ],
-      "gpr_w": 0,
+      "gpr_w": 64,
       "fixed128": 1,
       "mem_w": 8,
       "no_lock": 0
@@ -5399,7 +5399,7 @@
           "PNO_RC_NONE"
         ]
       ],
-      "gpr_w": 0,
+      "gpr_w": 64,
       "fixed128": 0,
       "mem_w": 0,
       "no_lock": 0
@@ -6803,6 +6803,202 @@
       "fixed128": 0,
       "mem_w": 0,
       "no_lock": 1
+    },
+    {
+      "name": "PINSRW_RV_MG64_II",
+      "op": "PINSRW",
+      "nops": 3,
+      "isa": "SSE2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_VEC"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_IMM",
+          "PNO_RC_IMM"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 64,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "PEXTRW_RG64_O_NONE_II",
+      "op": "PEXTRW",
+      "nops": 3,
+      "isa": "SSE2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_VEC"
+        ],
+        [
+          "PNO_SRC_IMM",
+          "PNO_RC_IMM"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 64,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 1
+    },
+    {
+      "name": "CVTSI2SS_RV_MG64",
+      "op": "CVTSI2SS",
+      "nops": 2,
+      "isa": "SSE",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_VEC"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 64,
+      "fixed128": 1,
+      "mem_w": 0,
+      "no_lock": 0
+    },
+    {
+      "name": "CVTTSS2SI_RG64_MV",
+      "op": "CVTTSS2SI",
+      "nops": 2,
+      "isa": "SSE",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_VEC"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 64,
+      "fixed128": 1,
+      "mem_w": 0,
+      "no_lock": 0
+    },
+    {
+      "name": "CVTSI2SD_RV_MG64",
+      "op": "CVTSI2SD",
+      "nops": 2,
+      "isa": "SSE2",
+      "sc": [
+        [
+          "PNO_SRC_REG",
+          "PNO_RC_VEC"
+        ],
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 64,
+      "fixed128": 1,
+      "mem_w": 0,
+      "no_lock": 0
+    },
+    {
+      "name": "RDSSPD_MG",
+      "op": "RDSSPD",
+      "nops": 1,
+      "isa": "CET",
+      "sc": [
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 32,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 0
+    },
+    {
+      "name": "INCSSPD_MG",
+      "op": "INCSSPD",
+      "nops": 1,
+      "isa": "CET",
+      "sc": [
+        [
+          "PNO_SRC_RM",
+          "PNO_RC_GPR"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ],
+        [
+          "PNO_SRC_NONE",
+          "PNO_RC_NONE"
+        ]
+      ],
+      "gpr_w": 32,
+      "fixed128": 0,
+      "mem_w": 0,
+      "no_lock": 0
     }
   ],
   "tab": [
@@ -7434,7 +7630,7 @@
         "WIG"
       ],
       "opcode": 126,
-      "form": "MOVQ_MG_RV"
+      "form": "MOVD_MG_RV"
     },
     {
       "key": [
@@ -8064,7 +8260,7 @@
         "W1"
       ],
       "opcode": 42,
-      "form": "CVTSI2SD_RV_MG"
+      "form": "CVTSI2SD_RV_MG64"
     },
     {
       "key": [
@@ -8214,7 +8410,7 @@
         "W1"
       ],
       "opcode": 42,
-      "form": "CVTSI2SS_RV_MG"
+      "form": "CVTSI2SS_RV_MG64"
     },
     {
       "key": [
@@ -8224,7 +8420,7 @@
         "W1"
       ],
       "opcode": 44,
-      "form": "CVTTSS2SI_RG_MV"
+      "form": "CVTTSS2SI_RG64_MV"
     },
     {
       "key": [
@@ -8455,6 +8651,46 @@
       ],
       "opcode": 241,
       "form": "CRC32_RG32_MG32"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F",
+        "66",
+        "W1"
+      ],
+      "opcode": 110,
+      "form": "MOVQ_RV_MG"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F",
+        "66",
+        "W1"
+      ],
+      "opcode": 126,
+      "form": "MOVQ_MG_RV"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F",
+        "66",
+        "W1"
+      ],
+      "opcode": 196,
+      "form": "PINSRW_RV_MG64_II"
+    },
+    {
+      "key": [
+        "legacy",
+        "0F",
+        "66",
+        "W1"
+      ],
+      "opcode": 197,
+      "form": "PEXTRW_RG64_O_NONE_II"
     }
   ],
   "dtab": [
@@ -8576,7 +8812,7 @@
       "opcode": 174,
       "sel": 5,
       "mod3": 1,
-      "form": "INCSSPQ_MG"
+      "form": "INCSSPD_MG"
     },
     {
       "key": [
@@ -8588,7 +8824,7 @@
       "opcode": 30,
       "sel": 1,
       "mod3": 1,
-      "form": "RDSSPQ_MG"
+      "form": "RDSSPD_MG"
     },
     {
       "key": [
