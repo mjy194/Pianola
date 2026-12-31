@@ -105,6 +105,15 @@ static inline uint8_t pno_operand_width(pno_dec_mode_t mode, const pno_pfx_t *pf
     return pfx->opsz ? 32 : 16;
 }
 
+static inline uint8_t pno_stack_width(pno_dec_mode_t mode, const pno_pfx_t *pfx) {
+    if (mode == PNO_DEC_MODE_64) {
+        if (pfx->rex & PNO_REX_W)
+            return 64;
+        return pfx->opsz ? 16 : 64;
+    }
+    return pno_operand_width(mode, pfx);
+}
+
 static inline __attribute__((always_inline)) uint8_t pno_address_width(
     pno_dec_mode_t mode, const pno_pfx_t *pfx) {
     if (mode == PNO_DEC_MODE_64)
@@ -135,6 +144,13 @@ static inline uint64_t pno_wrap_ip(uint64_t ip, pno_dec_mode_t mode) {
     if (mode == PNO_DEC_MODE_32)
         return (uint32_t)ip;
     return (uint16_t)ip;
+}
+
+static inline uint64_t pno_wrap_rel_ip(
+    uint64_t ip, pno_dec_mode_t mode, uint8_t op_width) {
+    if (mode == PNO_DEC_MODE_64)
+        return ip;
+    return op_width == 16 ? (uint16_t)ip : (uint32_t)ip;
 }
 
 typedef enum pno_enc_kind {
