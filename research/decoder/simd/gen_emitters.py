@@ -486,7 +486,7 @@ def render_emitter_body(op, sc, is_vsib, gather_no_alias, vsib_half,
         '    (void)tx; (void)mode; (void)pfx; (void)fam; (void)opcode; (void)start_ip;\n',
         '    (void)modrm; (void)vec_width; (void)form_id; (void)rc; (void)out;\n',
     ]
-    if op == 'PEXTRW':
+    if op == 'PEXTRW' and sc[0][0] == 'PNO_SRC_REG':
         lines.append('    if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;\n')
     if op == 'MOVHLPS':
         lines.append('    if (pno_mod(modrm) != 3) return PNO_DEC_UNSUPPORTED;\n')
@@ -538,7 +538,7 @@ def render_probe_body(op, sc, is_vsib, gather_no_alias):
         '    int rc;\n',
         '    (void)tx; (void)mode; (void)pfx; (void)modrm; (void)rc;\n',
     ]
-    if op == 'PEXTRW':
+    if op == 'PEXTRW' and sc[0][0] == 'PNO_SRC_REG':
         lines.append('    if (pno_mod(modrm) != 3) return PNO_DEC_INVALID;\n')
     if op == 'MOVHLPS':
         lines.append('    if (pno_mod(modrm) != 3) return PNO_DEC_UNSUPPORTED;\n')

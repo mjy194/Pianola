@@ -27,10 +27,21 @@ include(GNUInstallDirs)
 option(PNO_BUILD_TESTS "Build pianola tests" OFF)
 option(PNO_BUILD_ICED_DIFF "Build iced differential decoder gate" OFF)
 option(PNO_BUILD_BENCH "Build decoder performance benchmark" OFF)
-set(PNO_DIFF_BINARY "/usr/lib/libc.so.6" CACHE FILEPATH "Binary used by iced differential gate")
-set(PNO_DIFF_TEXT_START "0x243c0" CACHE STRING "Differential text file offset")
-set(PNO_DIFF_TEXT_LENGTH "0x179cf9" CACHE STRING "Differential text byte length")
-set(PNO_DIFF_TEXT_BASE "0x243c0" CACHE STRING "Differential guest address base")
+set(_pno_default_diff_binary "")
+foreach(_pno_libc_cand IN ITEMS
+    "/lib/x86_64-linux-gnu/libc.so.6"
+    "/usr/lib/x86_64-linux-gnu/libc.so.6"
+    "/usr/lib/libc.so.6"
+    "/lib64/libc.so.6")
+    if(EXISTS "${_pno_libc_cand}")
+        set(_pno_default_diff_binary "${_pno_libc_cand}")
+        break()
+    endif()
+endforeach()
+set(PNO_DIFF_BINARY "${_pno_default_diff_binary}" CACHE FILEPATH "Binary used by iced differential gate")
+set(PNO_DIFF_TEXT_START "" CACHE STRING "Optional differential text file offset (empty = parse ELF64 .text)")
+set(PNO_DIFF_TEXT_LENGTH "" CACHE STRING "Optional differential text byte length (empty = parse ELF64 .text)")
+set(PNO_DIFF_TEXT_BASE "" CACHE STRING "Optional differential guest address base (empty = parse ELF64 .text)")
 
 option(PNO_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 if(PNO_ENABLE_SANITIZERS)

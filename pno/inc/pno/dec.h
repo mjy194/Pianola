@@ -90,6 +90,11 @@ typedef enum pno_op {
     PNO_OP_PAUSE,
     PNO_OP_LES,
     PNO_OP_LDS,
+    PNO_OP_XABORT,
+    PNO_OP_XBEGIN,
+    PNO_OP_CPUID,
+    PNO_OP_RDRAND,
+    PNO_OP_RDSEED,
 
     /*
      * Vector/SIMD semantic families, one per instruction mnemonic. The names
@@ -559,6 +564,16 @@ enum {
     PNO_FORM_LES_R32_M,
     PNO_FORM_LDS_R16_M,
     PNO_FORM_LDS_R32_M,
+    PNO_FORM_XABORT_IMM8,
+    PNO_FORM_XBEGIN_REL16,
+    PNO_FORM_XBEGIN_REL32,
+    PNO_FORM_CPUID,
+    PNO_FORM_RDRAND_R16,
+    PNO_FORM_RDRAND_R32,
+    PNO_FORM_RDRAND_R64,
+    PNO_FORM_RDSEED_R16,
+    PNO_FORM_RDSEED_R32,
+    PNO_FORM_RDSEED_R64,
     PNO_FORM_COUNT,
 };
 

@@ -144,7 +144,7 @@ static const char *pno_reg_name(pno_reg_t r) {
 }
 
 /* ---- comparison ---- */
-static long n_checked, n_len_ok, n_len_bad, n_unsup, n_invalid, n_trunc, n_error;
+static long n_checked, n_len_ok, n_len_bad, n_unsup, n_invalid, n_invalid_agreed, n_trunc, n_error;
 static long n_shape_bad, n_reg_bad, n_disp_bad, n_imm_bad;
 static int verbose;
 static int strict;
@@ -624,7 +624,15 @@ int main(int argc, char **argv) {
         int rc = pno_dec_decode(&dec, &ins);
         if (rc <= 0) {
             if (rc == PNO_DEC_UNSUPPORTED) { n_unsup++; report_line("UNSUPPORTED", off, exp.code, mnem); }
-            else if (rc == PNO_DEC_INVALID) { n_invalid++; report_line("INVALID", off, exp.code, mnem); }
+            else if (rc == PNO_DEC_INVALID) {
+                if (strcmp(exp.code, "INVALID") == 0) {
+                    n_invalid_agreed++;
+                    report_line("INVALID_AGREED", off, exp.code, mnem);
+                } else {
+                    n_invalid++;
+                    report_line("INVALID", off, exp.code, mnem);
+                }
+            }
             else if (rc == PNO_DEC_TRUNCATED) { n_trunc++; report_line("TRUNCATED", off, exp.code, mnem); }
             else { n_error++; report_line("ERROR", off, exp.code, mnem); }
             continue;
@@ -650,9 +658,9 @@ int main(int argc, char **argv) {
         }
         n_len_ok++;
     }
-    printf("checked=%ld  len_ok=%ld  len_bad=%ld  shape_bad=%ld  reg_bad=%ld  disp_bad=%ld  imm_bad=%ld  unsup=%ld  invalid=%ld  trunc=%ld  error=%ld\n",
+    printf("checked=%ld  len_ok=%ld  len_bad=%ld  shape_bad=%ld  reg_bad=%ld  disp_bad=%ld  imm_bad=%ld  unsup=%ld  invalid=%ld  invalid_agreed=%ld  trunc=%ld  error=%ld\n",
            n_checked, n_len_ok, n_len_bad, n_shape_bad, n_reg_bad, n_disp_bad,
-           n_imm_bad, n_unsup, n_invalid, n_trunc, n_error);
+           n_imm_bad, n_unsup, n_invalid, n_invalid_agreed, n_trunc, n_error);
     return strict && (!n_checked || n_error || n_len_bad || n_shape_bad || n_reg_bad || n_disp_bad
         || n_imm_bad || (!allow_unsupported && n_unsup) || n_invalid || n_trunc) ? 1 : 0;
 }

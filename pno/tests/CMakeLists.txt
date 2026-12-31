@@ -20,6 +20,7 @@ if(PNO_BUILD_ICED_DIFF)
         message(FATAL_ERROR "PNO_BUILD_ICED_DIFF requires iced_check at ${PNO_ICED_CHECK}")
     endif()
 
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
     add_executable(pianola_dec_diff
         ${PROJECT_SOURCE_DIR}/../research/decoder/diff/diff.c)
     target_link_libraries(pianola_dec_diff PRIVATE pianola::pianola)
@@ -31,14 +32,26 @@ if(PNO_BUILD_ICED_DIFF)
             -DPNO_TEXT_START=${PNO_DIFF_TEXT_START}
             -DPNO_TEXT_LENGTH=${PNO_DIFF_TEXT_LENGTH}
             -DPNO_TEXT_BASE=${PNO_DIFF_TEXT_BASE}
+            -DPNO_PYTHON=${Python3_EXECUTABLE}
+            -DPNO_CORPUS_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/run_iced_corpus.py
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_iced_diff.cmake)
 
-    find_package(Python3 COMPONENTS Interpreter REQUIRED)
     add_test(NAME pianola.dec.iced.scalar
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_iced_scalar.py
             ${PNO_ICED_CHECK} $<TARGET_FILE:pianola_dec_diff>
             ${CMAKE_CURRENT_BINARY_DIR}/scalar-matrix)
-    set(PNO_DIFF_EXTRA_BINARIES "/usr/bin/bash;/usr/bin/ls;/usr/bin/python3;/usr/lib/libm.so.6"
+    set(_pno_default_extra_binaries "/usr/bin/bash;/usr/bin/ls;/usr/bin/python3")
+    foreach(_pno_libm_cand IN ITEMS
+        "/lib/x86_64-linux-gnu/libm.so.6"
+        "/usr/lib/x86_64-linux-gnu/libm.so.6"
+        "/usr/lib/libm.so.6"
+        "/lib64/libm.so.6")
+        if(EXISTS "${_pno_libm_cand}")
+            list(APPEND _pno_default_extra_binaries "${_pno_libm_cand}")
+            break()
+        endif()
+    endforeach()
+    set(PNO_DIFF_EXTRA_BINARIES "${_pno_default_extra_binaries}"
         CACHE STRING "Additional ELF64 inputs; VEX/EVEX unsupported forms are allowed")
     foreach(binary IN LISTS PNO_DIFF_EXTRA_BINARIES)
         if(EXISTS "${binary}")
