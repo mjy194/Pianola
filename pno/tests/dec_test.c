@@ -2770,6 +2770,237 @@ static int test_evex_32bit_and_bound(void) {
     return 0;
 }
 
+static int check_len_boundary_case(
+    const uint8_t *bytes, size_t len, int expected_rc, const char *name,
+    pno_ins_t *out_ins) {
+    pno_dec_t dec;
+    pno_ins_t ins, before;
+    pno_view_t view, view_before;
+
+    memset(&ins, 0xA5, sizeof(ins));
+    before = ins;
+    if (!pno_dec_init(&dec, bytes, len, 0x5000, PNO_DEC_MODE_64)) {
+        fprintf(stderr, "[len_15b] FAIL: init decode %s\n", name);
+        return 1;
+    }
+    int rc = pno_dec_decode(&dec, &ins);
+    if (rc != expected_rc) {
+        fprintf(stderr, "[len_15b] FAIL: decode %s rc=%d (expected %d)\n",
+                name, rc, expected_rc);
+        return 1;
+    }
+    if (expected_rc < 0) {
+        if (dec.p != bytes || dec.ip != 0x5000
+            || memcmp(&ins, &before, sizeof(ins)) != 0) {
+            fprintf(stderr, "[len_15b] FAIL: decode rollback %s\n", name);
+            return 1;
+        }
+    } else {
+        if (dec.p != bytes + (size_t)expected_rc
+            || dec.ip != 0x5000 + (uint64_t)expected_rc
+            || ins.len != (uint8_t)expected_rc) {
+            fprintf(stderr, "[len_15b] FAIL: decode cursor/len %s\n", name);
+            return 1;
+        }
+    }
+
+    memset(&view, 0xA5, sizeof(view));
+    view_before = view;
+    if (!pno_dec_init(&dec, bytes, len, 0x5000, PNO_DEC_MODE_64)) {
+        fprintf(stderr, "[len_15b] FAIL: init probe %s\n", name);
+        return 1;
+    }
+    rc = pno_dec_probe(&dec, &view);
+    if (rc != expected_rc) {
+        fprintf(stderr, "[len_15b] FAIL: probe %s rc=%d (expected %d)\n",
+                name, rc, expected_rc);
+        return 1;
+    }
+    if (expected_rc < 0) {
+        if (dec.p != bytes || dec.ip != 0x5000
+            || memcmp(&view, &view_before, sizeof(view)) != 0) {
+            fprintf(stderr, "[len_15b] FAIL: probe rollback %s\n", name);
+            return 1;
+        }
+    } else {
+        if (dec.p != bytes + (size_t)expected_rc
+            || dec.ip != 0x5000 + (uint64_t)expected_rc
+            || view.len != (uint8_t)expected_rc
+            || view.form != ins.form) {
+            fprintf(stderr, "[len_15b] FAIL: probe parity %s\n", name);
+            return 1;
+        }
+    }
+
+    if (out_ins)
+        *out_ins = ins;
+    return 0;
+}
+
+static int test_opsize_15b_length_boundaries(void) {
+    struct opsize_case {
+        uint8_t fill_pfx;
+        uint8_t fill_count;
+        uint8_t tail[8];
+        uint8_t tail_len;
+        int expected_rc;
+        const char *name;
+    };
+
+    static const struct opsize_case cases[] = {
+        /* 0F 1F /0 multi-byte NOP: 15B valid vs 16B-17B overlong */
+        { 0x66, 12, { 0x0F, 0x1F, 0xC0 }, 3, 15, "nop_0f1f_reg_15b" },
+        { 0x66, 12, { 0x0F, 0x1F, 0x00 }, 3, 15, "nop_0f1f_mem_15b" },
+        { 0x2E, 11, { 0x66, 0x0F, 0x1F, 0x00 }, 4, 15, "nop_0f1f_2e66_mem_15b" },
+        { 0x66, 13, { 0x0F, 0x1F, 0xC0 }, 3, PNO_DEC_TOO_LONG, "nop_0f1f_reg_16b" },
+        { 0x66, 13, { 0x0F, 0x1F, 0x00 }, 3, PNO_DEC_TOO_LONG, "nop_0f1f_mem_16b" },
+        { 0x66, 14, { 0x0F, 0x1F, 0x00 }, 3, PNO_DEC_TOO_LONG, "nop_0f1f_mem_17b" },
+        { 0x2E, 12, { 0x66, 0x0F, 0x1F, 0x00 }, 4, PNO_DEC_TOO_LONG, "nop_0f1f_2e66_mem_16b" },
+        { 0x66, 12, { 0x0F, 0x1F, 0x40, 0x00 }, 4, PNO_DEC_TOO_LONG, "nop_0f1f_mem_d8_16b" },
+
+        /* 0xD7 PMOVMSKB: 15B valid vs 16B-18B overlong (with/without REX) */
+        { 0x66, 12, { 0x0F, 0xD7, 0xC0 }, 3, 15, "pmovmskb_15b" },
+        { 0x66, 11, { 0x40, 0x0F, 0xD7, 0xC0 }, 4, 15, "pmovmskb_rex_15b" },
+        { 0x66, 13, { 0x0F, 0xD7, 0xC0 }, 3, PNO_DEC_TOO_LONG, "pmovmskb_16b" },
+        { 0x66, 12, { 0x40, 0x0F, 0xD7, 0xC0 }, 4, PNO_DEC_TOO_LONG, "pmovmskb_rex_16b" },
+        { 0x66, 14, { 0x40, 0x0F, 0xD7, 0xC0 }, 4, PNO_DEC_TOO_LONG, "pmovmskb_rex_18b" },
+
+        /* 0x6E/0x7E MOVD/MOVQ: 15B valid vs 16B-18B overlong (with/without REX) */
+        { 0x66, 12, { 0x0F, 0x6E, 0xC0 }, 3, 15, "movd_6e_15b" },
+        { 0x66, 11, { 0x48, 0x0F, 0x7E, 0xC0 }, 4, 15, "movq_7e_rex_15b" },
+        { 0x66, 13, { 0x0F, 0x6E, 0xC0 }, 3, PNO_DEC_TOO_LONG, "movd_6e_16b" },
+        { 0x66, 13, { 0x0F, 0x7E, 0xC0 }, 3, PNO_DEC_TOO_LONG, "movd_7e_16b" },
+        { 0x66, 12, { 0x48, 0x0F, 0x6E, 0xC0 }, 4, PNO_DEC_TOO_LONG, "movq_6e_rex_16b" },
+        { 0x66, 13, { 0x48, 0x0F, 0x7E, 0xC0 }, 4, PNO_DEC_TOO_LONG, "movq_7e_rex_17b" },
+        { 0x66, 14, { 0x48, 0x0F, 0x6E, 0xC0 }, 4, PNO_DEC_TOO_LONG, "movq_6e_rex_18b" },
+
+        /* 0x70 PSHUFD: 14B truncated, 15B valid, 15B truncated 16B (TOO_LONG), 16B-19B overlong */
+        { 0x66, 11, { 0x0F, 0x70, 0xC0 }, 3, PNO_DEC_TRUNCATED, "pshufd_14b_trunc" },
+        { 0x66, 10, { 0x40, 0x0F, 0x70, 0xC0 }, 4, PNO_DEC_TRUNCATED, "pshufd_rex_14b_trunc" },
+        { 0x66, 11, { 0x0F, 0x70, 0xC0, 0x1B }, 4, 15, "pshufd_15b" },
+        { 0x66, 10, { 0x40, 0x0F, 0x70, 0xC0, 0x1B }, 5, 15, "pshufd_rex_15b" },
+        { 0x66, 12, { 0x0F, 0x70, 0xC0 }, 3, PNO_DEC_TOO_LONG, "pshufd_15b_trunc_of_16b" },
+        { 0x66, 11, { 0x40, 0x0F, 0x70, 0xC0 }, 4, PNO_DEC_TOO_LONG, "pshufd_rex_15b_trunc_of_16b" },
+        { 0x2E, 11, { 0x66, 0x0F, 0x70, 0xC0 }, 4, PNO_DEC_TOO_LONG, "pshufd_2e66_15b_trunc_of_16b" },
+        { 0x66, 12, { 0x0F, 0x70, 0xC0, 0x1B }, 4, PNO_DEC_TOO_LONG, "pshufd_16b" },
+        { 0x66, 13, { 0x0F, 0x70, 0xC0, 0x1B }, 4, PNO_DEC_TOO_LONG, "pshufd_17b" },
+        { 0x66, 13, { 0x40, 0x0F, 0x70, 0xC0, 0x1B }, 5, PNO_DEC_TOO_LONG, "pshufd_rex_18b" },
+        { 0x66, 14, { 0x40, 0x0F, 0x70, 0xC0, 0x1B }, 5, PNO_DEC_TOO_LONG, "pshufd_rex_19b" },
+
+        /* pno_fast_sse2_tab: reg & mem forms, with/without REX, 66 & 2E+66 */
+        { 0x66, 12, { 0x0F, 0x6F, 0xC0 }, 3, 15, "sse2_movdqa_reg_15b" },
+        { 0x66, 12, { 0x0F, 0x6F, 0x00 }, 3, 15, "sse2_movdqa_mem_15b" },
+        { 0x66, 11, { 0x40, 0x0F, 0xEF, 0x00 }, 4, 15, "sse2_pxor_rex_mem_15b" },
+        { 0x66, 12, { 0x0F, 0x7F, 0x00 }, 3, 15, "sse2_movdqa_st_mem_15b" },
+        { 0x66, 13, { 0x0F, 0x6F, 0xC0 }, 3, PNO_DEC_TOO_LONG, "sse2_movdqa_reg_16b" },
+        { 0x66, 13, { 0x0F, 0x6F, 0x00 }, 3, PNO_DEC_TOO_LONG, "sse2_movdqa_mem_16b" },
+        { 0x66, 12, { 0x40, 0x0F, 0x6F, 0xC0 }, 4, PNO_DEC_TOO_LONG, "sse2_movdqa_rex_reg_16b" },
+        { 0x66, 12, { 0x40, 0x0F, 0x6F, 0x00 }, 4, PNO_DEC_TOO_LONG, "sse2_movdqa_rex_mem_16b" },
+        { 0x66, 14, { 0x0F, 0x28, 0xC0 }, 3, PNO_DEC_TOO_LONG, "sse2_movapd_reg_17b" },
+        { 0x66, 14, { 0x40, 0x0F, 0xEF, 0x00 }, 4, PNO_DEC_TOO_LONG, "sse2_pxor_rex_mem_18b" },
+        { 0x2E, 13, { 0x66, 0x40, 0x0F, 0x7F, 0x00 }, 5, PNO_DEC_TOO_LONG, "sse2_movdqa_2e66_rex_mem_18b" },
+        { 0x66, 12, { 0x0F, 0x6F, 0x40, 0x00 }, 4, PNO_DEC_TOO_LONG, "sse2_movdqa_mem_d8_16b" },
+    };
+
+    unsigned checks = 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint8_t buf[24];
+        size_t len = (size_t)cases[i].fill_count + (size_t)cases[i].tail_len;
+        memset(buf, cases[i].fill_pfx, cases[i].fill_count);
+        memcpy(buf + cases[i].fill_count, cases[i].tail, cases[i].tail_len);
+        if (check_len_boundary_case(buf, len, cases[i].expected_rc, cases[i].name, NULL) != 0)
+            return 1;
+        checks++;
+    }
+
+    printf("  [PASS] %-28s (%u cases)\n", "opsize_15b_length_boundaries", checks);
+    return 0;
+}
+
+static int test_rex_prefix_15b_length_boundaries(void) {
+    uint8_t buf[260];
+    pno_ins_t ins;
+    unsigned checks = 0;
+
+    /* 14B REX + 0x90 => 15B valid */
+    memset(buf, 0x40, 14);
+    buf[14] = 0x90;
+    if (check_len_boundary_case(buf, 15, 15, "rex_14b_nop_15b", NULL) != 0)
+        return 1;
+    checks++;
+
+    /* 13B legacy + 1B REX.B + 0x50 (PUSH R8) => 15B valid with REX preserved */
+    memset(buf, 0x2E, 13);
+    buf[13] = 0x41;
+    buf[14] = 0x50;
+    if (check_len_boundary_case(buf, 15, 15, "legacy13_rex_push_r8_15b", &ins) != 0)
+        return 1;
+    if (ins.reg[0] != PNO_REG_R8) {
+        fprintf(stderr, "[len_15b] FAIL: REX.B not preserved in 15B sequence (reg=%u)\n",
+                (unsigned)ins.reg[0]);
+        return 1;
+    }
+    checks++;
+
+    /* 14B pure REX => TRUNCATED */
+    memset(buf, 0x40, 14);
+    if (check_len_boundary_case(buf, 14, PNO_DEC_TRUNCATED, "rex_14b_only", NULL) != 0)
+        return 1;
+    checks++;
+
+    /* 15B pure REX => TOO_LONG (must not return TRUNCATED) */
+    memset(buf, 0x40, 15);
+    if (check_len_boundary_case(buf, 15, PNO_DEC_TOO_LONG, "rex_15b_only", NULL) != 0)
+        return 1;
+    checks++;
+
+    /* 15B REX + 0x90 => 16B TOO_LONG */
+    memset(buf, 0x40, 15);
+    buf[15] = 0x90;
+    if (check_len_boundary_case(buf, 16, PNO_DEC_TOO_LONG, "rex_15b_nop_16b", NULL) != 0)
+        return 1;
+    checks++;
+
+    /* 14B legacy + 1B REX + 0x90 => 16B TOO_LONG */
+    memset(buf, 0x2E, 14);
+    buf[14] = 0x40;
+    buf[15] = 0x90;
+    if (check_len_boundary_case(buf, 16, PNO_DEC_TOO_LONG, "legacy2e14_rex_nop_16b", NULL) != 0)
+        return 1;
+    checks++;
+
+    memset(buf, 0x66, 14);
+    buf[14] = 0x40;
+    buf[15] = 0x90;
+    if (check_len_boundary_case(buf, 16, PNO_DEC_TOO_LONG, "legacy6614_rex_nop_16b", NULL) != 0)
+        return 1;
+    checks++;
+
+    /* 14B 0x66 + 1B REX (15B truncated) => TOO_LONG */
+    memset(buf, 0x66, 14);
+    buf[14] = 0x40;
+    if (check_len_boundary_case(buf, 15, PNO_DEC_TOO_LONG, "legacy6614_rex_15b_only", NULL) != 0)
+        return 1;
+    checks++;
+
+    /* 255B REX + 0x90 => 256B TOO_LONG (guard against uint8_t wraparound to 0) */
+    memset(buf, 0x40, 255);
+    buf[255] = 0x90;
+    if (check_len_boundary_case(buf, 256, PNO_DEC_TOO_LONG, "rex_255b_nop_256b", NULL) != 0)
+        return 1;
+    checks++;
+
+    /* 256B REX + 0x90 => 257B TOO_LONG (guard against uint8_t wraparound to 1) */
+    memset(buf, 0x40, 256);
+    buf[256] = 0x90;
+    if (check_len_boundary_case(buf, 257, PNO_DEC_TOO_LONG, "rex_256b_nop_257b", NULL) != 0)
+        return 1;
+    checks++;
+
+    printf("  [PASS] %-28s (%u cases)\n", "rex_prefix_15b_boundaries", checks);
+    return 0;
+}
+
 int main(void) {
     int failures = 0;
 
@@ -2832,6 +3063,8 @@ int main(void) {
     failures += test_invalid_mode();
     failures += test_x87_selector_limit();
     failures += test_decoder_regressions();
+    failures += test_opsize_15b_length_boundaries();
+    failures += test_rex_prefix_15b_length_boundaries();
     failures += test_probe_fast_paths_parity();
     failures += test_ins_flat_layout_and_accessors();
     failures += test_mtx_truncated_mem_operands();

@@ -559,6 +559,8 @@ static inline __attribute__((always_inline)) int pno_parse_opsize(
         uint8_t modrm2 = cur_p[2];
         uint8_t digit2 = (uint8_t)((modrm2 >> 3) & 7);
         if (digit2 == 0) {
+            if ((size_t)(cur_p - tx->start) + 3 > PNO_MAX_INSN_LEN)
+                return PNO_DEC_TOO_LONG;
             uint8_t mod2 = (uint8_t)(modrm2 >> 6);
             uint8_t rm2 = (uint8_t)(modrm2 & 7);
             tx->cur = cur_p + 3;
@@ -600,6 +602,8 @@ static inline __attribute__((always_inline)) int pno_parse_opsize(
 
             if (op2 == 0xD7 && mod2 == 3) {
                 /* PMOVMSKB rg, rv */
+                if ((size_t)(sp - tx->start) + 3 > PNO_MAX_INSN_LEN)
+                    return PNO_DEC_TOO_LONG;
                 (*form) = PNO_FORM_VEC_PMOVMSKB_RG_RV;
                 tx->cur = sp + 3;
                 if (!is_probe) {
@@ -616,6 +620,8 @@ static inline __attribute__((always_inline)) int pno_parse_opsize(
             }
             if ((op2 == 0x6E || op2 == 0x7E) && mod2 == 3) {
                 /* MOVD/MOVQ xmm<->r32/r64; REX.W promotes to 64-bit. */
+                if ((size_t)(sp - tx->start) + 3 > PNO_MAX_INSN_LEN)
+                    return PNO_DEC_TOO_LONG;
                 int w64 = (s_rex & PNO_REX_W) != 0;
                 int xmm_first = (op2 == 0x6E);
                 (*form) = w64
@@ -637,6 +643,8 @@ static inline __attribute__((always_inline)) int pno_parse_opsize(
             }
             if (op2 == 0x70 && mod2 == 3) {
                 /* PSHUFD xmm, xmm, imm8 */
+                if ((size_t)(sp - tx->start) + 4 > PNO_MAX_INSN_LEN)
+                    return PNO_DEC_TOO_LONG;
                 if ((size_t)(tx->end - sp) >= 4) {
                     (*form) = PNO_FORM_VEC_PSHUFD_RV_MV_II;
                     tx->cur = sp + 4;
@@ -658,6 +666,8 @@ static inline __attribute__((always_inline)) int pno_parse_opsize(
 
             uint16_t sse_ent = pno_fast_sse2_tab[op2];
             if (sse_ent) {
+                if ((size_t)(sp - tx->start) + 3 > PNO_MAX_INSN_LEN)
+                    return PNO_DEC_TOO_LONG;
                 (*form) = (pno_form_t)(sse_ent & 0x7FFF);
                 int reg_first = (sse_ent >> 15);
                 tx->cur = sp + 3;

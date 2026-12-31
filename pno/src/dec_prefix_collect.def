@@ -197,6 +197,8 @@ static inline int PNO_COLLECT_NAME(
 #else
             if (mode == PNO_DEC_MODE_64 && b >= PNO_PFX_REX_FIRST && b <= PNO_PFX_REX_LAST) {
                 pfx->rex = b;
+                if ((size_t)(cur - start) >= PNO_MAX_INSN_LEN)
+                    return PNO_DEC_TOO_LONG;
                 continue;
             }
             *opcode = b;
