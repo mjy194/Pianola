@@ -100,12 +100,14 @@ VM_VSIB_HALF       = 1 << 13
 VM_NO_ZERO_MEM     = 1 << 14
 VM_MEM_ONLY        = 1 << 15
 
-LM_128       = 1 << 0
-LM_256       = 1 << 1
-LM_512       = 1 << 2
-LM_LIG       = 1 << 3
-LM_ALL       = 0x0f
-LM_VVVV_MASK = 1 << 4
+LM_128           = 1 << 0
+LM_256           = 1 << 1
+LM_512           = 1 << 2
+LM_LIG           = 1 << 3
+LM_ALL           = 0x0f
+LM_VVVV_MASK     = 1 << 4
+LM_REG_MASK      = 1 << 5
+LM_REG_NO_RPRIME = 1 << 6
 
 # Tuple type parsing from iced TupleType string -> (N, bcast_N or None)
 TT_RE = re.compile(r'^N(\d+)(?:b(\d+))?$')
@@ -141,7 +143,7 @@ def eval_pno_tt(tt_name, vec_w, evex_b):
     return table[tt_name]
 
 
-def infer_pno_tt(entries, fixed128):
+def infer_pno_tt(entries, fixed128, prefer_fixed_n=False):
     """Infer exact pno_tuple_type_t from a merged set of EVEX entries."""
     pairs = []
     for e in entries:
@@ -156,13 +158,21 @@ def infer_pno_tt(entries, fixed128):
     bcast_vals = {b for _, _, b in pairs if b is not None}
     bcast_bits = (next(iter(bcast_vals)) * 8) if len(bcast_vals) == 1 else 0
 
-    candidates = [
-        'PNO_TT_FV_B4', 'PNO_TT_FV_B8', 'PNO_TT_FV_B2',
-        'PNO_TT_HV_B4', 'PNO_TT_HV_B8', 'PNO_TT_HV_B2',
-        'PNO_TT_FV', 'PNO_TT_HV', 'PNO_TT_QV', 'PNO_TT_OV', 'PNO_TT_MOVDDUP',
+    fixed_cands = [
         'PNO_TT_N1', 'PNO_TT_N2', 'PNO_TT_N4', 'PNO_TT_N8',
         'PNO_TT_N16', 'PNO_TT_N32', 'PNO_TT_N64',
     ]
+    vec_cands = [
+        'PNO_TT_FV', 'PNO_TT_HV', 'PNO_TT_QV', 'PNO_TT_OV', 'PNO_TT_MOVDDUP',
+    ]
+    bcast_cands = [
+        'PNO_TT_FV_B4', 'PNO_TT_FV_B8', 'PNO_TT_FV_B2',
+        'PNO_TT_HV_B4', 'PNO_TT_HV_B8', 'PNO_TT_HV_B2',
+    ]
+    if prefer_fixed_n:
+        candidates = bcast_cands + fixed_cands + vec_cands
+    else:
+        candidates = bcast_cands + vec_cands + fixed_cands
     for cand in candidates:
         ok = True
         for vw, n, b in pairs:
@@ -465,6 +475,10 @@ def main():
                 if 2 in ls: l_mask |= LM_512
             if any(s == 'PNO_SRC_VVVV' and c == 'PNO_RC_MASK' for s, c in sc_pat):
                 l_mask |= LM_VVVV_MASK
+            if any(s == 'PNO_SRC_REG' and c == 'PNO_RC_MASK' for s, c in sc_pat):
+                l_mask |= LM_REG_MASK
+            if fam == 'EVEX' and any(s == 'PNO_SRC_REG' and c == 'PNO_RC_GPR' for s, c in sc_pat):
+                l_mask |= LM_REG_NO_RPRIME
 
             # Memory width (for fixed scalar mem ops)
             mem_sizes = {mem_size_bytes(e['mem_size']) for e in entries}
@@ -472,7 +486,8 @@ def main():
 
             # Tuple type & broadcast width
             if fam == 'EVEX':
-                tt, bcast_w = infer_pno_tt(entries, fixed128)
+                prefer_fixed_n = (not has_vec) or (ls == {2})
+                tt, bcast_w = infer_pno_tt(entries, fixed128, prefer_fixed_n=prefer_fixed_n)
             else:
                 tt, bcast_w = 'PNO_TT_NONE', 0
 
@@ -519,7 +534,8 @@ def main():
                     vsib_pairs.append((vw, iw))
                 if any(iw < vw for vw, iw in vsib_pairs):
                     vflags |= VM_VSIB_HALF
-                if mnem.startswith(('VGATHER', 'VPGATHER')):
+                has_reg_vec = any(s == 'PNO_SRC_REG' and c == 'PNO_RC_VEC' for s, c in sc_pat)
+                if has_reg_vec and mnem.startswith(('VGATHER', 'VPGATHER')) and not mnem.startswith('VGATHERPF'):
                     vflags |= VM_GATHER_NO_ALIAS
 
             base = build_base_name(mnem, sc, tags)

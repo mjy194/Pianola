@@ -168,7 +168,11 @@ static __attribute__((noinline)) int pno_vec_validate_meta_slow(
     }
     if ((m->l_mask & PNO_LM_VVVV_MASK) && (pno_vvvv(pfx, mode) & ~7u) != 0)
         return PNO_DEC_INVALID;
+    if ((m->l_mask & PNO_LM_REG_MASK) && pno_reg_ext(pfx) != 0)
+        return PNO_DEC_INVALID;
     if (fam == PNO_VEC_FAM_EVEX) {
+        if ((m->l_mask & PNO_LM_REG_NO_RPRIME) && (pfx->evex_hi & 1u))
+            return PNO_DEC_INVALID;
         int is_reg = pno_mod(modrm) == 3;
         if (pfx->evex_aaa) {
             if (!(vf & PNO_VM_CAN_MASK))
@@ -523,6 +527,15 @@ static inline __attribute__((always_inline)) int pno_decode_vec_core(
 
     form = (pno_form_t)dispatch;
     emit = (uint16_t)(dispatch >> 16);
+    if (fam != PNO_VEC_FAM_LEGACY && mode != PNO_DEC_MODE_64 && w == 1u
+        && (pno_vec_meta_of(form)->vflags & PNO_VM_MODE64)) {
+        uint32_t w0_dispatch;
+        if (pno_vec_lookup(tx, fam, map, pp, 0u, opcode, &w0_dispatch) == 0) {
+            dispatch = w0_dispatch;
+            form = (pno_form_t)dispatch;
+            emit = (uint16_t)(dispatch >> 16);
+        }
+    }
     if (fam == PNO_VEC_FAM_VEX && map == PNO_VEC_MAP_0F && opcode == 0x77) {
         if (pfx->vex_pp != 0 || pfx->vex_vvvv != 0)
             return PNO_DEC_INVALID;

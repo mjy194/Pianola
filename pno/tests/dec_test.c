@@ -559,6 +559,181 @@ static int test_vector_metadata(void) {
     return 0;
 }
 
+static int test_vex_evex_validation_vsib_wig(void) {
+    pno_dec_t dec;
+    pno_ins_t ins;
+    pno_view_t view;
+    unsigned checks = 0;
+
+    /* 1. VEX C5/C4 and EVEX opmask ModRM.reg high-bit validation (decode + probe). */
+    static const struct {
+        const char *name;
+        pno_dec_mode_t mode;
+        uint8_t bytes[8];
+        size_t len;
+        int expected_rc;
+        pno_reg_t expected_dst;
+    } opmask_cases[] = {
+        { "c5 kmovw R=0 invalid",     PNO_DEC_MODE_64, { 0xc5, 0x78, 0x90, 0xc3 }, 4, PNO_DEC_INVALID, PNO_REG_NONE },
+        { "c5 knotw R=0 invalid",     PNO_DEC_MODE_64, { 0xc5, 0x78, 0x44, 0xc3 }, 4, PNO_DEC_INVALID, PNO_REG_NONE },
+        { "c5 kandw R=0 invalid",     PNO_DEC_MODE_64, { 0xc5, 0x7c, 0x41, 0xc3 }, 4, PNO_DEC_INVALID, PNO_REG_NONE },
+        { "c4 knotw R=0 invalid",     PNO_DEC_MODE_64, { 0xc4, 0x61, 0x78, 0x44, 0xc3 }, 5, PNO_DEC_INVALID, PNO_REG_NONE },
+        { "evex vcmpps R=0 invalid",  PNO_DEC_MODE_64, { 0x62, 0x71, 0x7c, 0x09, 0xc2, 0xc3, 0x00 }, 7, PNO_DEC_INVALID, PNO_REG_NONE },
+        { "evex vcmpps R'=0 invalid", PNO_DEC_MODE_64, { 0x62, 0xe1, 0x7c, 0x09, 0xc2, 0xc3, 0x00 }, 7, PNO_DEC_INVALID, PNO_REG_NONE },
+        { "evex vcmpps sae R=0 inv",  PNO_DEC_MODE_64, { 0x62, 0x71, 0x7c, 0x19, 0xc2, 0xc3, 0x00 }, 7, PNO_DEC_INVALID, PNO_REG_NONE },
+        { "c5 kmovw valid k0",        PNO_DEC_MODE_64, { 0xc5, 0xf8, 0x90, 0xc3 }, 4, 4, PNO_REG_K0 },
+        { "evex vcmpps valid k0",     PNO_DEC_MODE_64, { 0x62, 0xf1, 0x7c, 0x09, 0xc2, 0xc3, 0x00 }, 7, 7, PNO_REG_K0 },
+        { "c5 kmovw 32-bit valid",    PNO_DEC_MODE_32, { 0xc5, 0xf8, 0x90, 0xc3 }, 4, 4, PNO_REG_K0 },
+        { "evex vcmpps 32-bit valid", PNO_DEC_MODE_32, { 0x62, 0xf1, 0x7c, 0x09, 0xc2, 0xc3, 0x00 }, 7, 7, PNO_REG_K0 },
+    };
+    for (size_t i = 0; i < sizeof(opmask_cases) / sizeof(opmask_cases[0]); i++) {
+        int rc_dec, rc_prb;
+        if (!pno_dec_init(&dec, opmask_cases[i].bytes, opmask_cases[i].len, 0x1000, opmask_cases[i].mode))
+            return 1;
+        rc_dec = pno_dec_decode(&dec, &ins);
+        if (!pno_dec_init(&dec, opmask_cases[i].bytes, opmask_cases[i].len, 0x1000, opmask_cases[i].mode))
+            return 1;
+        rc_prb = pno_dec_probe(&dec, &view);
+        if (rc_dec != opmask_cases[i].expected_rc || rc_prb != opmask_cases[i].expected_rc
+            || (rc_dec > 0 && pno_ins_opd_reg(&ins, 0) != opmask_cases[i].expected_dst)) {
+            fprintf(stderr, "[vex_evex_validation_vsib_wig] FAIL opmask %s: dec=%d prb=%d exp=%d\n",
+                    opmask_cases[i].name, rc_dec, rc_prb, opmask_cases[i].expected_rc);
+            return 1;
+        }
+        checks++;
+    }
+
+    /* 2. All 16 EVEX VSIB prefetch forms: alias (idx == /ext), disp8*8 (W=1), vsib_width (256/512). */
+    static const struct {
+        const char *name;
+        uint8_t p2;
+        uint8_t opcode;
+        uint8_t reg_ext;
+        uint16_t vsib_width;
+        int64_t disp1;
+        pno_form_t form;
+    } pf_cases[] = {
+        { "vgatherpf0dps",  0x7d, 0xc6, 1, 512, 4, PNO_FORM_VEC_VGATHERPF0DPS_ME },
+        { "vgatherpf1dps",  0x7d, 0xc6, 2, 512, 4, PNO_FORM_VEC_VGATHERPF1DPS_ME },
+        { "vscatterpf0dps", 0x7d, 0xc6, 5, 512, 4, PNO_FORM_VEC_VSCATTERPF0DPS_ME },
+        { "vscatterpf1dps", 0x7d, 0xc6, 6, 512, 4, PNO_FORM_VEC_VSCATTERPF1DPS_ME },
+        { "vgatherpf0qps",  0x7d, 0xc7, 1, 512, 4, PNO_FORM_VEC_VGATHERPF0QPS_ME },
+        { "vgatherpf1qps",  0x7d, 0xc7, 2, 512, 4, PNO_FORM_VEC_VGATHERPF1QPS_ME },
+        { "vscatterpf0qps", 0x7d, 0xc7, 5, 512, 4, PNO_FORM_VEC_VSCATTERPF0QPS_ME },
+        { "vscatterpf1qps", 0x7d, 0xc7, 6, 512, 4, PNO_FORM_VEC_VSCATTERPF1QPS_ME },
+        { "vgatherpf0dpd",  0xfd, 0xc6, 1, 256, 8, PNO_FORM_VEC_VGATHERPF0DPD_ME },
+        { "vgatherpf1dpd",  0xfd, 0xc6, 2, 256, 8, PNO_FORM_VEC_VGATHERPF1DPD_ME },
+        { "vscatterpf0dpd", 0xfd, 0xc6, 5, 256, 8, PNO_FORM_VEC_VSCATTERPF0DPD_ME },
+        { "vscatterpf1dpd", 0xfd, 0xc6, 6, 256, 8, PNO_FORM_VEC_VSCATTERPF1DPD_ME },
+        { "vgatherpf0qpd",  0xfd, 0xc7, 1, 512, 8, PNO_FORM_VEC_VGATHERPF0QPD_ME },
+        { "vgatherpf1qpd",  0xfd, 0xc7, 2, 512, 8, PNO_FORM_VEC_VGATHERPF1QPD_ME },
+        { "vscatterpf0qpd", 0xfd, 0xc7, 5, 512, 8, PNO_FORM_VEC_VSCATTERPF0QPD_ME },
+        { "vscatterpf1qpd", 0xfd, 0xc7, 6, 512, 8, PNO_FORM_VEC_VSCATTERPF1QPD_ME },
+    };
+    for (size_t i = 0; i < sizeof(pf_cases) / sizeof(pf_cases[0]); i++) {
+        /* mod=1 (disp8=1), rm=4 (SIB), idx == reg_ext (tests no false alias rejection). */
+        uint8_t bytes[8] = {
+            0x62, 0xf2, pf_cases[i].p2, 0x49, pf_cases[i].opcode,
+            (uint8_t)(0x44u | (pf_cases[i].reg_ext << 3)),
+            (uint8_t)(pf_cases[i].reg_ext << 3),
+            0x01
+        };
+        int rc_dec, rc_prb;
+        if (!pno_dec_init(&dec, bytes, sizeof(bytes), 0x1000, PNO_DEC_MODE_64))
+            return 1;
+        rc_dec = pno_dec_decode(&dec, &ins);
+        if (!pno_dec_init(&dec, bytes, sizeof(bytes), 0x1000, PNO_DEC_MODE_64))
+            return 1;
+        rc_prb = pno_dec_probe(&dec, &view);
+        if (rc_dec != 8 || rc_prb != 8
+            || ins.form != pf_cases[i].form
+            || view.form != pf_cases[i].form
+            || !pno_ins_mem_vsib(&ins)
+            || pno_ins_mem_vsib_width(&ins) != pf_cases[i].vsib_width
+            || pno_ins_mem_disp(&ins) != pf_cases[i].disp1) {
+            fprintf(stderr, "[vex_evex_validation_vsib_wig] FAIL pf %s: dec=%d prb=%d vsib_w=%u disp=%lld\n",
+                    pf_cases[i].name, rc_dec, rc_prb,
+                    (unsigned)pno_ins_mem_vsib_width(&ins), (long long)pno_ins_mem_disp(&ins));
+            return 1;
+        }
+        checks++;
+    }
+
+    /* 3. VEX 256-bit VPGATHERQD / VGATHERQPS: vsib_width == 256 and alias rejection. */
+    {
+        static const uint8_t vpgqd_ok[] = { 0xc4, 0xe2, 0x65, 0x91, 0x0c, 0x10 };
+        static const uint8_t vgqp_ok[]  = { 0xc4, 0xe2, 0x65, 0x93, 0x0c, 0x10 };
+        static const uint8_t vpgqd_al[] = { 0xc4, 0xe2, 0x65, 0x91, 0x14, 0x10 };
+        const uint8_t *ok_pair[2] = { vpgqd_ok, vgqp_ok };
+        pno_form_t ok_forms[2] = { PNO_FORM_VEC_VPGATHERQD_RV_ME_VV, PNO_FORM_VEC_VGATHERQPS_RV_ME_VV };
+        for (size_t i = 0; i < 2; i++) {
+            if (!pno_dec_init(&dec, ok_pair[i], 6, 0x1000, PNO_DEC_MODE_64)
+                || pno_dec_decode(&dec, &ins) != 6
+                || ins.form != ok_forms[i]
+                || !pno_ins_mem_vsib(&ins)
+                || pno_ins_mem_vsib_width(&ins) != 256
+                || !pno_dec_init(&dec, ok_pair[i], 6, 0x1000, PNO_DEC_MODE_64)
+                || pno_dec_probe(&dec, &view) != 6
+                || view.form != ok_forms[i]) {
+                fprintf(stderr, "[vex_evex_validation_vsib_wig] FAIL VEX 256 gather[%zu] vsib_w=%u\n",
+                        i, (unsigned)pno_ins_mem_vsib_width(&ins));
+                return 1;
+            }
+            checks++;
+        }
+        if (!pno_dec_init(&dec, vpgqd_al, sizeof(vpgqd_al), 0x1000, PNO_DEC_MODE_64)
+            || pno_dec_decode(&dec, &ins) != PNO_DEC_INVALID
+            || !pno_dec_init(&dec, vpgqd_al, sizeof(vpgqd_al), 0x1000, PNO_DEC_MODE_64)
+            || pno_dec_probe(&dec, &view) != PNO_DEC_INVALID) {
+            fprintf(stderr, "[vex_evex_validation_vsib_wig] FAIL VEX 256 gather alias\n");
+            return 1;
+        }
+        checks++;
+    }
+
+    /* 4. Non-64-bit VEX/EVEX W=1 WIG fallback to W=0 (16/32-bit vs 64-bit, decode + probe). */
+    static const struct {
+        const char *name;
+        uint8_t bytes[8];
+        size_t len;
+        int is_evex;
+        pno_form_t form_non64;
+        pno_form_t form_64;
+    } wig_cases[] = {
+        { "vex vmovmskps W=1",   { 0xc4, 0xe1, 0xf8, 0x50, 0xc0 },       5, 0, PNO_FORM_VEC_VMOVMSKPS_RG32_RV,  PNO_FORM_VEC_VMOVMSKPS_RG64_RV },
+        { "vex vmovd/q W=1",     { 0xc4, 0xe1, 0xf9, 0x6e, 0xc0 },       5, 0, PNO_FORM_VEC_VMOVD_RV_MG,        PNO_FORM_VEC_VMOVQ_RV_MG },
+        { "vex kmovd/q W=1",     { 0xc4, 0xe1, 0xfb, 0x92, 0xc0 },       5, 0, PNO_FORM_VEC_KMOVD_RK_RG,        PNO_FORM_VEC_KMOVQ_RK_RG },
+        { "vex vpextrd/q W=1",   { 0xc4, 0xe3, 0xf9, 0x16, 0xc0, 0x00 }, 6, 0, PNO_FORM_VEC_VPEXTRD_MG32_RV_II, PNO_FORM_VEC_VPEXTRQ_MG64_RV_II },
+        { "evex vpbroadcastd/q", { 0x62, 0xf2, 0xfd, 0x09, 0x7c, 0xc0 }, 6, 1, PNO_FORM_VEC_VPBROADCASTD_RV_RG, PNO_FORM_VEC_VPBROADCASTQ_RV_RG64 },
+        { "evex vcvtsi2ss er",   { 0x62, 0xf1, 0xfe, 0x18, 0x2a, 0xc0 }, 6, 1, PNO_FORM_VEC_VCVTSI2SS_RV_VV_MG32, PNO_FORM_VEC_VCVTSI2SS_RV_VV_MG64 },
+    };
+    static const pno_dec_mode_t modes[3] = { PNO_DEC_MODE_16, PNO_DEC_MODE_32, PNO_DEC_MODE_64 };
+    for (size_t i = 0; i < sizeof(wig_cases) / sizeof(wig_cases[0]); i++) {
+        for (size_t m = wig_cases[i].is_evex ? 1 : 0; m < 3; m++) {
+            pno_form_t exp_form = (modes[m] == PNO_DEC_MODE_64)
+                ? wig_cases[i].form_64 : wig_cases[i].form_non64;
+            int rc_dec, rc_prb;
+            if (!pno_dec_init(&dec, wig_cases[i].bytes, wig_cases[i].len, 0x1000, modes[m]))
+                return 1;
+            rc_dec = pno_dec_decode(&dec, &ins);
+            if (!pno_dec_init(&dec, wig_cases[i].bytes, wig_cases[i].len, 0x1000, modes[m]))
+                return 1;
+            rc_prb = pno_dec_probe(&dec, &view);
+            if (rc_dec != (int)wig_cases[i].len || rc_prb != (int)wig_cases[i].len
+                || ins.form != exp_form || view.form != exp_form) {
+                fprintf(stderr, "[vex_evex_validation_vsib_wig] FAIL wig %s mode=%d: dec=%d prb=%d form=%u exp=%u\n",
+                        wig_cases[i].name, (int)modes[m], rc_dec, rc_prb,
+                        (unsigned)ins.form, (unsigned)exp_form);
+                return 1;
+            }
+            checks++;
+        }
+    }
+
+    printf("  [PASS] %-28s (%u checks)\n", "vex_evex_validation_vsib_wig", checks);
+    return 0;
+}
+
 static int test_evex_disp8_scale_and_broadcast(void) {
     static const struct {
         const char *name;
@@ -2817,6 +2992,7 @@ int main(void) {
     failures += test_intel_extension_forms();
     failures += test_isa_metadata();
     failures += test_vector_metadata();
+    failures += test_vex_evex_validation_vsib_wig();
     failures += test_evex_disp8_scale_and_broadcast();
     failures += test_fused_vector_width_sequence();
     failures += test_x87_operand_order();
