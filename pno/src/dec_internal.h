@@ -417,14 +417,16 @@ enum {
     PNO_VM_MEM_ONLY        = 1u << 15, /* ModRM mod==3 invalid */
 };
 
-/* Allowed VEX/EVEX L values and vvvv mask flag in pno_vec_meta_t.l_mask. */
+/* Allowed VEX/EVEX L values and reg/vvvv validation flags in pno_vec_meta_t.l_mask. */
 enum {
-    PNO_LM_128       = 1u << 0,
-    PNO_LM_256       = 1u << 1,
-    PNO_LM_512       = 1u << 2,
-    PNO_LM_LIG       = 1u << 3,
-    PNO_LM_ALL       = 0x0fu,
-    PNO_LM_VVVV_MASK = 1u << 4, /* VEX/EVEX vvvv encodes k0..k7 (vvvv >= 8 invalid) */
+    PNO_LM_128           = 1u << 0,
+    PNO_LM_256           = 1u << 1,
+    PNO_LM_512           = 1u << 2,
+    PNO_LM_LIG           = 1u << 3,
+    PNO_LM_ALL           = 0x0fu,
+    PNO_LM_VVVV_MASK     = 1u << 4, /* VEX/EVEX vvvv encodes k0..k7 (vvvv >= 8 invalid) */
+    PNO_LM_REG_MASK      = 1u << 5, /* VEX/EVEX ModRM.reg encodes k0..k7 (R/R' ext != 0 invalid) */
+    PNO_LM_REG_NO_RPRIME = 1u << 6, /* EVEX ModRM.reg encodes GPR (EVEX.R' ext != 0 invalid) */
 };
 
 typedef struct pno_vec_meta {

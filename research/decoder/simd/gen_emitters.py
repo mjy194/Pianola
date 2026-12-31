@@ -211,7 +211,7 @@ def slot_lines(i, op, s, c, is_vsib, gather_no_alias, vsib_half,
         temp = f'mem_{i}'
         target = f'&{temp}' if use_stage else 'out'
         parse = [f'pno_ins_t {temp};'] if use_stage else []
-        vw_expr = '(vec_width == 512u ? 256u : 128u)' if vsib_half else '(vec_width ? vec_width : 128u)'
+        vw_expr = '(pfx->vex_l == 2u ? 256u : 128u)' if vsib_half else '(128u << pfx->vex_l)'
         parse.extend([
             'uint8_t addr_width = pno_address_width(mode, pfx);',
             'uint8_t vidx_ = 0;',
