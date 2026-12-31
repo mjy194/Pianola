@@ -231,3 +231,21 @@ required_x87 = {"Fsubr_m64fp", "Fcompp", "Fprem1", "Fucompp", "Fdivr_m64fp", "Fl
 for line in (out / "scalar.diff").read_text().splitlines():
     fields = line.replace(chr(92) + "t", chr(9)).split()
     assert fields[0] != "UNSUPPORTED" or fields[2] not in required_x87, line
+
+# Verify diff.c agreed-INVALID handling: both sides INVALID passes --strict,
+# while a false INVALID (iced valid, pno INVALID) fails --strict.
+inv_bin = out / 'invalid_check.bin'
+inv_bin.write_bytes(b'\xf0\x90')  # LOCK NOP: INVALID in both iced and pno
+(out / 'invalid_agreed.iced').write_text('0 2 INVALID\n')
+agreed = subprocess.run([decoder, str(inv_bin), str(out / 'invalid_agreed.iced'),
+                         '--strict', '--report', str(out / 'invalid_agreed.diff')],
+                        text=True, capture_output=True)
+assert agreed.returncode == 0, (agreed.returncode, agreed.stdout, agreed.stderr)
+assert 'invalid=0' in agreed.stdout and 'invalid_agreed=1' in agreed.stdout, agreed.stdout
+
+(out / 'invalid_false.iced').write_text('0 2 len=2 code=Nopd\n')
+false_inv = subprocess.run([decoder, str(inv_bin), str(out / 'invalid_false.iced'),
+                            '--strict', '--report', str(out / 'invalid_false.diff')],
+                           text=True, capture_output=True)
+assert false_inv.returncode == 1, (false_inv.returncode, false_inv.stdout, false_inv.stderr)
+assert 'invalid=1' in false_inv.stdout, false_inv.stdout

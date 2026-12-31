@@ -427,6 +427,8 @@ __attribute__((noinline)) int pno_decode_general(
             return PNO_DEC_UNSUPPORTED;
         if (pfx.rep && entry2->kind != PNO_ENC_ENDBR
             && entry2->kind != PNO_ENC_JCC_REL32
+            && entry2->kind != PNO_ENC_GRP9
+            && opcode2 != PNO_OPCODE_CPUID
             && !(pfx.rep == 2 && (opcode2 == PNO_OPCODE_BSF || opcode2 == PNO_OPCODE_BSR)))
             return PNO_DEC_UNSUPPORTED;
 
@@ -741,6 +743,33 @@ __attribute__((noinline)) int pno_decode_general(
             out->form = opcode2 == PNO_OPCODE_SYSEXIT && mode == PNO_DEC_MODE_64
                 && (pfx.rex & PNO_REX_W) ? PNO_FORM_SYSEXIT64 : entry2->form;
             break;
+        case PNO_ENC_GRP9: {
+            uint8_t modrm, mod, digit, rm;
+
+            rc = pno_tx_read_u8(tx, &modrm);
+            if (rc)
+                return rc;
+            mod = (uint8_t)(modrm >> 6);
+            digit = (uint8_t)((modrm >> 3) & 7);
+            rm = (uint8_t)(modrm & 7);
+            if (mod != 3 || (digit != 6 && digit != 7))
+                return PNO_DEC_UNSUPPORTED;
+            if (pfx.rep == 1)
+                return PNO_DEC_INVALID;
+            if (pfx.rep == 2)
+                return PNO_DEC_UNSUPPORTED;
+            if (pfx.lock)
+                return PNO_DEC_INVALID;
+            if (digit == 6)
+                out->form = op_width == 16 ? PNO_FORM_RDRAND_R16
+                          : (op_width == 64 ? PNO_FORM_RDRAND_R64 : PNO_FORM_RDRAND_R32);
+            else
+                out->form = op_width == 16 ? PNO_FORM_RDSEED_R16
+                          : (op_width == 64 ? PNO_FORM_RDSEED_R64 : PNO_FORM_RDSEED_R32);
+            out->opd_kind[0] = PNO_OPD_REG;
+            out->reg[0] = pno_gpr(pfx.rex & PNO_REX_B, rm);
+            break;
+        }
         case PNO_ENC_VEX:
             return PNO_DEC_UNSUPPORTED;
         case PNO_ENC_BSWAP: {
@@ -919,6 +948,33 @@ __attribute__((noinline)) int pno_decode_general(
         digit = (uint8_t)((modrm >> 3) & 7);
         rm = (uint8_t)(modrm & 7);
 
+        if ((entry->kind == PNO_ENC_MOV_RM_IMM8 || entry->kind == PNO_ENC_MOV_RM_IMM32)
+            && digit != 0) {
+            if (digit == 7 && mod == 3 && rm == 0 && !pfx.lock) {
+                if (entry->kind == PNO_ENC_MOV_RM_IMM8) {
+                    uint8_t value;
+
+                    rc = pno_tx_read_u8(tx, &value);
+                    if (rc)
+                        return rc;
+                    out->form = PNO_FORM_XABORT_IMM8;
+                    out->opd_kind[0] = PNO_OPD_IMM;
+                    out->imm = value;
+                } else {
+                    uint8_t rel_width = op_width == 16 ? 16 : 32;
+                    pno_form_t xform = rel_width == 16
+                        ? PNO_FORM_XBEGIN_REL16 : PNO_FORM_XBEGIN_REL32;
+
+                    rc = pno_decode_rel(tx, start_ip, xform, entry->kind,
+                                        rel_width, mode, out);
+                    if (rc <= 0)
+                        return rc;
+                }
+                break;
+            }
+            return PNO_DEC_INVALID;
+        }
+
         switch (entry->kind) {
         case PNO_ENC_GRP1_IMM8:
             g = &pno_grp1_imm8[digit];
@@ -932,11 +988,6 @@ __attribute__((noinline)) int pno_decode_general(
             group_form16 = op_width == 16 ? pno_grp1_imm8s16[digit] : PNO_FORM_INVALID;
             break;
         default:
-            if (digit != 0) {
-                if (digit == 7 && mod == 3 && rm == 0 && !pfx.lock)
-                    return PNO_DEC_UNSUPPORTED;
-                return PNO_DEC_INVALID;
-            }
             break;
         }
 

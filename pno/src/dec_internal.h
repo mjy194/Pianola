@@ -197,7 +197,8 @@ typedef enum pno_enc_kind {
     PNO_ENC_VEX,
     PNO_ENC_REG_IMM8,    /* B0-B7: MOV byte register, imm8 */
     PNO_ENC_INC_DEC_REG, /* 40-4F: INC/DEC r16/r32 (16/32-bit mode) */
-    PNO_ENC_LOAD_FAR_PTR /* C4/C5: LES/LDS r16/r32, m (16/32-bit mode) */
+    PNO_ENC_LOAD_FAR_PTR, /* C4/C5: LES/LDS r16/r32, m (16/32-bit mode) */
+    PNO_ENC_GRP9          /* 0F C7: /6 RDRAND, /7 RDSEED (mod=11) */
 } pno_enc_kind_t;
 
 /*
@@ -331,6 +332,8 @@ typedef enum pno_opcode {
     PNO_OPCODE_ESCAPE_0F3A = 0x3A,
     PNO_OPCODE_MOVBE_R_M = 0xF0,
     PNO_OPCODE_MOVBE_M_R = 0xF1,
+    PNO_OPCODE_CPUID = 0xA2,
+    PNO_OPCODE_GRP9 = 0xC7,
 } pno_opcode_t;
 
 /* Opcode maps and group tables are private implementation data. */
@@ -467,14 +470,15 @@ pno_reg_t pno_aux_gpr(uint8_t rex_bit, uint8_t n);
 int pno_aux_modrm_mem(pno_dec_tx_t *tx, const pno_pfx_t *pfx, pno_dec_mode_t mode,
                       uint8_t mod, uint8_t rm, uint8_t addr_width, pno_ins_t *out);
 
-/* Mandatory-prefix index for a legacy encoding: 0 none, 1 66, 2 F3, 3 F2. */
+/* Mandatory-prefix index for a legacy encoding: 0 none, 1 66, 2 F3, 3 F2.
+ * Per SDM / iced-x86, F2/F3 take precedence over 66 as mandatory prefixes. */
 static inline unsigned pno_vec_pp(const pno_pfx_t *pfx) {
-    if (pfx->opsz)
-        return 1;
     if (pfx->rep == 2)
         return 2;
     if (pfx->rep == 1)
         return 3;
+    if (pfx->opsz)
+        return 1;
     return 0;
 }
 

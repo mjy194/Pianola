@@ -76,6 +76,16 @@ ISA_MAP = {
     'MMX': 'MMX',
 }
 
+# Declarative Legacy 0F/0F38/0F3A coverage rules (auto-imported from iced_defs.json
+# without overwriting established legacy_seed.json or scalar two-byte rows).
+LEGACY_0F_CPUID = {'SSE', 'SSE2', 'SSE3'}
+LEGACY_0F_EXTRA_MNEMS = {
+    'PREFETCHNTA', 'PREFETCHT2', 'PREFETCHW', 'CLFLUSH', 'CLFLUSHOPT',
+}
+LEGACY_0F38_CPUID = {'SSSE3', 'SSE4_1', 'SSE4_2', 'AES', 'SHA', 'PCLMULQDQ', 'GFNI'}
+LEGACY_0F3A_CPUID = {'SSSE3', 'SSE4_1', 'SSE4_2', 'AES', 'SHA', 'PCLMULQDQ', 'GFNI'}
+LEGACY_SKIP_MNEMS = {'CRC32', 'MOVBE'}
+
 PROFILES = {
     'full': {'VEX', 'EVEX'},
     'vex': {'VEX'},
@@ -347,24 +357,114 @@ def main():
         k = tuple(row['key'])
         dtab[(k, row['opcode'], row['sel'], row['mod3'])] = row['form']
 
-    # Add 3 legacy SSE2 forms hit in system libc.so.6 (Psrlw, Psllw, Packuswb)
-    for code_want in ('Packuswb_xmm_xmmm128', 'Psrlw_xmm_imm8', 'Psllw_xmm_imm8'):
-        matches = [e for e in iced_defs if e['code'] == code_want]
-        if not matches:
+    # ---- 1b. Declarative Legacy 0F / 0F38 / 0F3A import from iced_defs.json ----
+    seed_tab_slots = {(k, opc) for k, d in tab.items() for opc in d}
+    seed_dtab_slots = {(k, opc, sel) for (k, opc, sel, _) in dtab}
+    seed_dtab_opcs = {(k, opc) for (k, opc, _, _) in dtab}
+
+    legacy_candidates = defaultdict(list)
+    for e in iced_defs:
+        if e['encoding'] != 'legacy' or e['op_code_len'] != 1:
             continue
-        e = matches[0]
-        op = e['mnemonic'].upper()
+        tbl = e['table']
+        if tbl not in ('0F', '0F38', '0F3A'):
+            continue
+        mnem = e['mnemonic'].upper()
+        if mnem in LEGACY_SKIP_MNEMS:
+            continue
+        if any(k.startswith('mm_') for k in e['op_kinds']):
+            continue
+        if any(k in UNSUPPORTED_OP_KINDS for k in e['op_kinds']):
+            continue
+        if len(e['op_kinds']) > 4:
+            continue
+        cpuid = set(e['cpuid'])
+        if tbl == '0F':
+            if not (cpuid & LEGACY_0F_CPUID) and mnem not in LEGACY_0F_EXTRA_MNEMS:
+                continue
+        elif tbl == '0F38':
+            if not (cpuid & LEGACY_0F38_CPUID):
+                continue
+        elif tbl == '0F3A':
+            if not (cpuid & LEGACY_0F3A_CPUID):
+                continue
         mapped = [map_op_kind(k) for k in e['op_kinds']]
-        sc = [(m[0], m[1]) for m in mapped] + [('PNO_SRC_NONE', 'PNO_RC_NONE')] * (4 - len(mapped))
-        tags = [m[2] for m in mapped]
-        fname = register_form(
-            op + ''.join(f'_{t}' for t in tags), op, len(mapped), pick_isa(e['cpuid']),
-            0, 0, 0, 0, 'PNO_TT_NONE', LM_ALL, VM_NO_LOCK, sc)
-        k = ('legacy', e['table'], e['pp'] if e['pp'] != 'NONE' else 'NP', 'WIG')
+        if any(m is None for m in mapped):
+            continue
+        pp = e['pp'] if e['pp'] != 'NONE' else 'NP'
+        # Skip slots already seeded in legacy_seed.json
+        opc = e['op_code']
+        base_keys = [('legacy', tbl, pp, w) for w in ('WIG', 'W0', 'W1')]
         if e['is_group']:
-            dtab[(k, e['op_code'], e['group_index'], 1)] = fname
+            if any((bk, opc, e['group_index']) in seed_dtab_slots for bk in base_keys):
+                continue
+            if any((bk, opc) in seed_tab_slots for bk in base_keys):
+                continue
         else:
-            tab[k][e['op_code']] = fname
+            if any((bk, opc) in seed_tab_slots for bk in base_keys):
+                continue
+            if any((bk, opc) in seed_dtab_opcs for bk in base_keys):
+                continue
+        legacy_candidates[(tbl, pp, opc)].append((e, mapped))
+
+    for (tbl, pp, opc), cand_list in sorted(legacy_candidates.items()):
+        # Detect REX.W split: two entries at the same (tbl, pp, opc, is_group, group_index, rm_kind)
+        # where one has mode32=True (W0) and the other has mode32=False, mode64=True (W1).
+        by_grp = defaultdict(list)
+        for e, mapped in cand_list:
+            rm_kinds = [m[3]['rm_kind'] for m in mapped if 'rm_kind' in m[3]]
+            rm_kind = rm_kinds[0] if rm_kinds else 'none'
+            by_grp[(e['is_group'], e['group_index'], rm_kind)].append((e, mapped))
+
+        w_buckets = defaultdict(list)
+        for gk, gitems in by_grp.items():
+            has_m32 = any(e['mode32'] for e, _ in gitems)
+            has_m64_only = any(e['mode64'] and not e['mode32'] for e, _ in gitems)
+            for e, mapped in gitems:
+                if has_m32 and has_m64_only:
+                    wk = 'W1' if (e['mode64'] and not e['mode32']) else 'W0'
+                else:
+                    wk = 'WIG'
+                rm_kinds = [m[3]['rm_kind'] for m in mapped if 'rm_kind' in m[3]]
+                rm_kind = rm_kinds[0] if rm_kinds else 'none'
+                w_buckets[wk].append((e, mapped, rm_kind))
+
+        for wk, items in sorted(w_buckets.items()):
+            any_group = any(e['is_group'] for e, _, _ in items)
+            k = ('legacy', tbl, pp, wk)
+            use_dtab = any_group or len(items) > 1 or any(
+                (bk, opc) in seed_dtab_opcs for bk in (('legacy', tbl, pp, 'WIG'), ('legacy', tbl, pp, 'W0'), ('legacy', tbl, pp, 'W1'))
+            )
+            for e, mapped, rm_kind in items:
+                op = e['mnemonic'].upper()
+                sc = [(m[0], m[1]) for m in mapped] + [('PNO_SRC_NONE', 'PNO_RC_NONE')] * (4 - len(mapped))
+                tags = [m[2] for m in mapped]
+                gpr_widths = {m[3]['gpr_w'] for m in mapped if 'gpr_w' in m[3]}
+                gpr_w = max(gpr_widths) if gpr_widths else 0
+                mem_w = mem_size_bytes(e['mem_size'])
+                vf = VM_NO_LOCK
+                if e['mode64'] and not e['mode32']:
+                    vf |= VM_MODE64
+                if rm_kind == 'reg':
+                    vf |= VM_MOD3_ONLY
+                elif rm_kind == 'mem':
+                    vf |= VM_MEM_ONLY
+                fname = register_form(
+                    op + ''.join(f'_{t}' for t in tags), op, len(mapped), pick_isa(e['cpuid']),
+                    gpr_w, 0, mem_w, 0, 'PNO_TT_NONE', LM_ALL, vf, sc, fam='legacy')
+                if not use_dtab:
+                    tab[k][opc] = fname
+                elif e['is_group']:
+                    if rm_kind in ('mem', 'both'):
+                        dtab[(k, opc, e['group_index'], 0)] = fname
+                    if rm_kind in ('reg', 'both'):
+                        dtab[(k, opc, e['group_index'], 1)] = fname
+                else:
+                    for d in range(8):
+                        if rm_kind in ('mem', 'both'):
+                            dtab[(k, opc, d, 0)] = fname
+                        if rm_kind in ('reg', 'both'):
+                            dtab[(k, opc, d, 1)] = fname
 
     # Ensure VZEROUPPER and VZEROALL forms exist with exact legacy names
     register_form('VZEROUPPER', 'VZEROUPPER', 0, 'PNO_ISA_AVX',
