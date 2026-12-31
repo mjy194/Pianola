@@ -425,6 +425,61 @@ static const pno_test_case_t SUITE_REL[] = {
       .mode = PNO_DEC_MODE_16, .ip = 0x1000, .bytes = { 0x66, 0xe9, 0x02, 0x00, 0x00, 0x00 }, .len = 6,
       .expected_rc = 6, .expected_form = PNO_FORM_JMP_REL32, .expected_cc = PNO_CC_NONE,
       .opd_count = 1, .opd = { OPD_REL(0x1008) } },
+
+    { .name = "32 66 jmp rel16 wraps at 16 bits",
+      .mode = PNO_DEC_MODE_32, .ip = 0x10000, .bytes = { 0x66, 0xe9, 0x12, 0x34 }, .len = 4,
+      .expected_rc = 4, .expected_form = PNO_FORM_JMP_REL16, .expected_cc = PNO_CC_NONE,
+      .opd_count = 1, .opd = { OPD_REL(0x3416) } },
+
+    { .name = "32 66 call rel16 wraps at 16 bits",
+      .mode = PNO_DEC_MODE_32, .ip = 0x10000, .bytes = { 0x66, 0xe8, 0x12, 0x34 }, .len = 4,
+      .expected_rc = 4, .expected_form = PNO_FORM_CALL_REL16, .expected_cc = PNO_CC_NONE,
+      .opd_count = 1, .opd = { OPD_REL(0x3416) } },
+
+    { .name = "32 66 jne rel16 wraps at 16 bits",
+      .mode = PNO_DEC_MODE_32, .ip = 0x10000, .bytes = { 0x66, 0x0f, 0x85, 0x12, 0x34 }, .len = 5,
+      .expected_rc = 5, .expected_form = PNO_FORM_JCC_REL16, .expected_cc = PNO_CC_NE,
+      .opd_count = 1, .opd = { OPD_REL(0x3417) } },
+
+    { .name = "32 66 jmp rel8 wraps at 16 bits from 0",
+      .mode = PNO_DEC_MODE_32, .ip = 0x0, .bytes = { 0x66, 0xeb, 0x80 }, .len = 3,
+      .expected_rc = 3, .expected_form = PNO_FORM_JMP_REL8, .expected_cc = PNO_CC_NONE,
+      .opd_count = 1, .opd = { OPD_REL(0xff83) } },
+
+    { .name = "32 66 jmp rel8 truncates high 16 bits",
+      .mode = PNO_DEC_MODE_32, .ip = 0x10000, .bytes = { 0x66, 0xeb, 0x02 }, .len = 3,
+      .expected_rc = 3, .expected_form = PNO_FORM_JMP_REL8, .expected_cc = PNO_CC_NONE,
+      .opd_count = 1, .opd = { OPD_REL(0x0005) } },
+
+    { .name = "32 66 jne rel8 wraps at 16 bits from 0",
+      .mode = PNO_DEC_MODE_32, .ip = 0x0, .bytes = { 0x66, 0x75, 0x80 }, .len = 3,
+      .expected_rc = 3, .expected_form = PNO_FORM_JCC_REL8, .expected_cc = PNO_CC_NE,
+      .opd_count = 1, .opd = { OPD_REL(0xff83) } },
+
+    { .name = "16 66 jmp rel32 keeps high 16 bits",
+      .mode = PNO_DEC_MODE_16, .ip = 0x1000, .bytes = { 0x66, 0xe9, 0x12, 0x34, 0x01, 0x00 }, .len = 6,
+      .expected_rc = 6, .expected_form = PNO_FORM_JMP_REL32, .expected_cc = PNO_CC_NONE,
+      .opd_count = 1, .opd = { OPD_REL(0x14418) } },
+
+    { .name = "16 66 call rel32 keeps high 16 bits",
+      .mode = PNO_DEC_MODE_16, .ip = 0x1000, .bytes = { 0x66, 0xe8, 0x12, 0x34, 0x01, 0x00 }, .len = 6,
+      .expected_rc = 6, .expected_form = PNO_FORM_CALL_REL32, .expected_cc = PNO_CC_NONE,
+      .opd_count = 1, .opd = { OPD_REL(0x14418) } },
+
+    { .name = "16 66 jne rel32 keeps high 16 bits",
+      .mode = PNO_DEC_MODE_16, .ip = 0x1000, .bytes = { 0x66, 0x0f, 0x85, 0x12, 0x34, 0x01, 0x00 }, .len = 7,
+      .expected_rc = 7, .expected_form = PNO_FORM_JCC_REL32, .expected_cc = PNO_CC_NE,
+      .opd_count = 1, .opd = { OPD_REL(0x14419) } },
+
+    { .name = "16 66 jmp rel8 wraps at 32 bits",
+      .mode = PNO_DEC_MODE_16, .ip = 0xfffe, .bytes = { 0x66, 0xeb, 0x02 }, .len = 3,
+      .expected_rc = 3, .expected_form = PNO_FORM_JMP_REL8, .expected_cc = PNO_CC_NONE,
+      .opd_count = 1, .opd = { OPD_REL(0x10003) } },
+
+    { .name = "16 66 jne rel8 wraps at 32 bits from 0",
+      .mode = PNO_DEC_MODE_16, .ip = 0x0, .bytes = { 0x66, 0x75, 0x80 }, .len = 3,
+      .expected_rc = 3, .expected_form = PNO_FORM_JCC_REL8, .expected_cc = PNO_CC_NE,
+      .opd_count = 1, .opd = { OPD_REL(0xffffff83) } },
 };
 
 /* ------------------------------------------------------------------ */
@@ -464,6 +519,26 @@ static const pno_test_case_t SUITE_STACK[] = {
     { .name = "64 rex.b pop r8",
       .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0x41, 0x58 }, .len = 2,
       .expected_rc = 2, .expected_form = PNO_FORM_POP_R64, .expected_cc = PNO_CC_NONE,
+      .opd_count = 1, .opd = { OPD_REG(PNO_REG_R8) } },
+
+    { .name = "64 66 rexw push rax",
+      .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0x66, 0x48, 0x50 }, .len = 3,
+      .expected_rc = 3, .expected_form = PNO_FORM_PUSH_R64, .expected_cc = PNO_CC_NONE,
+      .opd_count = 1, .opd = { OPD_REG(PNO_REG_RAX) } },
+
+    { .name = "64 66 rexwb push r8",
+      .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0x66, 0x49, 0x50 }, .len = 3,
+      .expected_rc = 3, .expected_form = PNO_FORM_PUSH_R64, .expected_cc = PNO_CC_NONE,
+      .opd_count = 1, .opd = { OPD_REG(PNO_REG_R8) } },
+
+    { .name = "64 66 rexw pop rax",
+      .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0x66, 0x48, 0x58 }, .len = 3,
+      .expected_rc = 3, .expected_form = PNO_FORM_POP_R64, .expected_cc = PNO_CC_NONE,
+      .opd_count = 1, .opd = { OPD_REG(PNO_REG_RAX) } },
+
+    { .name = "64 66 rexwb pop r8",
+      .mode = PNO_DEC_MODE_64, .ip = 0, .bytes = { 0x66, 0x49, 0x58 }, .len = 3,
+      .expected_rc = 3, .expected_form = PNO_FORM_POP_R64, .expected_cc = PNO_CC_NONE,
       .opd_count = 1, .opd = { OPD_REG(PNO_REG_R8) } },
 };
 
@@ -852,7 +927,15 @@ static const pno_test_case_t SUITE_TEST_NOP_ENDBR_FORMS[] = {
 
     { .name = "64 endbr64", .mode = PNO_DEC_MODE_64, .bytes = { 0xf3, 0x0f, 0x1e, 0xfa }, .len = 4,
       .expected_rc = 4, .expected_form = PNO_FORM_ENDBR64, .expected_cc = PNO_CC_NONE, .opd_count = 0 },
+    { .name = "32 endbr64", .mode = PNO_DEC_MODE_32, .bytes = { 0xf3, 0x0f, 0x1e, 0xfa }, .len = 4,
+      .expected_rc = 4, .expected_form = PNO_FORM_ENDBR64, .expected_cc = PNO_CC_NONE, .opd_count = 0 },
+    { .name = "16 endbr64", .mode = PNO_DEC_MODE_16, .bytes = { 0xf3, 0x0f, 0x1e, 0xfa }, .len = 4,
+      .expected_rc = 4, .expected_form = PNO_FORM_ENDBR64, .expected_cc = PNO_CC_NONE, .opd_count = 0 },
     { .name = "64 endbr32", .mode = PNO_DEC_MODE_64, .bytes = { 0xf3, 0x0f, 0x1e, 0xfb }, .len = 4,
+      .expected_rc = 4, .expected_form = PNO_FORM_ENDBR32, .expected_cc = PNO_CC_NONE, .opd_count = 0 },
+    { .name = "32 endbr32", .mode = PNO_DEC_MODE_32, .bytes = { 0xf3, 0x0f, 0x1e, 0xfb }, .len = 4,
+      .expected_rc = 4, .expected_form = PNO_FORM_ENDBR32, .expected_cc = PNO_CC_NONE, .opd_count = 0 },
+    { .name = "16 endbr32", .mode = PNO_DEC_MODE_16, .bytes = { 0xf3, 0x0f, 0x1e, 0xfb }, .len = 4,
       .expected_rc = 4, .expected_form = PNO_FORM_ENDBR32, .expected_cc = PNO_CC_NONE, .opd_count = 0 },
 };
 
@@ -866,6 +949,8 @@ static const pno_test_case_t SUITE_SCALAR_EXT_FORMS[] = {
       .expected_rc = 1, .expected_form = PNO_FORM_LEAVE64, .expected_cc = PNO_CC_NONE, .opd_count = 0 },
     { .name = "64 66 leave", .mode = PNO_DEC_MODE_64, .bytes = { 0x66, 0xc9 }, .len = 2,
       .expected_rc = 2, .expected_form = PNO_FORM_LEAVE16, .expected_cc = PNO_CC_NONE, .opd_count = 0 },
+    { .name = "64 66 rexw leave", .mode = PNO_DEC_MODE_64, .bytes = { 0x66, 0x48, 0xc9 }, .len = 3,
+      .expected_rc = 3, .expected_form = PNO_FORM_LEAVE64, .expected_cc = PNO_CC_NONE, .opd_count = 0 },
 
     { .name = "16 movzx cx,al", .mode = PNO_DEC_MODE_16, .bytes = { 0x0f, 0xb6, 0xc8 }, .len = 3,
       .expected_rc = 3, .expected_form = PNO_FORM_MOVZX_R16_RM8, .expected_cc = PNO_CC_NONE, .opd_count = 2,
@@ -975,6 +1060,12 @@ static const pno_test_case_t SUITE_SCALAR_EXT_FORMS[] = {
     { .name = "64 push [rax]", .mode = PNO_DEC_MODE_64, .bytes = { 0xff, 0xf0 }, .len = 2,
       .expected_rc = 2, .expected_form = PNO_FORM_PUSH_RM64, .expected_cc = PNO_CC_NONE, .opd_count = 1,
       .opd = { OPD_REG(PNO_REG_RAX) } },
+    { .name = "64 66 rexw push rax (ff /6)", .mode = PNO_DEC_MODE_64, .bytes = { 0x66, 0x48, 0xff, 0xf0 }, .len = 4,
+      .expected_rc = 4, .expected_form = PNO_FORM_PUSH_RM64, .expected_cc = PNO_CC_NONE, .opd_count = 1,
+      .opd = { OPD_REG(PNO_REG_RAX) } },
+    { .name = "64 66 rexw push [rax] (ff /6)", .mode = PNO_DEC_MODE_64, .bytes = { 0x66, 0x48, 0xff, 0x30 }, .len = 4,
+      .expected_rc = 4, .expected_form = PNO_FORM_PUSH_RM64, .expected_cc = PNO_CC_NONE, .opd_count = 1,
+      .opd = { OPD_MEM(PNO_REG_RAX, PNO_REG_NONE, 1, 0, 64) } },
 };
 
 static const pno_test_case_t SUITE_SCALAR_BASIC_FORMS[] = {

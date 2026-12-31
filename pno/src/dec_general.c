@@ -6,7 +6,7 @@
 
 static int pno_decode_rel(
     pno_dec_tx_t *tx, uint64_t start_ip, pno_form_t form, pno_enc_kind_t kind,
-    uint8_t rel_width, pno_dec_mode_t mode, pno_ins_t *out) {
+    uint8_t rel_width, uint8_t op_width, pno_dec_mode_t mode, pno_ins_t *out) {
     int64_t disp;
     int rc;
 
@@ -36,7 +36,7 @@ static int pno_decode_rel(
     out->form = form;
     out->len = (uint8_t)(tx->cur - tx->start);
     out->opd_kind[0] = PNO_OPD_REL;
-    out->imm = pno_wrap_ip(start_ip + out->len + (uint64_t)disp, mode);
+    out->imm = pno_wrap_rel_ip(start_ip + out->len + (uint64_t)disp, mode, op_width);
     return (int)out->len;
 }
 
@@ -151,8 +151,8 @@ __attribute__((noinline)) int pno_decode_general(
 
     switch (entry->kind) {
     case PNO_ENC_FIXED:
-        if (opcode == PNO_OPCODE_NOP && pfx.rep == 2 && !(pfx.rex & PNO_REX_B)) {
-            /* F3 90: PAUSE. Without F3 it stays NOP; REX.B selects XCHG. */
+        if (opcode == PNO_OPCODE_NOP && pfx.rep == 2) {
+            /* F3 90: PAUSE (even with REX.B). Without F3, REX.B selects XCHG. */
             out->form = PNO_FORM_PAUSE;
         } else if (opcode == PNO_OPCODE_NOP && (pfx.rex & PNO_REX_B)) {
             uint8_t width = (pfx.rex & PNO_REX_W) ? 64 : op_width;
@@ -176,7 +176,7 @@ __attribute__((noinline)) int pno_decode_general(
 
         if (form == PNO_FORM_INVALID)
             return PNO_DEC_UNSUPPORTED;
-        rc = pno_decode_rel(tx, start_ip, form, entry->kind, rel_width, mode, out);
+        rc = pno_decode_rel(tx, start_ip, form, entry->kind, rel_width, op_width, mode, out);
         if (rc <= 0)
             return rc;
         if (pfx.lock)
@@ -274,7 +274,7 @@ __attribute__((noinline)) int pno_decode_general(
     }
 
     case PNO_ENC_REG_ONLY: {
-        uint8_t stack_width = mode == PNO_DEC_MODE_64 ? (pfx.opsz ? 16 : 64) : op_width;
+        uint8_t stack_width = pno_stack_width(mode, &pfx);
         uint8_t base = entry->form == PNO_FORM_PUSH_R64 ? PNO_OPCODE_PUSH_R64_BASE
                                                         : PNO_OPCODE_POP_R64_BASE;
 
@@ -291,7 +291,7 @@ __attribute__((noinline)) int pno_decode_general(
     }
     case PNO_ENC_PUSH_IMM8:
     case PNO_ENC_PUSH_IMM: {
-        uint8_t stack_width = mode == PNO_DEC_MODE_64 ? (pfx.opsz ? 16 : 64) : op_width;
+        uint8_t stack_width = pno_stack_width(mode, &pfx);
         int64_t value;
 
         if (entry->kind == PNO_ENC_PUSH_IMM8) {
@@ -358,7 +358,7 @@ __attribute__((noinline)) int pno_decode_general(
 
     case PNO_ENC_JCC_REL8:
         cc = (pno_cc_t)(opcode - PNO_OPCODE_JCC_REL8_BASE);
-        rc = pno_decode_rel(tx, start_ip, entry->form, entry->kind, 8, mode, out);
+        rc = pno_decode_rel(tx, start_ip, entry->form, entry->kind, 8, op_width, mode, out);
         if (rc <= 0)
             return rc;
         if (pfx.lock)
@@ -368,8 +368,8 @@ __attribute__((noinline)) int pno_decode_general(
     case PNO_ENC_JCXZ: {
         pno_form_t form = addr_width == 16 ? PNO_FORM_JCXZ_REL8
                          : (addr_width == 32 ? PNO_FORM_JECXZ_REL8 : PNO_FORM_JRCXZ_REL8);
-        /* rel8 itself is unaffected by 66/67; the target wraps like any branch. */
-        rc = pno_decode_rel(tx, start_ip, form, PNO_ENC_JCC_REL8, 8, mode, out);
+        /* rel8 itself is unaffected by 66/67; the target wraps by effective operand width. */
+        rc = pno_decode_rel(tx, start_ip, form, PNO_ENC_JCC_REL8, 8, op_width, mode, out);
         if (rc <= 0)
             return rc;
         if (pfx.lock)
@@ -435,7 +435,7 @@ __attribute__((noinline)) int pno_decode_general(
             uint8_t rel_width = mode == PNO_DEC_MODE_64 ? 32 : op_width;
             pno_form_t form = rel_width == 16 ? PNO_FORM_JCC_REL16 : entry2->form;
             cc = (pno_cc_t)(opcode2 - PNO_OPCODE_JCC_REL32_BASE);
-            rc = pno_decode_rel(tx, start_ip, form, entry2->kind, rel_width, mode, out);
+            rc = pno_decode_rel(tx, start_ip, form, entry2->kind, rel_width, op_width, mode, out);
             if (rc <= 0)
                 return rc;
             if (pfx.lock)
@@ -468,9 +468,9 @@ __attribute__((noinline)) int pno_decode_general(
             rc = pno_tx_read_u8(tx, &modrm);
             if (rc)
                 return rc;
-            if (mode == PNO_DEC_MODE_64 && modrm == 0xfa) {
+            if (modrm == 0xfa) {
                 out->form = PNO_FORM_ENDBR64;
-            } else if (modrm == 0xfb || (mode != PNO_DEC_MODE_64 && modrm == 0xfa)) {
+            } else if (modrm == 0xfb) {
                 out->form = PNO_FORM_ENDBR32;
             } else {
                 return PNO_DEC_UNSUPPORTED;
@@ -1062,12 +1062,12 @@ __attribute__((noinline)) int pno_decode_general(
         break;
     }
 
-    case PNO_ENC_LEAVE:
-        if (mode == PNO_DEC_MODE_64)
-            out->form = pfx.opsz ? PNO_FORM_LEAVE16 : PNO_FORM_LEAVE64;
-        else
-            out->form = (op_width == 16) ? PNO_FORM_LEAVE16 : PNO_FORM_LEAVE32;
+    case PNO_ENC_LEAVE: {
+        uint8_t stack_width = pno_stack_width(mode, &pfx);
+        out->form = stack_width == 16 ? PNO_FORM_LEAVE16
+                  : (stack_width == 64 ? PNO_FORM_LEAVE64 : PNO_FORM_LEAVE32);
         break;
+    }
     case PNO_ENC_MOVSXD: {
         uint8_t modrm, mod, reg, rm;
         uint8_t rm_width;
@@ -1154,7 +1154,7 @@ __attribute__((noinline)) int pno_decode_general(
                           : ((rm_width == 64) ? PNO_FORM_JMP_RM64 : PNO_FORM_JMP_RM32);
         } else if (digit == 6) {
             /* PUSH rm */
-            uint8_t stack_width = (mode == PNO_DEC_MODE_64) ? (pfx.opsz ? 16 : 64) : op_width;
+            uint8_t stack_width = pno_stack_width(mode, &pfx);
             rc = pno_modrm_rm_to(tx, &pfx, mode, mod, rm, stack_width, addr_width, out, 0);
             if (rc)
                 return rc;
